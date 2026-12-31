@@ -261,13 +261,17 @@ export component Program inherits Unite {
         if root.hazir && root.tel: ListView {
             x: 10px;
             y: 8px;
-            width: parent.width - 20px;
+            // Kaydırma çizgisi çal düğmelerinin üstüne değil, sağ boşluğa düşer.
+            width: parent.width - 12px;
             height: parent.height - 16px;
             property <int> raf: root.raf;
             changed raf => { self.content-y = 0px; }
-            for item in root.kartlar: Kart {
-                height: 64px;
-                item: item;
+            for item in root.kartlar: VerticalLayout {
+                padding-right: 8px;
+                Kart {
+                    height: 64px;
+                    item: item;
+                }
             }
         }
         if root.hazir && !root.tel: Rectangle {

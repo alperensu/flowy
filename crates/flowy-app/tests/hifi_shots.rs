@@ -511,6 +511,7 @@ fn hifi_shots() {
     s.liste();
     s.sayfa(Page::Playlist);
     s.cek("masa-liste", 1280, 800);
+    assert!(s.var("Dönence, Barış Manço"), "listede şarkı satırı yok");
     s.cek("masa-liste-900", 900, 800);
     for (p, ad) in [
         (Page::Search, "arama"),
@@ -537,6 +538,7 @@ fn hifi_shots() {
         s.liste();
         s.sayfa(Page::Playlist);
         s.cek(&format!("tel-liste-{w}"), w, h);
+        assert!(s.var("Her Şeyi Yak, Duman"), "telefonda şarkı satırı yok");
         s.sayfa(Page::Home);
     }
     phone.set_landscape(false);

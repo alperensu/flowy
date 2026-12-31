@@ -976,7 +976,8 @@ pub(crate) mod tests {
             ] {
                 assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
             }
-            assert_eq!(slots.get_satir(), if kind == 3 { 3 } else { 0 });
+            // Satırı bütün temalarda ortak bileşen çizer; başka değer satırları gizler.
+            assert_eq!(slots.get_satir(), 0);
             for slot in [
                 slots.get_gezinme(),
                 slots.get_oynatici(),
