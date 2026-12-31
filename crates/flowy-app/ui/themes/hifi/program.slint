@@ -19,7 +19,7 @@ component Kart inherits Rectangle {
     property <bool> koyu: !root.caliyor;
     property <length> kare: min(root.height, Phone.active ? 54px : 62px);
     property <string> url: root.item.art.width == 0 ? root.item.art-url : "";
-    function iste() { if root.url != "" { Pages.want-art(root.url, 160); } }
+    function iste() { if root.url != "" { Pages.want-art(root.url, Phone.enabled ? 512 : 160); } }
     init => { root.iste(); }
     changed url => { root.iste(); }
     function cal() { if root.caliyor && AppState.now.playing { AppState.toggle-play(); } else { Pages.play-card(root.item); } }

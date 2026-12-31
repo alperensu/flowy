@@ -319,6 +319,23 @@ impl Sahne {
             .is_some()
     }
 
+    /// Denetimler pencerenin içinde ve verilen sırayla yan yana, üst üste binmeden durur.
+    fn sigar(&self, etiketler: &[&str]) {
+        let genislik = self.yuzey.size.get().width as f32;
+        let mut son = 0.0_f32;
+        for etiket in etiketler {
+            let e = ElementQuery::from_root(&self.ui)
+                .match_descendants()
+                .match_accessible_label(etiket)
+                .find_first()
+                .unwrap_or_else(|| panic!("denetim yok: {etiket}"));
+            let (x, w) = (e.absolute_position().x, e.size().width);
+            assert!(x >= son - 0.5, "{etiket} öncekiyle çakışıyor: {x} < {son}");
+            son = x + w;
+        }
+        assert!(son <= genislik, "taşma: {son} > {genislik}");
+    }
+
     fn bas(&self, etiket: &str) {
         ElementQuery::from_root(&self.ui)
             .match_descendants()
@@ -451,6 +468,37 @@ fn hifi_shots() {
     assert_eq!(s.ui.global::<Hifi>().get_raf(), 1);
     s.bas("Tekrar dinle");
     s.cek("masa-ana-640", 640, 680);
+    let sira = [
+        "Kütüphane",
+        "Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)",
+        "Duraklat",
+        "Tekrarla",
+        "Diğer araçlar",
+    ];
+    for olcek in [1.0, 1.2] {
+        s.ui.global::<Settings>().set_text_scale(olcek);
+        for onerilen in [false, true] {
+            let app = s.ui.global::<AppState>();
+            let mut n = app.get_now();
+            n.recommended = onerilen;
+            n.shuffle_mode = 0;
+            n.repeat = 0;
+            app.set_now(n);
+            s.cek(&format!("masa-640-{olcek}-{onerilen}"), 640, 680);
+            s.sigar(&sira);
+        }
+    }
+    s.ui.global::<Settings>().set_text_scale(1.0);
+    s.calan();
+    s.bas("Diğer araçlar");
+    s.cek("masa-640-araclar", 640, 680);
+    let gidilen = Rc::new(Cell::new(None));
+    let yaz = gidilen.clone();
+    s.ui.global::<AppState>()
+        .on_navigate(move |p, _| yaz.set(Some(p)));
+    s.bas("Ayarlar");
+    assert_eq!(gidilen.get(), Some(Page::Settings));
+    assert!(!s.ui.global::<Hifi>().get_araclar());
     s.cek("masa-ana-900", 900, 800);
     s.cek("masa-ana-1920", 1920, 1080);
     s.cek("masa-ana-kisa", 1280, 680);
@@ -476,6 +524,8 @@ fn hifi_shots() {
     s.calan();
     pages.set_offline(true);
     s.cek("masa-cevrimdisi", 1280, 800);
+    s.cek("masa-cevrimdisi-kisa", 1280, 680);
+    assert!(s.var("Çevrimdışı"), "kısa pencerede bağlantı uyarısı yok");
     pages.set_offline(false);
     app.set_now(NowPlayingView::default());
     s.cek("masa-sarkisiz", 1280, 800);
@@ -574,6 +624,14 @@ fn hifi_shots() {
         s.sayfa(Page::Home);
     }
     phone.set_landscape(false);
+    pages.set_offline(true);
+    s.cek("tel-cevrimdisi-mini", 390, 844);
+    assert!(s.var("Çevrimdışı"), "mini oynatıcıda bağlantı uyarısı yok");
+    phone.set_now_open(true);
+    s.cek("tel-cevrimdisi", 390, 844);
+    assert!(s.var("Çevrimdışı"), "telefonda bağlantı uyarısı yok");
+    phone.set_now_open(false);
+    pages.set_offline(false);
     s.cek("tel-ana-390", 390, 844);
     s.ui.global::<Settings>().set_light_theme(false);
     s.cek("tel-koyu-390", 390, 844);

@@ -8723,7 +8723,7 @@ msgstr "Reproduciendo"
 msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share)."
 msgstr "Archivos compatibles: CSV de Exportify (Spotify), XML de la biblioteca de Apple Music / iTunes, M3U y M3U8, un archivo de texto con «Artista - Canción» en cada línea y el archivo «descarga tus datos» de Spotify (ZIP/JSON) y un archivo compartido por un amigo (.flowy-share)."
 
-#: crates/flowy-app/ui/themes/hifi/ekran.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+#: crates/flowy-app/ui/themes/hifi/ekran.slint crates/flowy-app/ui/themes/hifi/telefon.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Çevrimdışı"
 msgstr "Sin conexión"
 

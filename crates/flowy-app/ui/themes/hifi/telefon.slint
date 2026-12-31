@@ -3,7 +3,7 @@ import { AppState, Page, SearchState, NowState, Pages } from "../../state.slint"
 import { KeyFocus } from "../../components/focus.slint";
 import { Plakci } from "../plakci/durum.slint";
 import { SarkiIslem, HizDugme, UykuDugme, CihazDugme } from "../plakci/parcalar.slint";
-import { Hifi, Cam, Unite, Simge, Yuz } from "parcalar.slint";
+import { Hifi, Cam, Unite, Simge, Yuz, Lamba } from "parcalar.slint";
 import { Program } from "program.slint";
 import { Etiket } from "etiket.slint";
 import { Kapak, Bilgi } from "calan.slint";
@@ -87,11 +87,16 @@ export component TelMini inherits Rectangle {
                         color: Theme.screen-text;
                     }
                 }
-                Text {
-                    text: AppState.now.artist;
-                    color: Theme.screen-text-2;
-                    font-size: Theme.fs-13;
-                    overflow: elide;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: AppState.now.artist;
+                        color: Theme.screen-text-2;
+                        font-size: Theme.fs-13;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if Pages.offline: Lamba { text: @tr("Çevrimdışı"); yanar: true; horizontal-stretch: 0; }
                 }
                 Rectangle {
                     height: 3px;

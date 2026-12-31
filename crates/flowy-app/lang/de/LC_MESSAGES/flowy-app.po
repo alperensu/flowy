@@ -8723,7 +8723,7 @@ msgstr "Wird abgespielt"
 msgid "Çalışan dosyalar: Exportify CSV (Spotify), Apple Music / iTunes kitaplık XML’i, M3U ve M3U8, her satırı “Sanatçı - Şarkı” olan metin dosyası, Spotify’ın verini indir arşivi (ZIP/JSON) ve arkadaşından gelen paylaşım dosyası (.flowy-share)."
 msgstr "Unterstützte Dateien: Exportify-CSV (Spotify), Apple-Music-/iTunes-Mediathek-XML, M3U und M3U8, eine Textdatei mit „Künstler - Titel“ pro Zeile und das Spotify-Datenarchiv „Deine Daten herunterladen“ (ZIP/JSON) sowie eine Freigabedatei von einem Freund (.flowy-share)."
 
-#: crates/flowy-app/ui/themes/hifi/ekran.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
+#: crates/flowy-app/ui/themes/hifi/ekran.slint crates/flowy-app/ui/themes/hifi/telefon.slint crates/flowy-app/ui/themes/sinema/dok.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Çevrimdışı"
 msgstr "Offline"
 

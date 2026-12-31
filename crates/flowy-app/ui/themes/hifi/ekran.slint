@@ -119,7 +119,9 @@ export component Ekran inherits Cam {
     property <bool> tel: Phone.active;
     property <length> kenar: root.tel ? 16px : 24px;
     property <length> ic: root.width - 2 * root.kenar;
-    property <length> ad-w: root.tel || root.kisa ? root.ic : root.ic * 0.47;
+    // Lamba sırası olmayan düzenlerde bağlantı uyarısı adın yanında durur.
+    property <bool> baglanti: Pages.offline && (root.tel || root.kisa);
+    property <length> ad-w: root.tel || root.kisa ? root.ic - (root.baglanti ? uyari.preferred-width + 12px : 0px) : root.ic * 0.47;
     // Büyük ad, altındaki sanatçı ile süreye yer bırakacak kadar büyür.
     property <length> boy: root.kisa ? 28px * Settings.text-scale : root.tel ? 44px * Settings.text-scale
         : min((root.buyuk ? 72px : 52px) * Settings.text-scale, max(32px, konum.y - Theme.fs-20 - 26px));
@@ -137,6 +139,21 @@ export component Ekran inherits Cam {
         font-size: root.boy;
         font-weight: 500;
         accessible-role: none;
+    }
+    uyari := Lamba {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        text: @tr("Çevrimdışı");
+        accessible-role: none;
+    }
+    if root.baglanti: Lamba {
+        x: root.width - root.kenar - self.width;
+        y: root.kisa ? 2px : root.tel ? 8px : 10px;
+        width: uyari.preferred-width;
+        height: root.boy;
+        text: uyari.text;
+        yanar: true;
     }
     SongIdentity {
         x: root.kenar;

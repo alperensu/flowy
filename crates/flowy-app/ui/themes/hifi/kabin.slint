@@ -36,25 +36,29 @@ component Ust inherits Rectangle {
 
 component Gezinme inherits HorizontalLayout {
     in property <bool> dar;
-    spacing: 5px;
-    alignment: start;
-    for m[i] in [
+    // İstatistikler ve Ayarlar "Diğer araçlar" menüsünde.
+    in property <bool> sikisik;
+    property <[{ad: string, ikon: image, sayfa: Page}]> sayfalar: [
         { ad: @tr("Ana sayfa"), ikon: @image-url("../../icons/house.svg"), sayfa: Page.home },
         { ad: @tr("Ara"), ikon: @image-url("../../icons/search.svg"), sayfa: Page.search },
         { ad: @tr("Kütüphane"), ikon: @image-url("../../icons/library-big.svg"), sayfa: Page.library },
         { ad: @tr("İstatistikler"), ikon: @image-url("../../icons/history.svg"), sayfa: Page.statistics },
         { ad: @tr("Ayarlar"), ikon: @image-url("../../icons/settings.svg"), sayfa: Page.settings }
-    ]: Rectangle {
-        property <bool> aktif: AppState.page == m.sayfa || (m.sayfa == Page.library && (AppState.page == Page.album || AppState.page == Page.artist || AppState.page == Page.playlist));
+    ];
+    spacing: 5px;
+    alignment: start;
+    for i in (root.sikisik ? 3 : 5): Rectangle {
+        property <{ad: string, ikon: image, sayfa: Page}> m: root.sayfalar[i];
+        property <bool> aktif: AppState.page == self.m.sayfa || (self.m.sayfa == Page.library && (AppState.page == Page.album || AppState.page == Page.artist || AppState.page == Page.playlist));
         function ac() {
-            AppState.navigate(m.sayfa, "");
-            if m.sayfa == Page.search { SearchState.focus-seq += 1; }
+            AppState.navigate(self.m.sayfa, "");
+            if self.m.sayfa == Page.search { SearchState.focus-seq += 1; }
         }
         width: root.dar ? Hifi.tus : ad.preferred-width + 26px;
         height: Hifi.tus;
-        ad := Text { visible: false; text: m.ad; font-size: Theme.fs-15; accessible-role: none; }
-        if root.dar: Simge { label: m.ad; icon: m.ikon; active: parent.aktif; clicked => { parent.ac(); } }
-        if !root.dar: Tus { width: 100%; text: m.ad; selected: parent.aktif; clicked => { parent.ac(); } }
+        ad := Text { visible: false; text: parent.m.ad; font-size: Theme.fs-15; accessible-role: none; }
+        if root.dar: Simge { label: parent.m.ad; icon: parent.m.ikon; active: parent.aktif; clicked => { parent.ac(); } }
+        if !root.dar: Tus { width: 100%; text: parent.m.ad; selected: parent.aktif; clicked => { parent.ac(); } }
     }
 }
 
@@ -110,6 +114,7 @@ export component Calma inherits HorizontalLayout {
 component Araclar inherits HorizontalLayout {
     in property <bool> dar;
     in property <bool> ufak;
+    in property <bool> sikisik;
     spacing: 5px;
     alignment: end;
     if !root.ufak: Simge {
@@ -157,7 +162,7 @@ component Araclar inherits HorizontalLayout {
     }
     if root.dar: Simge {
         icon: @image-url("../../icons/ellipsis.svg");
-        active: Hifi.araclar;
+        active: Hifi.araclar || (root.sikisik && (AppState.page == Page.statistics || AppState.page == Page.settings));
         label: @tr("Diğer araçlar");
         clicked => { Hifi.araclar = !Hifi.araclar; }
     }
@@ -169,6 +174,7 @@ export component Kabin inherits Rectangle {
     in property <bool> buyuk;
     property <bool> dar: root.width < 1084px;
     property <bool> ufak: root.width < 850px;
+    property <bool> sikisik: root.width < 720px;
     property <length> sag: root.ufak ? 94px : 196px;
     property <bool> simge: root.dar || root.width < 1220px || Settings.text-scale >= 1.2;
     changed dar => { if !self.dar && Hifi.araclar { Hifi.araclar = false; AppState.restore-focus(); } }
@@ -204,7 +210,7 @@ export component Kabin inherits Rectangle {
             padding-right: self.padding-left;
             spacing: root.ufak ? 4px : 12px;
             alignment: center;
-            Gezinme { dar: root.simge; horizontal-stretch: 0; }
+            Gezinme { dar: root.simge; sikisik: root.sikisik; horizontal-stretch: 0; }
             Rectangle { horizontal-stretch: 1; }
             Calma { horizontal-stretch: 0; cal-w: root.ufak ? 48px : 64px; }
             Rectangle {
@@ -216,7 +222,7 @@ export component Kabin inherits Rectangle {
                 }
                 islem := SarkiIslem { }
             }
-            Araclar { dar: root.dar; ufak: root.ufak; horizontal-stretch: 0; }
+            Araclar { dar: root.dar; ufak: root.ufak; sikisik: root.sikisik; horizontal-stretch: 0; }
         }
     }
 }
@@ -224,6 +230,7 @@ export component Kabin inherits Rectangle {
 export component Katman inherits Rectangle {
     in property <length> ust-h;
     property <bool> ufak: root.width < 866px;
+    property <bool> sikisik: root.width < 736px;
     TouchArea { clicked => { Hifi.kapat(); AppState.restore-focus(); } }
     if Hifi.logo: Unite {
         x: 118px;
@@ -239,11 +246,23 @@ export component Katman inherits Rectangle {
     if Hifi.araclar: Unite {
         x: root.width - self.width - 16px;
         y: root.ust-h + 82px;
-        width: 384px;
+        width: root.sikisik ? 480px : 384px;
         height: Hifi.tus + 16px;
         HorizontalLayout {
             alignment: center;
             spacing: 5px;
+            if root.sikisik: Simge {
+                icon: @image-url("../../icons/history.svg");
+                label: @tr("İstatistikler");
+                active: AppState.page == Page.statistics;
+                clicked => { Hifi.kapat(); AppState.navigate(Page.statistics, ""); }
+            }
+            if root.sikisik: Simge {
+                icon: @image-url("../../icons/settings.svg");
+                label: @tr("Ayarlar");
+                active: AppState.page == Page.settings;
+                clicked => { Hifi.kapat(); AppState.navigate(Page.settings, ""); }
+            }
             if root.ufak: Simge {
                 icon: @image-url("../../icons/mic-vocal.svg");
                 label: @tr("Sözler");
