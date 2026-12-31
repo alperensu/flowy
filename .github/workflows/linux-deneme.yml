@@ -22,9 +22,9 @@ jobs:
       - name: Kurulum
         run: |
           sudo apt-get update
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-utils x11-xserver-utils xdotool wmctrl imagemagick dbus-x11 playerctl gnome-keyring libsecret-tools libfuse2 libgl1-mesa-dri libegl1 fonts-noto-core fonts-noto-cjk pulseaudio ffmpeg
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-utils x11-xserver-utils xdotool wmctrl imagemagick dbus-x11 at-spi2-core playerctl gnome-keyring libsecret-tools libfuse2 libgl1-mesa-dri libegl1 fonts-noto-core fonts-noto-cjk pulseaudio ffmpeg
           if [ "$MASA" = kde ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends plasma-desktop plasma-workspace kwin-x11 breeze breeze-icon-theme
-          else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnome-shell gnome-session gnome-shell-extension-appindicator yaru-theme-icon; fi
+          else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnome-shell gnome-session gnome-shell-extension-appindicator yaru-theme-icon yaru-theme-gnome-shell adwaita-icon-theme; fi
       - name: AppImage indir
         run: |
           id=$(cat scripts/linux-deneme/kosu)
