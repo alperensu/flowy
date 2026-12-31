@@ -144,8 +144,8 @@ export global Theme {
     in-out property <int> screen-light: 0;
     public pure function screen-tones(light: int) -> ScreenTones {
         return light == 1 ? { text: #ffc46b, text-2: #d6a05a, ink: #2a1600, bg: #130c04, row-alt: #1d1307, row-hover: #4a3112, row-pressed: #57391a, track: #2e1f0b, cell-off: #4a3213, lamp-off: #a98d66, lamp: #ff8350 }
-            : light == 2 ? { text: #a5dcff, text-2: #7fb3d6, ink: #061c2b, bg: #060f16, row-alt: #0a1721, row-hover: #173a52, row-pressed: #1d4763, track: #0f2636, cell-off: #173c55, lamp-off: #7f9eb3, lamp: #ff9a52 }
-            : light == 3 ? { text: #ff9a8c, text-2: #dc8276, ink: #2c0704, bg: #150605, row-alt: #1f0a08, row-hover: #501b15, row-pressed: #5e221b, track: #331210, cell-off: #4f1d17, lamp-off: #b08078, lamp: #ffd08a }
+            : light == 2 ? { text: #a5dcff, text-2: #7fb3d6, ink: #061c2b, bg: #060f16, row-alt: #0a1721, row-hover: #173a52, row-pressed: #1b425d, track: #0f2636, cell-off: #173c55, lamp-off: #7f9eb3, lamp: #ff9a52 }
+            : light == 3 ? { text: #ff9a8c, text-2: #dc8276, ink: #2c0704, bg: #150605, row-alt: #1f0a08, row-hover: #501b15, row-pressed: #581f18, track: #331210, cell-off: #4f1d17, lamp-off: #b08078, lamp: #ffd08a }
             : { text: #8ff5dc, text-2: #6fc4b1, ink: #06211c, bg: #071211, row-alt: #0b1b19, row-hover: #17403a, row-pressed: #1b4a40, track: #0f2a27, cell-off: #16423a, lamp-off: #79a99f, lamp: #ff9a52 };
     }
     out property <ScreenTones> tones: screen-tones(screen-light);

@@ -10,6 +10,9 @@ import { Hifi, Cam, Lamba } from "parcalar.slint";
 component Spektrum inherits Rectangle {
     in property <int> adet;
     property <length> adim: root.width / root.adet;
+    // Döşemeler `Theme.screen-tones` renkleriyle önceden boyalı: kare başına renklendirme olmaz.
+    property <image> sonuk: Theme.screen-light == 1 ? @image-url("sonuk-1.png") : Theme.screen-light == 2 ? @image-url("sonuk-2.png") : Theme.screen-light == 3 ? @image-url("sonuk-3.png") : @image-url("sonuk.png");
+    property <image> yanik: Theme.screen-light == 1 ? @image-url("yanik-1.png") : Theme.screen-light == 2 ? @image-url("yanik-2.png") : Theme.screen-light == 3 ? @image-url("yanik-3.png") : @image-url("yanik.png");
     for i in root.adet: Rectangle {
         x: i * root.adim;
         width: root.adim;
@@ -18,7 +21,7 @@ component Spektrum inherits Rectangle {
         property <float> deger: self.son <= self.ilk ? 0 : self.son - self.ilk > 1
             ? max(Hifi.bantlar[self.ilk], Hifi.bantlar[self.ilk + 1]) : Hifi.bantlar[self.ilk];
         property <int> kademe: clamp(round(self.deger * 14), 1, 14);
-        Image { source: @image-url("sonuk.png"); width: 100%; height: 100%; image-fit: fill; }
+        Image { source: root.sonuk; width: 100%; height: 100%; image-fit: fill; }
         Rectangle {
             y: parent.height - self.height;
             height: parent.height * parent.kademe / 14;
@@ -27,7 +30,7 @@ component Spektrum inherits Rectangle {
                 y: parent.height - self.height;
                 width: 100%;
                 height: root.height;
-                source: @image-url("yanik.png");
+                source: root.yanik;
                 image-fit: fill;
             }
         }

@@ -532,10 +532,14 @@ fn hifi_shots() {
         s.cek(&format!("masa-isik-{ad}-liste"), 1280, 800);
     }
     s.sayfa(Page::Settings);
+    s.ui.global::<SettingsState>()
+        .set_hits("|screen-light||theme-kind|".into());
+    s.ui.global::<SettingsState>().set_searching(true);
     s.cek("masa-isik-ayar", 1280, 800);
     assert!(s.var("Buz mavisi"), "ekran ışığı seçeneği yok");
     s.bas("Yeşil");
     assert_eq!(s.ui.global::<Theme>().get_screen_light(), 0);
+    s.ui.global::<SettingsState>().set_searching(false);
     let phone = s.ui.global::<Phone>();
     phone.set_enabled(true);
     phone.set_active(true);
