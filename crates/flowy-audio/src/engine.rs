@@ -1381,7 +1381,7 @@ impl Engine {
         if cfg!(target_os = "android")
             && let Some(o) = &mut self.out
         {
-            if o.has_run() {
+            if o.runs_well() {
                 self.stall_wait = STALL_WAIT;
             }
             if o.stalled(self.state == PlaybackState::Playing, self.stall_wait) {

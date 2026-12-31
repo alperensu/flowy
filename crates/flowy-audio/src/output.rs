@@ -820,9 +820,10 @@ impl Output {
             .stalled(Instant::now(), beats, running, limit)
     }
 
-    /// The stream has asked for data at least once since it was opened.
-    pub fn has_run(&self) -> bool {
-        self.shared.beats.load(Ordering::Relaxed) > 0
+    /// The stream has kept asking for data since it was opened (several seconds of audio), so
+    /// a stream that freezes again right after every reopen does not count.
+    pub fn runs_well(&self) -> bool {
+        self.shared.beats.load(Ordering::Relaxed) > 300
     }
 
     /// Starts a stopped stream again; one that cannot start is reopened by the engine.

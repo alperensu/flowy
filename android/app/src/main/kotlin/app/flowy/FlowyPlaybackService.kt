@@ -49,6 +49,8 @@ class FlowyPlaybackService : MediaLibraryService() {
     private var library: AutoLibrary? = null
     private lateinit var audio: AudioManager
     private var focus: AudioFocusRequest? = null
+    /** Odak şu an bizde mi; geçici kayıpta (arama, gezinme sesi) istek durur ama odak başkasındadır. */
+    private var focusHeld = false
     private var resumeOnGain = false
     private var ducked = false
     /** Durdur istendi: hizmet kapanıyor, bildirim yeniden ön plana alınmaz. */
@@ -202,7 +204,7 @@ class FlowyPlaybackService : MediaLibraryService() {
         }
         val r = super.onStartCommand(intent, flags, startId)
         // Hizmet, çalma başladıktan sonra açılır: odak burada (ön plandan sonra) alınır; alınamazsa duraklat.
-        if (MediaBridge.snapshot.playing && !requestFocus()) {
+        if (MediaBridge.snapshot.playing && focus == null && !requestFocus()) {
             resumeOnGain = false
             pauseForFocus()
         }
@@ -337,7 +339,8 @@ class FlowyPlaybackService : MediaLibraryService() {
         }
         if (s.playing) {
             // Ses odağı alınamazsa (arama, başka uygulama) Rust çalması başlamış olsa da duraklatılır.
-            if (!requestFocus()) {
+            // Geçici kayıpta yeniden istenmez: gecikmiş bir "çalıyor" durumu odağı geri çalmasın.
+            if (focus == null && !requestFocus()) {
                 android.util.Log.i("flowy", "ses odağı verilmedi: çalma duraklatılıyor")
                 resumeOnGain = false
                 pauseForFocus()
@@ -374,8 +377,8 @@ class FlowyPlaybackService : MediaLibraryService() {
     }
 
     private fun requestFocus(): Boolean {
-        if (focus != null) return true
-        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        if (focus != null && focusHeld) return true
+        val req = focus ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -387,13 +390,21 @@ class FlowyPlaybackService : MediaLibraryService() {
             .setWillPauseWhenDucked(true)
             .build()
         val ok = audio.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-        if (ok) focus = req
+        if (ok) {
+            focus = req
+            focusHeld = true
+            resumeOnGain = false
+            restoreDuck()
+        }
         return ok
     }
 
     private fun abandonFocus() {
         focus?.let { audio.abandonAudioFocusRequest(it) }
         focus = null
+        focusHeld = false
+        // Odak bırakılınca GAIN gelmez: kısılmış ses burada açılır, sonraki çalma yarım kalmaz.
+        restoreDuck()
     }
 
     private fun onFocusChange(change: Int) {
@@ -406,6 +417,7 @@ class FlowyPlaybackService : MediaLibraryService() {
                 abandonFocus()
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                focusHeld = false
                 restoreDuck()
                 resumeOnGain = MediaBridge.snapshot.playing || resumeOnGain
                 pauseForFocus()
@@ -417,6 +429,7 @@ class FlowyPlaybackService : MediaLibraryService() {
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
+                focusHeld = true
                 restoreDuck()
                 if (resumeOnGain) {
                     resumeOnGain = false
