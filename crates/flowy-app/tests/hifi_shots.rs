@@ -537,6 +537,11 @@ fn hifi_shots() {
     s.ui.global::<SettingsState>().set_searching(true);
     s.cek("masa-isik-ayar", 1280, 1700);
     assert!(s.var("Buz mavisi"), "ekran ışığı seçeneği yok");
+    let hifi = ElementQuery::from_root(&s.ui)
+        .match_descendants()
+        .match_accessible_label("Hi-Fi")
+        .find_all();
+    assert_eq!(hifi.len(), 1, "tema seçeneği bir kez görünür");
     s.bas("Yeşil");
     assert_eq!(s.ui.global::<Theme>().get_screen_light(), 0);
     s.ui.global::<SettingsState>().set_searching(false);
