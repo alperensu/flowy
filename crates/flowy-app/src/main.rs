@@ -1080,6 +1080,11 @@ fn main() {
     // hatalar da `logs/` altına düşer. Panik iletisi ve yığın maskelenerek yalnız yerel rapora
     // yazılır; gönderim kullanıcının onayıyla olur (Ayarlar > Gizlilik).
     let dirs = resolve_dirs();
+    #[cfg(target_os = "linux")]
+    if let Err(e) = flowy_app::linux_desktop::prepare_dirs(&dirs) {
+        eprintln!("Flowy: {e}");
+        return;
+    }
     flowy_app::diag::init(&dirs.logs, env!("CARGO_PKG_VERSION"));
     #[cfg(windows)]
     flowy_app::diag::capture_stderr();

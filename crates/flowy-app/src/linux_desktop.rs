@@ -1,5 +1,8 @@
 //! Linux masaüstü servisleri. Portal çağrıları arayüz iş parçacığını bekletmez.
 use std::collections::HashMap;
+use std::fs::{self, DirBuilder, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use zbus::{
@@ -39,6 +42,83 @@ pub fn data_dirs() -> Option<crate::DataDirs> {
         ytmusic: cache.join("ytmusic"),
         logs: data.join("logs"),
     })
+}
+
+// Üst dizinler XDG'ye ya da kullanıcıya ait olabilir. Yalnız Flowy'nin kendi
+// dizinlerini daralt; işlem boyunca aynı dizine bağlı kalmak için açık tanıtıcı kullan.
+fn private_dir(path: &Path, tighten: bool) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists && !tighten => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(e),
+    }
+    let dir = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = dir.metadata()?;
+    // SAFETY: geteuid bağımsız değişken ve işaretçi almaz.
+    if meta.uid() != unsafe { libc::geteuid() } {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    if meta.mode() & 0o777 != 0o700 {
+        dir.set_permissions(Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+pub fn prepare_dirs(dirs: &crate::DataDirs) -> io::Result<()> {
+    let data = dirs.db.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let cache = dirs.images.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let managed = data.ends_with("flowy") || data.ends_with("flowy-trial");
+    private_dir(data, managed)?;
+    if cache != data {
+        private_dir(cache, true)?;
+    }
+    for path in [
+        &dirs.logs,
+        &dirs.images,
+        &dirs.ytmusic,
+        &cache.join("headphones"),
+    ] {
+        private_dir(path, true)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_flowy_directories_are_private() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path();
+        let root = parent.join("flowy");
+        fs::set_permissions(parent, Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, Permissions::from_mode(0o755)).unwrap();
+        let dirs = crate::data_dirs(Some(root.clone()), PathBuf::new(), PathBuf::new());
+        prepare_dirs(&dirs).unwrap();
+        for dir in [
+            &root,
+            &dirs.logs,
+            &dirs.images,
+            &dirs.ytmusic,
+            &root.join("headphones"),
+        ] {
+            assert_eq!(fs::metadata(dir).unwrap().mode() & 0o777, 0o700);
+        }
+        assert_eq!(fs::metadata(parent).unwrap().mode() & 0o777, 0o755);
+        let link = root.join("link");
+        std::os::unix::fs::symlink(parent, &link).unwrap();
+        assert!(private_dir(&link, true).is_err());
+        assert_eq!(fs::metadata(parent).unwrap().mode() & 0o777, 0o755);
+    }
 }
 
 pub fn light_theme() -> bool {
