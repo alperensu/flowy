@@ -1,0 +1,43 @@
+name: Linux deneme
+# Hazır AppImage'ı gerçek masaüstü oturumlarında (sanal ekran) açar, görüntü alır.
+on:
+  push:
+    branches: [linux-deneme]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  masaustu:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        masa: [kde, gnome]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MASA: ${{ matrix.masa }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Kurulum
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-utils x11-xserver-utils xdotool wmctrl imagemagick dbus-x11 playerctl gnome-keyring libsecret-tools libfuse2 libgl1-mesa-dri libegl1 fonts-noto-core fonts-noto-cjk pulseaudio ffmpeg
+          if [ "$MASA" = kde ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends plasma-desktop plasma-workspace kwin-x11 breeze breeze-icon-theme
+          else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnome-shell gnome-session gnome-shell-extension-appindicator yaru-theme-icon; fi
+      - name: AppImage indir
+        run: |
+          id=$(cat scripts/linux-deneme/kosu)
+          gh run download "$id" -R "$GITHUB_REPOSITORY" -n Flowy-linux-x86_64 -D paket
+          (cd paket && sha256sum -c ./*.sha256)
+          mkdir -p "$HOME/Uygulama lar"; cp paket/*.AppImage "$HOME/Uygulama lar/Flowy.AppImage"; chmod +x "$HOME/Uygulama lar/Flowy.AppImage"
+      - name: Dene
+        run: |
+          mkdir -p cikti
+          export XDG_RUNTIME_DIR=/tmp/calisma; mkdir -p -m 700 $XDG_RUNTIME_DIR
+          timeout 900 xvfb-run -a -s "-screen 0 1600x900x24 +extension GLX +extension RANDR" dbus-run-session -- bash scripts/linux-deneme/dene.sh 2>&1 | tee cikti/gunluk.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: deneme-${{ matrix.masa }}
+          path: cikti

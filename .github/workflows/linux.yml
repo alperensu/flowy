@@ -2,7 +2,7 @@ name: Linux
 
 on:
   push:
-    branches: [linux, "linux-*"]
+    branches: [linux]
 
 jobs:
   check:
