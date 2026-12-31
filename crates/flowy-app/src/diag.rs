@@ -71,19 +71,36 @@ struct Info {
     profile: Option<String>,
 }
 
+#[cfg(target_os = "linux")]
+static REAL_HOME: OnceLock<Option<String>> = OnceLock::new();
+
+fn profile() -> Option<String> {
+    let profile = std::env::var(if cfg!(target_os = "linux") {
+        "HOME"
+    } else {
+        "USERPROFILE"
+    })
+    .ok()
+    .filter(|p| p.len() > 3);
+    #[cfg(target_os = "linux")]
+    REAL_HOME.get_or_init(|| profile.as_deref().and_then(canonical_home));
+    profile
+}
+
+#[cfg(target_os = "linux")]
+fn canonical_home(home: &str) -> Option<String> {
+    let path = std::fs::canonicalize(home).ok()?;
+    let real = path.to_str()?;
+    (real != "/" && real != home).then(|| real.to_owned())
+}
+
 /// Günlüğü kurar: klasörü oluşturur ve yazıcı iş parçacığını başlatır. Bir kez çağrılır;
 /// ikinci çağrı yok sayılır. Klasör yazılamıyorsa günlük yalnız bellekte tutulur.
 pub fn init(dir: &Path, version: &str) {
     let _ = INFO.set(Info {
         version: version.to_string(),
         os: os_build(),
-        profile: std::env::var(if cfg!(target_os = "linux") {
-            "HOME"
-        } else {
-            "USERPROFILE"
-        })
-        .ok()
-        .filter(|p| p.len() > 3),
+        profile: profile(),
     });
     if std::fs::create_dir_all(dir).is_err() {
         return;
@@ -111,13 +128,7 @@ fn info() -> Info {
     INFO.get_or_init(|| Info {
         version: env!("CARGO_PKG_VERSION").to_string(),
         os: os_build(),
-        profile: std::env::var(if cfg!(target_os = "linux") {
-            "HOME"
-        } else {
-            "USERPROFILE"
-        })
-        .ok()
-        .filter(|p| p.len() > 3),
+        profile: profile(),
     })
     .clone()
 }
@@ -384,12 +395,23 @@ fn secret_ident(orig: &str) -> bool {
 /// Kullanıcı klasörünü `%USERPROFILE%` ile, diğer `Users\<ad>` kalıplarını `<kullanıcı>` ile ve
 /// gizli anahtarların değerlerini `<gizli>` ile değiştirir.
 pub fn redact(text: &str, profile: Option<&str>) -> String {
+    #[cfg(target_os = "linux")]
+    let real = REAL_HOME.get().and_then(Option::as_deref);
+    #[cfg(not(target_os = "linux"))]
+    let real = None;
+    redact_profiles(text, profile, real)
+}
+
+fn redact_profiles(text: &str, profile: Option<&str>, real: Option<&str>) -> String {
     let mut s = text.to_string();
     if let Some(p) = profile {
         let p = p.trim_end_matches(['\\', '/']);
         for variant in [p.to_string(), p.replace('\\', "/"), p.replace('\\', "\\\\")] {
             s = replace_ci(&s, &variant, "%USERPROFILE%");
         }
+    }
+    if let Some(real) = real {
+        s = replace_ci(&s, real, "%USERPROFILE%");
     }
     s = mask_users(&s);
     s = mask_audio_device(&s);
@@ -444,7 +466,16 @@ fn mask_users(s: &str) -> String {
     let bytes = s.as_bytes();
     while i < s.len() {
         let rest = &lower[i..];
-        let sep_len = if rest.starts_with("\\\\users\\\\") {
+        let linux_prefix = if cfg!(target_os = "linux") {
+            ["/home/", "/run/media/", "/media/"]
+                .into_iter()
+                .find(|prefix| rest.starts_with(*prefix))
+        } else {
+            None
+        };
+        let sep_len = if let Some(prefix) = linux_prefix {
+            prefix.len()
+        } else if rest.starts_with("\\\\users\\\\") {
             9
         } else if rest.starts_with("\\users\\") || rest.starts_with("/users/") {
             7
@@ -467,12 +498,18 @@ fn mask_users(s: &str) -> String {
                 {
                     k += 1;
                 }
-                if k < s.len() && matches!(bytes[k], b'\\' | b'/') && k - (i + sep_len) <= 64 {
+                if k < s.len()
+                    && matches!(bytes[k], b'\\' | b'/')
+                    && k - (i + sep_len) <= 64
+                    && (linux_prefix.is_none() || k > j + 1)
+                {
                     j = k;
                 }
             }
             let name = &lower[i + sep_len..j];
-            if matches!(name, "public" | "default" | "all users") || name.is_empty() {
+            if name.is_empty()
+                || (linux_prefix.is_none() && matches!(name, "public" | "default" | "all users"))
+            {
                 out.push_str(&s[i + sep_len..j]);
             } else {
                 out.push_str("<kullanıcı>");
@@ -1711,7 +1748,31 @@ mod tests {
         let s = redact("D:\\Users\\Baska\\a.txt C:\\Users\\Public\\b", p);
         assert_eq!(s, "D:\\Users\\<kullanıcı>\\a.txt C:\\Users\\Public\\b");
         let s = redact("/home/x /Users/mehmet/Music", None);
+        #[cfg(not(target_os = "linux"))]
         assert_eq!(s, "/home/x /Users/<kullanıcı>/Music");
+        #[cfg(target_os = "linux")]
+        assert_eq!(s, "/home/<kullanıcı> /Users/<kullanıcı>/Music");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_paths_and_linked_home_are_masked() {
+        let text = "/home/public/a /media/Ali Veli/disk /run/media/ışık/disk";
+        assert_eq!(
+            redact(text, None),
+            "/home/<kullanıcı>/a /media/<kullanıcı>/disk /run/media/<kullanıcı>/disk"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("private");
+        let link = dir.path().join("alias");
+        std::fs::create_dir(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let canonical = canonical_home(link.to_str().unwrap()).unwrap();
+        let text = format!("{canonical}/song {}/song", link.display());
+        assert_eq!(
+            redact_profiles(&text, link.to_str(), Some(&canonical)),
+            "%USERPROFILE%/song %USERPROFILE%/song"
+        );
     }
 
     #[test]
