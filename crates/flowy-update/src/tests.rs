@@ -1031,6 +1031,7 @@ fn state_of(tmp: &Path) -> crate::state::UpdateState {
 }
 
 /// Records an installed-app exe in state, as `launch_after_exit` does.
+#[cfg(windows)]
 fn set_app_exe(tmp: &Path) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let updates = tmp.join("updates");
@@ -1062,6 +1063,8 @@ fn helper_verifies_then_installs_and_records_attempt() {
     assert!(st.pending.is_some() && st.failed.is_none() && o.relaunched.is_empty());
 }
 
+// Windows kurulum yardımcısı ve kayıt defteri yolu.
+#[cfg(windows)]
 #[test]
 fn transient_failures_keep_installer_then_escalate() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1108,6 +1111,8 @@ fn transient_failures_keep_installer_then_escalate() {
     assert!(matches!(out, CheckOutcome::Deferred { .. }), "{out:?}");
 }
 
+// Windows kurulum yardımcısı ve kayıt defteri yolu.
+#[cfg(windows)]
 #[test]
 fn permanent_failures_delete_and_back_off() {
     // Elevation required.
@@ -1139,6 +1144,8 @@ fn permanent_failures_delete_and_back_off() {
     assert_eq!(o.relaunched, [exe]);
 }
 
+// Windows kurulum yardımcısı ve kayıt defteri yolu.
+#[cfg(windows)]
 #[test]
 fn helper_reopens_app_after_install() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1390,6 +1397,8 @@ fn wait_for_pid_behaviour() {
     assert!(wait_for_pid(pid, Duration::from_secs(5)));
 }
 
+// Windows kurulum yardımcısı ve kayıt defteri yolu.
+#[cfg(windows)]
 #[test]
 fn portable_detection() {
     use crate::InstallKind::{Installed, Portable};

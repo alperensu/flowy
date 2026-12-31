@@ -1185,6 +1185,8 @@ mod tests {
         );
     }
 
+    // Windows yolları: ters eğik çizgi yalnız orada ayırıcıdır.
+    #[cfg(windows)]
     #[test]
     fn library_paths_are_games_even_windowed() {
         let cfg = Config::default();
