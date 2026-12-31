@@ -12,7 +12,6 @@ component Ust inherits Rectangle {
     property <bool> mac: Settings.titlebar && Settings.tb-style == 2;
     property <length> sol: root.mac ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap : Settings.tb-margin;
     property <length> logo-x: root.sol + 2 * Settings.tb-btn-w + Settings.tb-gap + 12px;
-    property <length> sag: Settings.titlebar && !root.mac ? 156px : 12px;
     function bildir() {
         Plakci.ust-alan(Settings.tb-h, root.logo-x - 4px, root.logo-x + 98px, 0px, 0px);
     }
@@ -32,16 +31,6 @@ component Ust inherits Rectangle {
         Image { width: 100%; height: 28px; source: @image-url("../../brand/flowy-lockup-word.svg"); colorize: Theme.text; }
         TouchArea { mouse-cursor: pointer; clicked => { Hifi.logo = !Hifi.logo; } }
         KeyFocus { activate => { Hifi.logo = !Hifi.logo; } }
-    }
-    Text {
-        x: root.logo-x + 110px;
-        width: root.width - self.x - root.sag;
-        text: "Hi-Fi";
-        font-size: Theme.fs-15;
-        font-weight: Theme.w-strong;
-        color: Theme.text;
-        vertical-alignment: center;
-        horizontal-alignment: right;
     }
 }
 

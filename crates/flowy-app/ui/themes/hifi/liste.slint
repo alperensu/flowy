@@ -123,4 +123,11 @@ export component Baslik inherits Rectangle {
             }
         }
     }
+    // Sıralama şeridi ve düzenleme notu sayfadan gelir.
+    Rectangle {
+        y: root.chips-y;
+        width: root.width;
+        height: root.chips-h;
+        @children
+    }
 }

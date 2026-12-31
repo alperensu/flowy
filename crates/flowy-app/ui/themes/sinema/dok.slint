@@ -6,6 +6,7 @@ import { KeyFocus } from "../../components/focus.slint";
 import { SongCover, SongIdentity } from "../../components/song_motion.slint";
 import { NavButtons } from "../../shell/titlebar.slint";
 import { Slider } from "../../components/slider.slint";
+import { Drag } from "../../components/drag.slint";
 import { Plakci } from "../plakci/durum.slint";
 import { SarkiIslem, HizDugme, UykuDugme, PanelDugme, CihazDugme, MiniDugme, PlakCip } from "../plakci/parcalar.slint";
 import { Sinema } from "perde.slint";
@@ -346,7 +347,14 @@ export component Dok inherits Rectangle {
                 accessible-enabled: root.var;
                 accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
                 accessible-action-default => { if root.var { AppState.toggle-panel(); } }
-                TouchArea { enabled: root.var; mouse-cursor: pointer; clicked => { AppState.toggle-panel(); } }
+                TouchArea {
+                    enabled: root.var;
+                    mouse-cursor: pointer;
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+                    }
+                    clicked => { if !Drag.blocks-click { AppState.toggle-panel(); } }
+                }
                 KeyFocus { enabled: root.var; radius: parent.width / 2; activate => { AppState.toggle-panel(); } }
             }
             VerticalLayout {

@@ -117,7 +117,9 @@ export component Ekran inherits Cam {
     property <length> kenar: root.tel ? 16px : 24px;
     property <length> ic: root.width - 2 * root.kenar;
     property <length> ad-w: root.tel || root.kisa ? root.ic : root.ic * 0.47;
-    property <length> boy: (root.kisa ? 28px : root.tel ? 44px : root.buyuk ? 72px : 52px) * Settings.text-scale;
+    // Büyük ad, altındaki sanatçı ile süreye yer bırakacak kadar büyür.
+    property <length> boy: root.kisa ? 28px * Settings.text-scale : root.tel ? 44px * Settings.text-scale
+        : min((root.buyuk ? 72px : 52px) * Settings.text-scale, max(32px, konum.y - Theme.fs-20 - 18px));
     property <length> metin: olcu.preferred-width <= root.ad-w ? root.boy
         : root.buyuk && olcu.preferred-width * 0.75 <= root.ad-w ? root.boy * 0.75
         : min(root.boy, 40px * Settings.text-scale);

@@ -508,6 +508,7 @@ fn hifi_shots() {
     now.set_plain_lines(model(vec!["Zamansız sözler".into(), "İkinci satır".into()]));
     s.cek("masa-calan-zamansiz", 1280, 800);
     s.calan();
+    s.liste();
     s.sayfa(Page::Playlist);
     s.cek("masa-liste", 1280, 800);
     s.cek("masa-liste-900", 900, 800);
@@ -523,22 +524,29 @@ fn hifi_shots() {
     }
     let phone = s.ui.global::<Phone>();
     phone.set_enabled(true);
+    phone.set_active(true);
+    s.ui.global::<Settings>().set_titlebar(false);
     s.sayfa(Page::Home);
     for (w, h) in [(360, 780), (430, 900), (800, 360)] {
         phone.set_now_open(false);
+        phone.set_landscape(w > h);
         s.cek(&format!("tel-ana-{w}"), w, h);
         phone.set_now_open(true);
         s.cek(&format!("tel-calan-{w}"), w, h);
         phone.set_now_open(false);
+        s.liste();
         s.sayfa(Page::Playlist);
         s.cek(&format!("tel-liste-{w}"), w, h);
         s.sayfa(Page::Home);
     }
+    phone.set_landscape(false);
     s.ui.global::<Settings>().set_text_scale(1.2);
     s.cek("tel-ana-120", 360, 780);
     phone.set_now_open(true);
     s.cek("tel-calan-120", 360, 780);
+    phone.set_landscape(true);
     s.cek("tel-yatay-120", 800, 360);
+    phone.set_landscape(false);
     phone.set_now_open(false);
     ev.set_status(2);
     s.cek("tel-hata", 360, 780);

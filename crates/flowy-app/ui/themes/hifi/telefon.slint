@@ -3,7 +3,7 @@ import { AppState, Page, SearchState, NowState, Pages } from "../../state.slint"
 import { KeyFocus } from "../../components/focus.slint";
 import { Plakci } from "../plakci/durum.slint";
 import { SarkiIslem, HizDugme, UykuDugme, CihazDugme } from "../plakci/parcalar.slint";
-import { Hifi, Cam, Unite, Simge, Tus, Yuz } from "parcalar.slint";
+import { Hifi, Cam, Unite, Simge, Yuz } from "parcalar.slint";
 import { Program } from "program.slint";
 import { Etiket } from "etiket.slint";
 import { Kapak, Bilgi } from "calan.slint";
@@ -68,14 +68,14 @@ export component TelMini inherits Rectangle {
             VerticalLayout {
                 padding-left: 12px;
                 padding-right: 12px;
-                padding-top: 4px;
-                padding-bottom: 6px;
+                padding-top: 2px;
+                padding-bottom: 5px;
                 HorizontalLayout {
                     spacing: 8px;
                     Text {
                         text: AppState.now.title;
                         font-family: Theme.font-display;
-                        font-size: 27px * Settings.text-scale;
+                        font-size: min(24px, 22px * Settings.text-scale);
                         color: Theme.screen-text;
                         overflow: elide;
                         horizontal-stretch: 1;
@@ -83,7 +83,7 @@ export component TelMini inherits Rectangle {
                     Text {
                         text: AppState.position-text;
                         font-family: Theme.font-display;
-                        font-size: 24px * Settings.text-scale;
+                        font-size: min(24px, 22px * Settings.text-scale);
                         color: Theme.screen-text;
                     }
                 }
@@ -157,10 +157,31 @@ component TelTuslar inherits VerticalLayout {
     Calma { boy: 48px; cal-w: 64px; }
     HorizontalLayout {
         alignment: center;
-        spacing: 6px;
-        CihazDugme { size: 48px; }
-        HizDugme { size: 48px; }
-        UykuDugme { size: 48px; }
+        spacing: 5px;
+        Simge {
+            icon: @image-url("../../icons/mic-vocal.svg");
+            label: @tr("Sözler");
+            enabled: AppState.now.has-track;
+            clicked => { Hifi.sekme = 0; Hifi.detay = true; }
+        }
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            Yuz { basili: hiz.active || hiz.pressed; uzerinde: hiz.hovered; }
+            hiz := HizDugme { size: 48px; cizgi: false; }
+        }
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            Yuz { basili: uyku.active || uyku.pressed; uzerinde: uyku.hovered; }
+            uyku := UykuDugme { size: 48px; cizgi: false; }
+        }
+        Rectangle {
+            width: 48px;
+            height: 48px;
+            Yuz { basili: cihaz.active || cihaz.pressed; uzerinde: cihaz.hovered; }
+            cihaz := CihazDugme { size: 48px; cizgi: false; }
+        }
         Simge {
             icon: @image-url("../../icons/share-2.svg");
             label: @tr("Paylaş");
@@ -171,12 +192,6 @@ component TelTuslar inherits VerticalLayout {
             label: @tr("Sıradakiler");
             clicked => { AppState.queue-open = true; }
         }
-    }
-    HorizontalLayout {
-        spacing: 8px;
-        alignment: center;
-        SarkiIslem { secenek: false; }
-        Tus { text: @tr("Sözler"); clicked => { Hifi.sekme = 0; Hifi.detay = true; } }
     }
 }
 
@@ -189,7 +204,7 @@ export component TelCalan inherits Rectangle {
     property <length> w: root.width - root.left-inset - root.right-inset - 20px;
     property <length> h: root.height - root.top-inset - root.bottom-inset - 62px;
     property <bool> kaset: !root.landscape && root.height >= 700px && root.h >= 520px;
-    property <length> kaset-h: root.kaset ? min(202px, root.h - 426px) : 0px;
+    property <length> kaset-h: root.kaset ? min(202px, root.h - 370px) : 0px;
     visible: Phone.now-open && !AppState.queue-open;
     background: Theme.bg;
     changed visible => { if !self.visible { Hifi.detay = false; Hifi.kapak = false; } }
@@ -214,6 +229,8 @@ export component TelCalan inherits Rectangle {
             overflow: elide;
             horizontal-stretch: 1;
         }
+        SarkiIslem { secenek: false; }
+        Rectangle { width: 6px; }
         Simge {
             icon: @image-url("../../icons/ellipsis.svg");
             label: @tr("Şarkı seçenekleri");
@@ -234,8 +251,8 @@ export component TelCalan inherits Rectangle {
         Unite {
             x: 0;
             y: 0;
-            width: root.landscape ? parent.width - 304px : parent.width;
-            height: root.landscape ? parent.height : parent.height - 184px;
+            width: root.landscape ? parent.width - 326px : parent.width;
+            height: root.landscape ? parent.height : parent.height - 128px;
             if root.kaset: Kapak {
                 y: 10px;
                 width: parent.width - 20px;
@@ -249,10 +266,10 @@ export component TelCalan inherits Rectangle {
             }
         }
         TelTuslar {
-            x: root.landscape ? parent.width - 294px : 0px;
-            y: root.landscape ? 0px : parent.height - 178px;
-            width: root.landscape ? 294px : parent.width;
-            height: root.landscape ? parent.height : 178px;
+            x: root.landscape ? parent.width - 317px : 0px;
+            y: root.landscape ? 0px : parent.height - 118px;
+            width: root.landscape ? 317px : parent.width;
+            height: root.landscape ? parent.height : 118px;
         }
     }
 }
