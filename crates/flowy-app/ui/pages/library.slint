@@ -9,6 +9,7 @@ import { KeyFocus } from "../components/focus.slint";
 import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
 import { Drag } from "../components/drag.slint";
+import { KitaplikUst } from "../themes/flowfy/kitaplik_genis.slint";
 
 component SpotifyImportCard inherits Rectangle {
     property <bool> help;
@@ -228,6 +229,11 @@ export component LibraryPage inherits Rectangle {
     changed pick-seq => {
         if OptionSheet.pick-owner == "lib-sort" {
             LibraryState.set-sort(OptionSheet.pick-index);
+        } else if OptionSheet.pick-owner == "lib-sort-genis" {
+            if OptionSheet.pick-index == 5 {
+                LibraryState.descending = !LibraryState.descending;
+                LibraryState.filter-items();
+            } else { LibraryState.set-sort(OptionSheet.pick-index); }
         } else if OptionSheet.pick-owner == "lib-density" {
             LibraryState.density = OptionSheet.pick-index;
             LibraryState.density-committed(OptionSheet.pick-index);
@@ -235,20 +241,29 @@ export component LibraryPage inherits Rectangle {
     }
     property <bool> offline-view: Phone.active && LibraryState.offline-only && !LibraryState.in-folder;
     property <bool> narrow: root.width < 760px;
+    // Flowfy geniş görünümü: üst bölümü tema çizer, kartlar 12 px içeriden başlar.
+    property <bool> duz: Theme.kind == 7 && !Phone.active;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
 
     // Akışkan seçim hapları (yerleşimin altında; yalnız geçişte görünür).
     density-pill := LiquidPill { }
+    ust := Rectangle {
+        y: 0;
+        height: root.duz ? ust-ic.preferred-height : 0px;
+        ust-ic := VerticalLayout {
+            if root.duz: KitaplikUst { }
+        }
+    }
 
     VerticalLayout {
-        padding-left: Phone.active ? 12px : Theme.sp-32;
-        padding-right: Theme.sp-16;
-        padding-top: Theme.sp-32;
-        spacing: Theme.sp-16;
+        padding-left: Phone.active ? 12px : root.duz ? (root.downloads || root.tagview ? 24px : 12px) : Theme.sp-32;
+        padding-right: root.duz ? self.padding-left : Theme.sp-16;
+        padding-top: root.duz ? ust.height : Theme.sp-32;
+        spacing: root.duz ? Theme.sp-8 : Theme.sp-16;
 
-        HorizontalLayout {
+        if !root.duz: HorizontalLayout {
             spacing: Theme.sp-12;
             padding-right: Phone.active ? 0px : Theme.sp-16;
             PageTitle {
@@ -308,7 +323,7 @@ export component LibraryPage inherits Rectangle {
 
         if !LibraryState.in-folder && !root.offline-view && ImportState.spotify-available: SpotifyImportCard {}
 
-        if !LibraryState.in-folder && !Phone.active: Flickable {
+        if !root.duz && !LibraryState.in-folder && !Phone.active: Flickable {
             // Çipler dar pencerede sığmazsa yatay kaydırılır (kenar çubuğu açıkken sayfa dardır).
             height: 32px;
             interactive: true;
@@ -641,7 +656,7 @@ export component LibraryPage inherits Rectangle {
                 if i == LibraryState.tag-tracks.length - 1: Rectangle { height: Theme.sp-32; }
             }
         }
-        if !Phone.active && !root.offline-view && !root.downloads && !root.tagview: HorizontalLayout {
+        if !root.duz && !Phone.active && !root.offline-view && !root.downloads && !root.tagview: HorizontalLayout {
             spacing: 4px;
             IconButton {
                 icon: @image-url("../icons/search.svg");

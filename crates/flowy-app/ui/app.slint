@@ -284,7 +284,7 @@ export component AppWindow inherits Window {
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
     property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.flowfy ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? root.flowfy-kitaplik : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? (root.flowfy-genis ? 0px : root.flowfy-kitaplik) : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir. Sağ panel açıkken
     // 1365 px'in altında 288, yer varsa 420 px; 900 px'in altında yalnız kapaklar.
@@ -309,12 +309,14 @@ export component AppWindow inherits Window {
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - (root.hifi ? 8px : root.flowfy ? 0px : 2 * root.inset) - root.top-y;
-    property <length> content-x: root.hifi ? 8px + (root.hifi-raf > 0px ? root.hifi-raf + 10px : 0px) : root.phone ? root.safe-left + root.rail-w : root.inset + root.side-w + root.inset;
+    property <length> content-x: root.hifi ? 8px + (root.hifi-raf > 0px ? root.hifi-raf + 10px : 0px) : root.phone ? root.safe-left + root.rail-w : root.flowfy-genis ? root.inset : root.inset + root.side-w + root.inset;
     property <length> content-right: root.phone ? root.safe-right : root.inset;
     property <bool> shortcuts-help-open: false;
     // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
-    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi || root.flowfy);
+    // Flowfy: Kütüphane sayfası sol sütunun yerine bütün genişliği kaplar.
+    property <bool> flowfy-genis: root.flowfy && router.page == Page.library;
+    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (!root.flowfy-genis || AppState.queue-open || AppState.devices-open) && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi || root.flowfy);
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     // Flowfy: kayıtlı varsayılan genişlik (360) taslaktaki 300 px olarak çizilir.
@@ -1134,14 +1136,14 @@ export component AppWindow inherits Window {
             height: root.top-h;
         }
 
-        if root.flowfy && !NowState.fullscreen: Kitaplik {
+        if root.flowfy && !root.flowfy-genis && !NowState.fullscreen: Kitaplik {
             x: 8px;
             y: root.top-y;
             width: root.side-w;
             height: root.top-h;
             acilabilir: root.width >= 900px;
         }
-        if root.flowfy && !NowState.fullscreen && root.width >= 900px: KitaplikTutamak {
+        if root.flowfy && !root.flowfy-genis && !NowState.fullscreen && root.width >= 900px: KitaplikTutamak {
             x: 8px + root.side-w;
             y: root.top-y;
             width: 8px;
