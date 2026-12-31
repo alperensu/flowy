@@ -1,0 +1,361 @@
+import { Theme, Settings, Motion, Phone, Animations } from "../../theme.slint";
+import { AppState, Page, Pages, AudioState, NowState, SettingsState } from "../../state.slint";
+import { ShuffleButton, ModeButton, TipBubble } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { SongCover, SongIdentity } from "../../components/song_motion.slint";
+import { Slider } from "../../components/slider.slint";
+import { Drag } from "../../components/drag.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { SarkiIslem, HizDugme, UykuDugme, CihazDugme, MiniDugme } from "../plakci/parcalar.slint";
+import { Flowfy, Simge, Kutu } from "parcalar.slint";
+
+// Karıştır, önceki, çal, sonraki, tekrar. Simge merkezleri 8, 50, 100, 150 ve 192 px'tedir.
+export component Calma inherits Rectangle {
+    // Telefonda aynı sıra daha büyük çizilir.
+    property <bool> var: AppState.now.has-track;
+    width: 200px;
+    height: 36px;
+    ShuffleButton {
+        x: -8px;
+        width: 32px;
+        height: 32px;
+        colors: Flowfy.simge;
+        mode: AppState.now.shuffle-mode;
+        enabled: root.var;
+        tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+            : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+            : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
+        clicked => { AppState.toggle-shuffle(); }
+    }
+    Simge {
+        x: 34px;
+        show-dot: false;
+        icon: @image-url("../../icons/skip-back-fill.svg");
+        enabled: root.var;
+        label: @tr("Önceki");
+        clicked => { AppState.prev(); }
+    }
+    cal := Rectangle {
+        x: 84px;
+        width: 32px;
+        height: 32px;
+        border-radius: 16px;
+        background: #ffffff;
+        opacity: root.var ? 1 : 0.35;
+        transform-scale: cal-ta.pressed ? 0.96 : cal-ta.has-hover ? 1.06 : 1;
+        animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+        accessible-role: button;
+        accessible-label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        accessible-enabled: root.var;
+        accessible-action-default => { if root.var { AppState.toggle-play(); } }
+        Image {
+            width: 18px;
+            height: 18px;
+            source: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+            colorize: #000000;
+        }
+        cal-ta := TouchArea {
+            enabled: root.var;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { AppState.toggle-play(); }
+        }
+        cal-kf := KeyFocus { enabled: root.var; radius: 16px; activate => { AppState.toggle-play(); } }
+        TipBubble { text: cal.accessible-label; uzerinde: cal-ta.has-hover; odakta: cal-kf.has-focus; }
+    }
+    Simge {
+        x: 134px;
+        show-dot: false;
+        icon: @image-url("../../icons/skip-forward-fill.svg");
+        enabled: root.var;
+        label: @tr("Sonraki");
+        clicked => { AppState.next(); }
+    }
+    ModeButton {
+        x: 176px;
+        width: 32px;
+        height: 32px;
+        colors: Flowfy.simge;
+        kind: "repeat";
+        state: AppState.now.repeat;
+        badge: AppState.now.repeat == 2 ? "1" : "";
+        enabled: root.var;
+        label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+        tip: self.label;
+        clicked => { AppState.cycle-repeat(); }
+    }
+}
+
+component Sure inherits Text {
+    width: 32px * max(1, Settings.text-scale) + (AppState.now.duration-ms >= 3600000 ? 16px : 0px);
+    font-size: Flowfy.yazi(12px);
+    color: Theme.text-2;
+    vertical-alignment: center;
+}
+
+// Geçen süre, ince çizgi, kalan ya da toplam süre. Üstüne gelince çizgi yeşile döner.
+export component Konum inherits HorizontalLayout {
+    property <int> sure: AppState.now.duration-ms;
+    property <int> simdi: surgu.dragging ? surgu.shown * root.sure : AppState.position-ms;
+    height: 16px;
+    spacing: 8px;
+    Sure {
+        text: surgu.dragging ? Plakci.sure(root.simdi) : AppState.now.has-track ? AppState.position-text : "0:00";
+        horizontal-alignment: right;
+    }
+    surgu := Slider {
+        height: 16px;
+        horizontal-stretch: 1;
+        fill: surgu.hovered ? Theme.accent : Theme.bar-fill;
+        rail-color: Theme.track;
+        immediate: !Phone.active;
+        value: root.sure > 0 ? AppState.position-ms / root.sure : 0;
+        wave: SettingsState.waveform ? NowState.wave-peaks : [];
+        enabled: AppState.now.has-track && root.sure > 0;
+        label: @tr("Şarkı konumu");
+        bubble-text: Plakci.sure(surgu.shown * root.sure);
+        released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * root.sure); }
+        secondary-pressed => { AudioState.tune-open = AppState.now.has-track; }
+    }
+    // Tıklama kalan süre ile toplam süre arasında geçer, tercih saklanır.
+    Sure {
+        property <bool> kalan: SettingsState.time-remaining(true);
+        property <bool> acik: !Phone.active && AppState.now.has-track;
+        text: root.sure <= 0 ? "0:00" : self.kalan ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : AppState.now.duration-text;
+        accessible-role: button;
+        accessible-label: self.kalan ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+        accessible-value: self.text;
+        accessible-action-default => { SettingsState.set-time-mode(self.kalan ? 1 : 2); }
+        TouchArea {
+            enabled: parent.acik;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { SettingsState.set-time-mode(parent.kalan ? 1 : 2); }
+        }
+        KeyFocus {
+            enabled: parent.acik;
+            radius: 4px;
+            activate => { SettingsState.set-time-mode(parent.kalan ? 1 : 2); }
+        }
+    }
+}
+
+component Ses inherits Slider {
+    width: 93px;
+    height: 16px;
+    fill: self.hovered ? Theme.accent : Theme.bar-fill;
+    rail-color: Theme.track;
+    label: @tr("Ses");
+    value: AppState.volume;
+    key-step: Settings.volume-step;
+    wheel: true;
+    immediate: true;
+    moved(v) => { AppState.set-volume(v); }
+    released(v) => { AppState.commit-volume(v); }
+}
+
+component SesSimge inherits Simge {
+    in property <bool> kutulu;
+    show-dot: false;
+    icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : AppState.volume < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
+    label: root.kutulu ? @tr("Ses") : AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+    wheel: true;
+    clicked => {
+        if root.kutulu { Flowfy.araclar = false; Flowfy.ses = !Flowfy.ses; }
+        else { AppState.toggle-mute(); }
+    }
+}
+
+component TamEkran inherits Simge {
+    show-dot: false;
+    icon: @image-url("../../icons/maximize-2.svg");
+    enabled: AppState.now.has-track;
+    label: @tr("Tam ekran");
+    clicked => { Flowfy.kapat(); NowState.set-fullscreen(true); }
+}
+
+component HizSimge inherits HizDugme {
+    size: 32px;
+    icon-size: 18px;
+    colors: Flowfy.simge;
+    cizgi: false;
+    show-dot: true;
+    // Uyku zamanlayıcısı da bu kutudadır: çalışırken nokta yanar, kalan süre ipucunda yazar.
+    active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active || AppState.sleep-active;
+    tip: self.label + (AppState.sleep-active ? " · " + @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : "");
+}
+component UykuSimge inherits UykuDugme { size: 32px; icon-size: 18px; colors: Flowfy.simge; cizgi: false; show-dot: true; }
+component CihazSimge inherits CihazDugme { size: 32px; icon-size: 18px; colors: Flowfy.simge; cizgi: false; show-dot: true; }
+component MiniSimge inherits MiniDugme { size: 32px; icon-size: 18px; colors: Flowfy.simge; cizgi: false; show-dot: true; }
+
+export component Cubuk inherits Rectangle {
+    background: Theme.bar-bg;
+    accessible-role: groupbox;
+    accessible-label: @tr("Çalar");
+    property <bool> var: AppState.now.has-track;
+    // <1100: ses sürgüsü kutuya iner; <760: cihaz, mini ve tam ekran ⋯ kutusuna taşınır.
+    property <bool> dar: root.width < 1100px;
+    property <bool> ufak: root.width < 760px;
+    property <length> arac-w: root.ufak ? 183px : root.dar ? 249px : 348px;
+    property <length> cizgi-w: min(500px, root.width - 2 * (root.arac-w + 19px));
+    property <length> sol-w: (root.width - root.cizgi-w) / 2 - 16px - 24px;
+    changed dar => { Flowfy.ses = false; }
+    changed ufak => { Flowfy.araclar = false; }
+
+    // Bağlantı yokken kapak ve çizgi yavaşça soluklaşır; saat yalnız o sırada, pencere
+    // görünürken ve hareket açıkken çalışır.
+    property <bool> soluyor: Pages.offline && root.var && Animations.live && !Theme.lite && !AppState.window-minimized;
+    property <int> soluk-ms: 0;
+    property <float> soluk: root.soluyor ? 0.5 + 0.5 * sin(root.soluk-ms / 1700.0 * 360deg) : 0;
+    changed soluyor => { if !self.soluyor { root.soluk-ms = 0; } }
+    Timer { interval: 50ms; running: root.soluyor; triggered => { root.soluk-ms += 50; } }
+
+    // Çubuğun boş yeri: sağ tık çalan şarkının menüsünü açar.
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.var && self.mouse-x < root.sol-w + 16px {
+                Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    kapak := SongCover {
+        x: 16px;
+        width: 56px;
+        height: 56px;
+        border-radius: 4px;
+        clip: !Theme.lite;
+        background: Theme.popup;
+        opacity: 1 - 0.3 * root.soluk;
+        art: AppState.has-cover ? AppState.cover : @image-url("");
+        placeholder: true;
+        accessible-role: button;
+        accessible-enabled: root.var;
+        accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+        accessible-action-default => { if root.var { AppState.toggle-panel(); } }
+        TouchArea {
+            enabled: root.var;
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => { if !Drag.blocks-click { AppState.toggle-panel(); } }
+        }
+        KeyFocus {
+            enabled: root.var;
+            radius: 4px;
+            has-menu: true;
+            activate => { AppState.toggle-panel(); }
+            menu => { Pages.now-menu(kapak.absolute-position.x, kapak.absolute-position.y); }
+        }
+    }
+    kimlik := SongIdentity {
+        x: 84px;
+        width: max(24px, min(self.text-width, root.sol-w - 68px - islem.width));
+        height: Settings.text-scale >= 1.2 ? 52px : 42px;
+        draggable: true;
+        title-size: Flowfy.yazi(14px);
+        title-weight: 400;
+        artist-size: Flowfy.yazi(12px);
+        colors: Flowfy.simge;
+        secondary-color: Theme.text-2;
+        empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
+        menu(x, y) => { Pages.now-menu(x, y); }
+    }
+    // Kaydet simgesi yazının 12 px sağındadır (düğme kutusu simgeden 7 px geniştir).
+    islem := SarkiIslem {
+        x: kimlik.x + kimlik.width + 5px;
+        width: AppState.now.recommended ? 68px : 32px;
+        boy: 32px;
+        simge: 18px;
+        secenek: false;
+    }
+
+    Calma {
+        x: (root.width - self.width) / 2;
+        y: (root.height - 80px) / 2 + 14px;
+    }
+    Konum {
+        x: (root.width - self.width) / 2;
+        y: (root.height - 80px) / 2 + 56px;
+        width: root.cizgi-w;
+        opacity: 1 - 0.35 * root.soluk;
+    }
+
+    HorizontalLayout {
+        x: root.width - self.width - 9px;
+        y: (root.height - 32px) / 2;
+        width: root.arac-w + 14px;
+        height: 32px;
+        spacing: 1px;
+        alignment: end;
+        Simge {
+            icon: @image-url("../../icons/panel-cal.svg");
+            active: AppState.panel-open && !AppState.queue-open && !AppState.devices-open;
+            enabled: root.var;
+            label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
+            tip: @tr("Şimdi çalan paneli");
+            clicked => { AppState.toggle-panel(); }
+        }
+        Simge {
+            icon: @image-url("../../icons/mic-vocal.svg");
+            active: AppState.page == Page.now-playing && NowState.lyrics-visible;
+            enabled: root.var;
+            label: @tr("Sözler");
+            clicked => {
+                if AppState.page == Page.now-playing && NowState.lyrics-visible { AppState.go-back(); }
+                else {
+                    if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+                    NowState.lyrics-visible = true;
+                }
+            }
+        }
+        HizSimge { }
+        Simge {
+            icon: @image-url("../../icons/sira.svg");
+            active: AppState.queue-open;
+            label: @tr("Sıradakiler");
+            clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
+            Timer {
+                interval: 600ms;
+                running: Drag.active && !AppState.queue-open && Drag.inside(parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                triggered => { AppState.devices-open = false; AppState.queue-open = true; }
+            }
+        }
+        if !root.ufak: CihazSimge { }
+        SesSimge { kutulu: root.dar; }
+        if !root.dar: Rectangle { width: 98px; Ses { x: -2px; } }
+        if !root.ufak: MiniSimge { }
+        if !root.ufak: TamEkran { }
+        if root.ufak: Simge {
+            icon: @image-url("../../icons/ellipsis.svg");
+            label: @tr("Diğer araçlar");
+            active: AppState.devices-open || AppState.mini-open;
+            clicked => { Flowfy.ses = false; Flowfy.araclar = !Flowfy.araclar; }
+        }
+    }
+
+    if Flowfy.ses && root.dar: Kutu {
+        x: root.width - self.width - 16px;
+        y: -48px;
+        width: 156px;
+        height: 44px;
+        SesSimge { x: 6px; }
+        Ses { x: 44px; width: 98px; }
+    }
+    if Flowfy.araclar && root.ufak: Kutu {
+        x: root.width - self.width - 16px;
+        y: -48px;
+        width: 4 * 36px + 8px;
+        height: 44px;
+        HorizontalLayout {
+            padding: 6px;
+            spacing: 4px;
+            UykuSimge { }
+            CihazSimge { }
+            MiniSimge { }
+            TamEkran { }
+        }
+    }
+}

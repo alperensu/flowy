@@ -92,7 +92,11 @@ import { Calan as HifiCalan } from "themes/hifi/calan.slint";
 import { Program } from "themes/hifi/program.slint";
 import { Etiketler } from "themes/hifi/etiket.slint";
 import { Kabin, Katman } from "themes/hifi/kabin.slint";
-export { Hifi }
+import { Flowfy, Panel as FlowfyPanel } from "themes/flowfy/parcalar.slint";
+import { Ust as FlowfyUst } from "themes/flowfy/ust.slint";
+import { Kitaplik, KitaplikTutamak } from "themes/flowfy/kitaplik.slint";
+import { Cubuk as FlowfyCubuk } from "themes/flowfy/cubuk.slint";
+export { Hifi, Flowfy }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
 
@@ -122,6 +126,7 @@ export component AppWindow inherits Window {
         root.update-widget-palette();
         Phone.active = root.phone-layout;
         Settings.tb-offset = root.bar-offset;
+        Settings.tb-h = root.ust-bar-h;
         Phone.landscape = root.landscape;
         Keyboard.height = root.kb-open;
         Keyboard.top-inset = root.safe-top;
@@ -201,7 +206,7 @@ export component AppWindow inherits Window {
             Plakci.seritleri-temizle();
             AppState.sidebar-filter-open = false;
             AppState.sidebar-query = "";
-            if !root.plakci && !root.sinema { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.sinema && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
             root.restore-focus();
         }
     }
@@ -209,18 +214,39 @@ export component AppWindow inherits Window {
     changed sinema => {
         if !self.sinema {
             Sinema.kapat();
-            if !root.plakci && !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.hifi && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
         }
     }
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
     changed plakci => {
         if !self.plakci {
-            if !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.hifi && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
             Plakci.logo-acik = false;
             Plakci.araclar-acik = false;
         }
     }
-    property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3;
+    // Flowfy kabuğu: 64 px üst çubuk, solda kitaplık, ortada sayfa, sağda panel, altta çalar.
+    property <bool> flowfy: !root.phone && LayoutSlots.gezinme == 7;
+    property <bool> flowfy-temasi: Theme.kind == 7;
+    changed flowfy => {
+        if !self.flowfy {
+            Flowfy.kapat();
+            SearchState.ust-odak = false;
+            if !root.plakci && !root.sinema && !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+        }
+    }
+    changed flowfy-temasi => {
+        if !self.flowfy-temasi {
+            if Plakci.suzgec > 4 { Plakci.suzgec = 0; }
+            AppState.sidebar-tip = "";
+            AppState.sidebar-filter-open = false;
+            AppState.sidebar-query = "";
+            root.restore-focus();
+        }
+    }
+    property <length> ust-bar-h: root.flowfy ? 64px : 40px;
+    changed ust-bar-h => { Settings.tb-h = self.ust-bar-h; }
+    property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3 || Theme.kind == 7;
     changed plakci-temasi => { if !self.plakci-temasi { Plakci.seritleri-temizle(); } }
     property <bool> sinema-theme: Theme.kind == 2;
     // Sinema'da sayfalar yuvarlak bir kartın içinde durur; ana sayfa, liste ve çalma ekranı perdeye yayılır.
@@ -248,13 +274,19 @@ export component AppWindow inherits Window {
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
-    property <length> inset: root.hifi ? 8px : root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
+    property <length> inset: root.hifi || root.flowfy ? 8px : root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
     // Yüzen parçaların (panel, bildirim) kenar boşluğu.
-    property <length> edge: root.hifi ? 8px : root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
+    property <length> edge: root.hifi || root.flowfy ? 8px : root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.flowfy ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
+    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? root.flowfy-kitaplik : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+
+    // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir. Sağ panel açıkken
+    // 1365 px'in altında 288, yer varsa 420 px; 900 px'in altında yalnız kapaklar.
+    property <length> flowfy-kitaplik: root.width < 900px || AppState.sidebar-width == 72px ? 72px
+        : AppState.sidebar-width == 280px ? (root.width >= 1365px || (root.width >= 1100px && !root.panel-shown) ? 420px : 288px)
+        : clamp(AppState.sidebar-width, 280px, root.width < 1100px ? 320px : 420px);
 
     // Yatık raf: ana sayfada raf vardır; dar pencerede sütun yerine açılır panel gelir.
     property <length> bar-offset: Theme.kind == 0 ? root.side-w : 0px;
@@ -269,10 +301,10 @@ export component AppWindow inherits Window {
         : root.width < 1100px ? 200px : clamp(AppState.sidebar-width - 16px, 200px, 420px);
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: root.hifi ? root.hifi-ust + 90px : root.phone ? root.safe-top : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.hifi ? root.hifi-ust + 90px : root.phone ? root.safe-top : root.flowfy ? 64px : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
-    property <length> top-h: root.height - root.bar-h - root.together-h - (root.hifi ? 8px : 2 * root.inset) - root.top-y;
+    property <length> top-h: root.height - root.bar-h - root.together-h - (root.hifi ? 8px : root.flowfy ? 0px : 2 * root.inset) - root.top-y;
     property <length> content-x: root.hifi ? 8px + (root.hifi-raf > 0px ? root.hifi-raf + 10px : 0px) : root.phone ? root.safe-left + root.rail-w : root.inset + root.side-w + root.inset;
     property <length> content-right: root.phone ? root.safe-right : root.inset;
     property <bool> shortcuts-help-open: false;
@@ -281,8 +313,10 @@ export component AppWindow inherits Window {
     property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi);
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
-    property <length> panel-w: max(260px, min(AppState.panel-width, root.width * 0.42));
-    property <length> panel-slot: root.panel-t * (root.panel-w + root.edge);
+    // Flowfy: kayıtlı varsayılan genişlik (360) taslaktaki 300 px olarak çizilir.
+    property <length> panel-w: max(260px, min(root.flowfy && AppState.panel-width == 360px ? 300px : AppState.panel-width, root.width * 0.42));
+    // Flowfy: 1100 px'in altında panel sayfayı daraltmaz, üstüne biner.
+    property <length> panel-slot: root.flowfy && root.width < 1100px ? 0px : root.panel-t * (root.panel-w + root.edge);
     // Pencere açıkken sayfa alanları orta tuş kaydırmasını sahiplenmez (yalnız pencerenin kendi listeleri).
     property <int> modal-mask: (PaletteState.open ? 1 : 0) + (DialogState.open ? 2 : 0)
         + (MenuState.open ? 4 : 0) + (ImportState.open ? 8 : 0)
@@ -339,6 +373,7 @@ export component AppWindow inherits Window {
     changed palette-open => {
         if self.palette-open && root.hifi-tema { Hifi.kapat(); }
         if self.palette-open && Theme.kind == 2 { Sinema.kapat(); }
+        if self.palette-open { Flowfy.kapat(); }
         if !self.palette-open { root.restore-focus(); }
     }
     // Telefonda Geri tuşu kök odakta yakalanır; masaüstünde odak açan düğmeye döner.
@@ -364,7 +399,7 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && !root.hifi-tema && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && !root.hifi-tema && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Theme.kind != 7 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
@@ -412,6 +447,7 @@ export component AppWindow inherits Window {
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
         if self.fullscreen && root.hifi-tema { Hifi.kapat(); }
+        if self.fullscreen { Flowfy.kapat(); }
         if self.fullscreen { Plakci.araclar-acik = false; if root.sinema { Sinema.kapat(); } }
         AutoScroll.cancel-session();
         Drag.cancel();
@@ -421,6 +457,7 @@ export component AppWindow inherits Window {
     changed page => {
         if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
+        Flowfy.kapat();
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
@@ -429,6 +466,7 @@ export component AppWindow inherits Window {
     changed route-id => {
         if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
+        Flowfy.kapat();
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
@@ -492,7 +530,7 @@ export component AppWindow inherits Window {
             if AccountLibraryState.open { return reject; }
             if !root.phone && !root.any-modal && e.modifiers.control && !e.modifiers.alt {
                 if e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                    AppState.sidebar-width = clamp(AppState.sidebar-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                    AppState.sidebar-width = root.flowfy ? clamp(max(280px, root.side-w) + (e.text == Key.LeftArrow ? -24px : 24px), 281px, 420px) : clamp(AppState.sidebar-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
                     AppState.sidebar-width-committed(AppState.sidebar-width);
                     return accept;
                 }
@@ -515,7 +553,7 @@ export component AppWindow inherits Window {
                     if AppState.queue-open { AppState.queue-filter-focus += 1; }
                     else if AppState.page == Page.playlist || AppState.page == Page.album { DetailState.filter-open = true; }
                     else if AppState.page == Page.library { LibraryState.filter-open = true; }
-                    else { AppState.sidebar-filter-open = true; if root.hifi && root.hifi-raf == 0px { AppState.navigate(Page.library, ""); LibraryState.filter-open = true; } else if root.sinema { Sinema.ray = true; } else if root.plakci { Plakci.panel-acik = root.raf-panel; } else if root.side-w < 100px { AppState.sidebar-width = 280px; } }
+                    else { AppState.sidebar-filter-open = true; if (root.hifi && root.hifi-raf == 0px) || (root.flowfy && root.width < 900px) { AppState.navigate(Page.library, ""); LibraryState.filter-open = true; } else if root.sinema { Sinema.ray = true; } else if root.plakci { Plakci.panel-acik = root.raf-panel; } else if root.side-w < 100px { AppState.sidebar-width = 280px; } }
                     return accept;
                 }
             }
@@ -634,6 +672,7 @@ export component AppWindow inherits Window {
                 if root.hifi-tema && Hifi.kapat() { root.restore-focus(); return accept; }
                 if root.hifi-tema && Hifi.kapak { Hifi.kapak = false; root.restore-focus(); return accept; }
                 if Theme.kind == 2 && Sinema.kapat() { root.restore-focus(); return accept; }
+                if root.flowfy && Flowfy.kapat() { root.restore-focus(); return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
                 if !root.phone && DetailState.filter-open {
@@ -887,7 +926,15 @@ export component AppWindow inherits Window {
             width: router.width;
             height: router.height;
         }
+        // Flowfy: her sayfa yuvarlak köşeli koyu panelin içindedir.
+        if root.flowfy && !NowState.fullscreen: FlowfyPanel {
+            x: router.x;
+            y: router.y;
+            width: router.width;
+            height: router.height;
+        }
         router := Router {
+            border-radius: root.flowfy && !Theme.lite ? Theme.r-panel : 0px;
             visible: !NowState.fullscreen && !(root.phone && (LayoutSlots.tel-calan == 2 || LayoutSlots.tel-calan == 3) && Phone.now-open);
             x: root.content-x;
             y: root.top-y + (Theme.kind == 0 && !root.phone ? root.together-h : 0px);
@@ -1033,7 +1080,7 @@ export component AppWindow inherits Window {
         // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
         // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
         // Yılın özeti açıkken gizlenir: ilerleme çubuğunun üstüne binerdi.
-        if !Settings.titlebar && !root.plakci && !root.sinema && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
+        if !Settings.titlebar && !root.plakci && !root.sinema && !root.flowfy && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: Theme.kind == 0 ? 6px : root.top-y + 6px;
             width: nav.width;
@@ -1074,7 +1121,22 @@ export component AppWindow inherits Window {
             height: root.top-h;
         }
 
-        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.sinema || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
+        if root.flowfy && !NowState.fullscreen: Kitaplik {
+            x: 8px;
+            y: root.top-y;
+            width: root.side-w;
+            height: root.top-h;
+            acilabilir: root.width >= 900px;
+        }
+        if root.flowfy && !NowState.fullscreen && root.width >= 900px: KitaplikTutamak {
+            x: 8px + root.side-w;
+            y: root.top-y;
+            width: 8px;
+            height: root.top-h;
+            genislik: root.side-w;
+        }
+
+        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || root.flowfy || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.sinema || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
             x: root.content-x;
             y: min(AppState.sidebar-tip-y, root.height - 36px);
             width: min(root.width - self.x, tip-label.preferred-width + 24px);
@@ -1162,7 +1224,7 @@ export component AppWindow inherits Window {
         // yazı ölçekleri). Solda canlı simge, ortada başlık + durum, sağda konuk için ayrılma.
         if root.together-h > 0px: listen_together_bar := GlassPanel {
             x: Theme.kind == 0 && !root.phone ? root.content-x : root.inset;
-            y: Theme.kind == 0 && !root.phone ? root.top-y : root.height - root.bar-h - root.inset - root.together-h;
+            y: Theme.kind == 0 && !root.phone ? root.top-y : root.height - root.bar-h - (root.flowfy ? -6px : root.inset) - root.together-h;
             width: root.width - self.x - root.inset;
             height: root.together-h - (Theme.kind == 0 ? 0px : 6px);
             HorizontalLayout {
@@ -1369,6 +1431,18 @@ export component AppWindow inherits Window {
         if root.hifi && !NowState.fullscreen && (Hifi.logo || Hifi.araclar): Katman {
             ust-h: root.hifi-ust;
         }
+        if root.flowfy && !NowState.fullscreen: FlowfyCubuk {
+            x: 0;
+            y: root.height - root.bar-h;
+            width: root.width;
+            height: root.bar-h;
+        }
+        if root.flowfy && !NowState.fullscreen && StoryState.slide < 0: FlowfyUst {
+            x: 0;
+            y: 0;
+            width: root.width;
+            pencere-h: root.height;
+        }
         if root.sinema && !NowState.fullscreen && StoryState.slide < 0: Ust {
             x: 0;
             y: 0;
@@ -1417,18 +1491,18 @@ export component AppWindow inherits Window {
             y: 0px;
             width: root.width;
             height: root.height;
-            bottom-y: root.height - root.bar-h - root.inset + (root.plakci ? 0px : Theme.bar-gap);
+            bottom-y: root.height - root.bar-h - (root.flowfy ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
         }
 
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
         if Drag.active && !NowState.fullscreen && !root.pikapta: DropZone {
-            x: root.inset;
-            y: root.height - root.bar-h - root.inset + (root.plakci ? 0px : Theme.bar-gap);
-            width: root.width - 2 * root.inset;
+            x: root.flowfy ? 0px : root.inset;
+            y: root.height - root.bar-h - (root.flowfy ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
+            width: root.width - 2 * self.x;
             height: root.plakci ? root.bar-h : Theme.common-bar-h;
-            radius: root.plakci ? 0px : Theme.r-panel;
+            radius: root.plakci || root.flowfy ? 0px : Theme.r-panel;
             enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
             owner: "player";
             target: "player";

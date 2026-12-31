@@ -8,9 +8,9 @@ import { Flight } from "flight.slint";
 
 // Beğenilenler karosu: mor-mavi degrade üzerinde dolu kalp (kenar çubuğu, kütüphane, başlık).
 export component LikedTile inherits Rectangle {
-    in property <float> icon-ratio: 0.4;
+    in property <float> icon-ratio: Theme.kind == 7 ? 0.46 : 0.4;
     border-radius: Theme.r-cover-s;
-    background: @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
+    background: Theme.kind == 7 ? @linear-gradient(135deg, #ff5f7e 0%, #ffd788 100%) : @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
     Image {
         source: @image-url("../icons/heart-fill.svg");
         width: root.width * root.icon-ratio;

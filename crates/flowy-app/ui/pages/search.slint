@@ -216,7 +216,9 @@ export component SearchPage inherits Rectangle {
     // Odaktaki öneri satırının sırası (-1: yok). Tek değer: satırların odak değişimi hangi
     // sırayla işlenirse işlensin, eskisinin "kaybettim"i yenisinin "aldım"ını silmez.
     property <int> sugg-focus: -1;
-    property <bool> typing: (field.has-focus || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
+    // Flowfy'de kutu üst çubuktadır; sayfada ikinci kutu ve başlık çizilmez.
+    property <bool> ustte: !Phone.active && LayoutSlots.gezinme == 7;
+    property <bool> typing: ((root.ustte ? SearchState.ust-odak : field.has-focus) || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
 
 
     // En iyi sonuç şarkı değilse gösterilen kart (modelden okunur: kapağı gelince yenilenir).
@@ -228,7 +230,7 @@ export component SearchPage inherits Rectangle {
 
     // Telefonda dolu kutu odaklanmaz: klavye duran sonuçları örtmesin.
     function focus-field() {
-        if !Phone.active || SearchState.text == "" { field.focus-input(); }
+        if !root.ustte && (!Phone.active || SearchState.text == "") { field.focus-input(); }
     }
     init => { root.focus-field(); }
     // Rust odak ister (sayfa açılınca).
@@ -243,11 +245,13 @@ export component SearchPage inherits Rectangle {
         padding-top: Theme.sp-32;
         spacing: Theme.sp-16;
 
-        PageTitle {
+        if !root.ustte: PageTitle {
             text: @tr("Ara");
         }
 
         HorizontalLayout {
+            visible: !root.ustte;
+            max-height: root.ustte ? 0px : 44px;
             padding-right: Phone.active ? 0px : Theme.sp-16;
             field := TextField {
                 max-width: 640px;

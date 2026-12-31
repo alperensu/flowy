@@ -1,4 +1,4 @@
-import { Theme, Motion, Settings } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Settings } from "../theme.slint";
 import { AppState } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 
@@ -396,7 +396,8 @@ export component TitleBar inherits Rectangle {
         ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap
         : Settings.tb-margin;
 
-    NavButtons {
+    // Flowfy'nin geri ve ileri düğmeleri üst çubuğunun kendi öbeğindedir.
+    if LayoutSlots.gezinme != 7: NavButtons {
         x: root.nav-x;
         y: root.btn-y;
     }

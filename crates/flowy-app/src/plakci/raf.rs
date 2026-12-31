@@ -179,7 +179,11 @@ enum Yer {
 }
 
 fn suzgecten_gecer(it: &SidebarItem, suzgec: i32) -> bool {
-    match suzgec {
+    // 11, 12, 13: tür süzgeci ve yalnız indirilenler (Flowfy iki çipi birden seçtirir).
+    if suzgec > 10 && !it.downloaded {
+        return false;
+    }
+    match suzgec % 10 {
         1 => matches!(
             it.kind.as_str(),
             "playlist" | "rplaylist" | "liked" | "smart" | "automatic"
@@ -795,6 +799,13 @@ mod tests {
         assert_eq!(adlar(&rows, Girdi { suzgec: 2, ..G }), ["Duman"]);
         assert_eq!(adlar(&rows, Girdi { suzgec: 3, ..G }), ["Işık"]);
         assert_eq!(adlar(&rows, Girdi { suzgec: 4, ..G }), ["Liman"]);
+        // Tür ve "indirilenler" birlikte seçilebilir.
+        assert!(adlar(&rows, Girdi { suzgec: 12, ..G }).is_empty());
+        assert!(
+            adlar(&rows, Girdi { suzgec: 11, ..G })
+                .iter()
+                .all(|ad| ad == "Liman")
+        );
     }
 
     #[test]

@@ -87,6 +87,8 @@ export component SongIdentity inherits Rectangle {
     in property <string> album-id;
     // Alt çubuk: ad ve sanatçı tutulup sürüklenebilir.
     in property <bool> draggable;
+    // Sağ tık: çalan şarkının menüsü (pencere koordinatı).
+    callback menu(length, length);
     in property <string> empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
     property <string> key: AppState.now.track-key;
     property <NowPlayingView> a;
@@ -137,6 +139,7 @@ export component SongIdentity inherits Rectangle {
     if root.draggable: TouchArea {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
         }
     }
     for i in 2: layer := Rectangle {

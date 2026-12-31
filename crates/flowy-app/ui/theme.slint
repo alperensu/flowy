@@ -537,10 +537,10 @@ export global LayoutSlots {
         return Theme.kind > 0 && Theme.kind < supported.length && supported[Theme.kind] ? Theme.kind : 0;
     }
 
-    out property <int> zemin: pick([true, false, true, true]);
-    out property <int> gezinme: pick([true, true, true, true]);
-    out property <int> kitaplik-sutunu: pick([true, true, true, true]);
-    out property <int> oynatici: pick([true, true, true, true]);
+    out property <int> zemin: pick([true, false, true, true, false, false, false, true]);
+    out property <int> gezinme: pick([true, true, true, true, false, false, false, true]);
+    out property <int> kitaplik-sutunu: pick([true, true, true, true, false, false, false, true]);
+    out property <int> oynatici: pick([true, true, true, true, false, false, false, true]);
     out property <int> ana-govde: pick([true, true, true, true]);
     out property <int> calan-govde: pick([true, true, true, true]);
     out property <int> liste-basligi: pick([true, true, true, true]);

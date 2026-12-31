@@ -1663,8 +1663,20 @@ export component TextField inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     // Metin varken sağda silme düğmesi (arama kutuları).
     in property <bool> clearable;
+    // Temanın kendi kutusu başka ölçü isterse; varsayılanlar ortak ölçülerdir.
+    in property <length> icon-size: 18px;
+    in property <length> icon-x: 16px;
+    in property <length> text-x: root.icon.width > 0 ? 44px : 18px;
+    in property <length> end-pad: root.show-clear ? 44px : 18px;
+    in property <length> yazi-boyu: Theme.fs-15;
+    in property <color> ipucu-renk: Theme.text-3;
+    // Metin saklı durur, kutu boş görünür (odaklanınca geri gelir).
+    in property <bool> bekler: false;
     callback edited(string);
     callback accepted(string);
+    // Kutuya gelen tuş, metne işlenmeden önce.
+    callback tus(KeyEvent) -> EventResult;
+    tus(e) => { reject }
     property <bool> show-clear: root.clearable && root.text != "";
     // Kullanıcının kutuda bıraktığı son metin: farklıysa metin dışarıdan değişmiştir.
     property <string> typed;
@@ -1714,10 +1726,10 @@ export component TextField inherits Rectangle {
     }
 
     if root.icon.width > 0: Image {
-        x: 16px;
+        x: root.icon-x;
         source: root.icon;
-        width: 18px;
-        height: 18px;
+        width: root.icon-size;
+        height: root.icon-size;
         colorize: Theme.text-2;
     }
 
@@ -1725,19 +1737,19 @@ export component TextField inherits Rectangle {
         x: view.x;
         width: view.width;
         text: root.placeholder;
-        font-size: Theme.fs-15;
-        color: Theme.text-3;
+        font-size: root.yazi-boyu;
+        color: root.ipucu-renk;
         // Telefon klavyesinin henüz işlenmemiş harfleri de metindir.
-        visible: input.text == "" && input.preedit-text == "";
+        visible: root.bekler || (input.text == "" && input.preedit-text == "");
         vertical-alignment: center;
         overflow: elide;
     }
 
     // Kutudan uzun metin imleci izleyerek kayar, taşan kısım kırpılır.
     view := Rectangle {
-        x: root.icon.width > 0 ? 44px : 18px;
+        x: root.text-x;
         // En az 1px: tümüyle kırpılan kutu odak alamaz (açılırken genişleyen süzgeçler).
-        width: max(1px, root.width - self.x - (root.show-clear ? 44px : 18px));
+        width: max(1px, root.width - self.x - root.end-pad);
         height: 100%;
         clip: true;
         // Telefonda boş kutuda imleç tutamacı gösterilmez (altındaki yazının üstüne biner): Slint
@@ -1762,8 +1774,9 @@ export component TextField inherits Rectangle {
                             self.scroll = self.x;
                         }
                     }
-                    font-size: Theme.fs-15;
-                    color: Theme.text;
+                    font-size: root.yazi-boyu;
+                    color: root.bekler ? transparent : Theme.text;
+                    key-pressed(e) => { root.tus(e) }
                     selection-background-color: Theme.accent.with-alpha(0.40);
                     selection-foreground-color: Theme.text;
                     vertical-alignment: center;

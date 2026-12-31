@@ -3,7 +3,9 @@ import { KeyFocus } from "focus.slint";
 import { VolumeWheel } from "../state.slint";
 
 // Düğmenin üstünde beliren ad balonu (üst öğeyi kaplar, olay almaz).
-component TipBubble inherits Rectangle {
+export component TipBubble inherits Rectangle {
+    // Pencerenin üst kenarındaki düğmelerde balon alta açılır.
+    in property <bool> alta;
     in property <string> text;
     in property <bool> uzerinde;
     in property <bool> odakta;
@@ -23,9 +25,9 @@ component TipBubble inherits Rectangle {
         width: tip-text.preferred-width + 20px;
         height: 28px;
         x: (root.width - self.width) / 2;
-        y: -self.height - 8px;
+        y: root.alta ? root.height + 8px : -self.height - 8px;
         border-radius: Theme.corner(8px);
-        background: Theme.bg;
+        background: Theme.kind == 7 ? Theme.popup : Theme.bg;
         border-width: Theme.border-w;
         border-color: Theme.glass-border;
         drop-shadow-blur: Theme.elevation(12px);
@@ -53,6 +55,7 @@ export component IconButton inherits Rectangle {
     in property <bool> show-dot: false;
     in property <string> label;
     in property <string> tip;
+    in property <bool> tip-alta;
     // Ses düğmesi: fare tekerleği sesi değiştirir (bilgisayar).
     in property <bool> wheel;
     in property <bool> hover-scale: false;
@@ -118,6 +121,7 @@ export component IconButton inherits Rectangle {
     }
 
     TipBubble {
+        alta: root.tip-alta;
         text: root.tip;
         uzerinde: ta.has-hover && root.enabled;
         odakta: kf.has-focus;

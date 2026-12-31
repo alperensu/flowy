@@ -1,0 +1,221 @@
+import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+
+// Flowfy (tema 7): ölçüler tema-taslak/flowfy taslağındandır. Kenar kitaplığı, sayfa ve sağ
+// panelden kurulu çerçevenin ortak parçaları burada durur; renkleri `Theme`ten okur.
+export global Flowfy {
+    // Açılır kutular: üstteki marka, dar pencerede ses sürgüsü ve taşan araçlar.
+    in-out property <bool> logo;
+    in-out property <bool> ses;
+    in-out property <bool> araclar;
+    // Kitaplık yerinde açık klasör dışında tek bir satırın odağı (klavye).
+    in-out property <int> satir-odak;
+
+    // Yükseltilmiş yüzeyler: düğme zemini, üstüne gelinen ya da seçili yüzey.
+    out property <color> el: #1f1f1f;
+    out property <color> el2: #2a2a2a;
+
+    // Taslaktaki yazı boyu: kullanıcının yazı ölçeğiyle büyür, 12 px'in altına inmez.
+    public pure function yazi(px: length) -> length {
+        return max(12px, px * Settings.text-scale);
+    }
+    // Yazıyla birlikte büyüyen satır ve kutu ölçüsü; küçük yazıda taslaktaki boyda kalır.
+    public pure function boy(px: length) -> length {
+        return px * max(1, Settings.text-scale);
+    }
+    public function kapat() -> bool {
+        if self.logo || self.ses || self.araclar {
+            self.logo = false;
+            self.ses = false;
+            self.araclar = false;
+            return true;
+        }
+        return false;
+    }
+
+    // Simge düğmeleri: zemin çizmez, üstüne gelince simge parlar.
+    out property <ControlColors> simge: {
+        normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.accent,
+        hover: transparent, pressed: transparent
+    };
+}
+
+export component Simge inherits IconButton {
+    size: 32px;
+    icon-size: 18px;
+    colors: Flowfy.simge;
+    show-dot: true;
+    tip: root.label;
+}
+
+// Yuvarlak uçlu çip: süzgeçler, "Oluştur", ana sayfa ve arama sekmeleri.
+export component Cip inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    in property <length> icon-size: 18px;
+    in property <bool> selected;
+    in property <bool> kalin;
+    in property <bool> secilir: true;
+    in property <bool> has-menu;
+    in property <color> zemin: Flowfy.el2;
+    in property <color> murekkep: Theme.text;
+    in property <length> sol: root.text == "" ? 8px : 12px;
+    in property <length> sag: self.sol;
+    out property <length> dogal: ic.preferred-width;
+    callback clicked;
+    height: Flowfy.boy(32px);
+    width: self.dogal;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    background: root.selected ? (Phone.active ? Theme.accent : #ffffff) : root.zemin;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: root.secilir;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    // Üstüne gelince beyaz perde: çipin zemini hangi renkse o parlar.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.selected ? transparent : ta.pressed ? #ffffff0d : ta.has-hover ? #ffffff14 : transparent;
+        animate background { duration: ta.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    ic := HorizontalLayout {
+        padding-left: root.sol;
+        padding-right: root.sag;
+        spacing: 6px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: root.icon-size;
+                height: root.icon-size;
+                source: root.icon;
+                colorize: root.selected ? #000000 : root.murekkep;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: Flowfy.yazi(14px);
+            font-weight: root.kalin ? 700 : 400;
+            color: root.selected ? #000000 : root.murekkep;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        // Telefonda dokunma alanı çipten 6 px taşar.
+        y: Phone.active ? -6px : 0px;
+        height: parent.height - 2 * self.y;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: root.border-radius;
+        activate => { root.clicked(); }
+    }
+}
+
+// Yuvarlak vurgulu çal düğmesi (kart, kısayol, liste başlığı).
+export component Cal inherits Rectangle {
+    in property <length> cap: 48px;
+    in property <bool> caliyor;
+    in property <bool> enabled: true;
+    in property <string> label: root.caliyor ? @tr("Duraklat") : @tr("Oynat");
+    in property <bool> tab-stop: true;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked;
+    width: root.cap;
+    height: root.cap;
+    border-radius: root.cap / 2;
+    background: ta.has-hover ? #3be477 : Theme.accent;
+    opacity: root.enabled ? 1 : 0.45;
+    transform-scale: ta.pressed ? 0.96 : ta.has-hover ? 1.04 : 1;
+    animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Image {
+        width: root.cap * 0.45;
+        height: self.width;
+        source: root.caliyor ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        colorize: Theme.on-accent;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        radius: root.cap / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Açılır kutunun satırı: solda simge, yanında ad.
+export component KutuSatir inherits Rectangle {
+    in property <string> text;
+    in property <string> deger;
+    in property <image> icon;
+    in property <bool> ok;
+    callback clicked;
+    height: Flowfy.boy(36px);
+    border-radius: 2px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-value: root.deger;
+    accessible-action-default => { root.clicked(); }
+    out property <length> dogal: satir.preferred-width;
+    satir := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 16px; height: 16px; source: root.icon; colorize: Theme.text-2; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: Flowfy.yazi(14px);
+            color: ta.has-hover ? Theme.text : #ffffffe6;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.deger != "": Text {
+            text: root.deger;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        if root.ok: VerticalLayout {
+            alignment: center;
+            Image { width: 16px; height: 16px; source: @image-url("../../icons/chevron-right.svg"); colorize: Theme.text; }
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { radius: 2px; activate => { root.clicked(); } }
+}
+
+// Açılır kutu zemini: tıklamayı altına geçirmez.
+export component Kutu inherits Rectangle {
+    background: Theme.popup;
+    border-radius: 4px;
+    drop-shadow-blur: Theme.lite ? 0px : 24px;
+    drop-shadow-offset-y: Theme.lite ? 0px : 16px;
+    drop-shadow-color: #0000004d;
+    TouchArea { }
+    @children
+}
+
+// Yuvarlak köşeli koyu panel: sayfalar, kitaplık ve sağ panel bunun içinde durur.
+export component Panel inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.r-panel;
+}

@@ -480,6 +480,8 @@ export global SearchState {
     callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
+    // Arama kutusu üst çubukta duruyorsa (Flowfy) odağı oradan bildirilir.
+    in-out property <bool> ust-odak;
     callback edited(string);
     callback submit(string);
     // Kullanıcı aramayı başlattı: telefonda klavye kapanır ki sonuçlar görünsün.
