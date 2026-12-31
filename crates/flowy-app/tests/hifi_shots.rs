@@ -537,11 +537,21 @@ fn hifi_shots() {
     s.ui.global::<SettingsState>().set_searching(true);
     s.cek("masa-isik-ayar", 1280, 1700);
     assert!(s.var("Buz mavisi"), "ekran ışığı seçeneği yok");
-    let hifi = ElementQuery::from_root(&s.ui)
+    // Sorgu aynı düğmeyi birden çok kez döndürür: konuma göre tekilleştirilir.
+    let hifi: std::collections::BTreeSet<_> = ElementQuery::from_root(&s.ui)
         .match_descendants()
         .match_accessible_label("Hi-Fi")
-        .find_all();
-    assert_eq!(hifi.len(), 1, "tema seçeneği bir kez görünür");
+        .find_all()
+        .iter()
+        .filter(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Button))
+        .map(|e| {
+            (
+                e.absolute_position().x as i32,
+                e.absolute_position().y as i32,
+            )
+        })
+        .collect();
+    assert_eq!(hifi.len(), 1, "tema seçeneği bir kez görünür: {hifi:?}");
     s.bas("Yeşil");
     assert_eq!(s.ui.global::<Theme>().get_screen_light(), 0);
     s.ui.global::<SettingsState>().set_searching(false);
