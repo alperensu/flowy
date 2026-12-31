@@ -185,7 +185,7 @@ The other columns describe the providers' public free tiers; blank means this RE
 
 ### Windows
 
-Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). Windows and Android downloads are on the same release page. For Windows, choose one of these two files:
+Get the latest version from the [GitHub Releases page](https://github.com/alperensu/flowy/releases/latest). Windows, Android and Linux downloads are on the same release page. For Windows, choose one of these two files:
 
 - **`Flowy_<version>_x64-setup.exe` (recommended):** the installer. It needs no administrator rights and installs for your user only, into `%LOCALAPPDATA%\Flowy`. It adds Start menu and desktop shortcuts and can be removed from "Apps & features".
 - **`Flowy_<version>_x64-portable.zip`:** the portable version. Extract the zip into a folder and run `Flowy.exe`. It does not update itself; download the new zip when a new version comes out.
@@ -197,6 +197,17 @@ Windows 10 or 11 (64-bit) is required.
 The Android app is not on Google Play. Download the signed APK from the same GitHub release page as the Windows files. Use `arm64-v8a` for almost every phone; `x86_64` is for emulators and x86 devices. Android 8.0 or newer is required, and Android will ask you to allow installing apps from the browser or file manager you used. You'll find the SHA-256 hashes in `SHA256SUMS.txt` on that page.
 
 The app can check for updates itself and asks the system installer to confirm them.
+
+### Linux (experimental)
+
+Download `Flowy-<version>-x86_64.AppImage` from the same release page, make it executable and run it:
+
+```bash
+chmod +x Flowy-<version>-x86_64.AppImage
+./Flowy-<version>-x86_64.AppImage
+```
+
+It needs a 64-bit (x86_64) system about as recent as Ubuntu 22.04 or newer. It was tried on KDE Plasma and GNOME, on virtual machines only. Media keys, the tray icon and the mini player are included. Global shortcuts, game mode and the AI assistant connection are Windows only for now, and YouTube Music sign-in uses a code you enter in your browser. When a new version is out, Flowy tells you and opens the release page; it does not update itself on Linux.
 
 <details>
 <summary><b>The "Windows protected your PC" warning</b></summary>
@@ -343,7 +354,7 @@ Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japa
 
 <br>
 
-No. Flowy runs on Windows 10 and 11 (64-bit) and on Android 8.0 or newer.
+There is an experimental Linux version (see [Install](#install)). There is no macOS or iPhone version. Flowy also runs on Windows 10 and 11 (64-bit) and on Android 8.0 or newer.
 
 </details>
 

@@ -185,7 +185,7 @@ Diğer sütunlar sağlayıcıların herkese açık ücretsiz katmanını anlatı
 
 ### Windows
 
-Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). Windows ve Android dosyaları aynı sürüm sayfasında. Windows için şu iki dosyadan birini seçin:
+Son sürüm [GitHub Sürümler sayfasında](https://github.com/alperensu/flowy/releases/latest). Windows, Android ve Linux dosyaları aynı sürüm sayfasında. Windows için şu iki dosyadan birini seçin:
 
 - **`Flowy_<sürüm>_x64-setup.exe` (önerilen):** Kurulum dosyası. Yönetici izni istemez, yalnız sizin kullanıcınıza `%LOCALAPPDATA%\Flowy` altına kurar. Başlat menüsüne ve masaüstüne kısayol ekler, "Uygulamalar ve özellikler" bölümünden kaldırılabilir.
 - **`Flowy_<sürüm>_x64-portable.zip`:** Taşınabilir sürüm. Zip'i bir klasöre açıp `Flowy.exe` dosyasını çalıştırın. Yeni sürüm çıktığında kendini güncellemez; yeni zip'i elle indirmeniz gerekir.
@@ -197,6 +197,17 @@ Windows 10 veya 11 (64 bit) gerekir.
 Android uygulaması Google Play'de değildir. İmzalı APK'yı Windows dosyalarının bulunduğu GitHub sürüm sayfasından indirin. Hemen her telefon için `arm64-v8a` dosyasını kullanın; `x86_64` emülatörler ve x86 cihazlar içindir. Android 8.0 ya da daha yenisi gerekir; Android, kullandığınız tarayıcıdan ya da dosya yöneticisinden uygulama kurmaya izin vermenizi isteyecektir. SHA-256 özetlerini aynı sayfadaki `SHA256SUMS.txt` dosyasında bulabilirsiniz.
 
 Uygulama güncellemeleri kendisi denetleyebilir ve onayı sistemin yükleyicisine bırakır.
+
+### Linux (deneme)
+
+Aynı sürüm sayfasından `Flowy-<sürüm>-x86_64.AppImage` dosyasını indirin, çalıştırılabilir yapıp açın:
+
+```bash
+chmod +x Flowy-<sürüm>-x86_64.AppImage
+./Flowy-<sürüm>-x86_64.AppImage
+```
+
+Ubuntu 22.04 kadar güncel ya da daha yeni, 64 bit (x86_64) bir sistem gerekir. KDE Plasma ve GNOME'da, yalnız sanal makinede denendi. Medya tuşları, tepsi simgesi ve mini oynatıcı var. Genel kısayollar, oyun modu ve yapay zekâ asistanı bağlantısı şimdilik yalnız Windows'ta; YouTube Music girişi tarayıcıya yazılan bir kodla yapılır. Yeni sürüm çıkınca Flowy haber verir ve sürüm sayfasını açar; Linux'ta kendini güncellemez.
 
 <details>
 <summary><b>"Windows bilgisayarınızı korudu" uyarısı</b></summary>
@@ -315,7 +326,7 @@ Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, R
 
 <br>
 
-Hayır. Flowy Windows 10 ve 11'de (64 bit) ve Android 8.0 ya da daha yenisinde çalışır.
+Linux için bir deneme sürümü var (bkz. [Kurulum](#kurulum)). macOS ve iPhone sürümü yok. Flowy ayrıca Windows 10 ve 11'de (64 bit) ve Android 8.0 ya da daha yenisinde çalışır.
 
 </details>
 
