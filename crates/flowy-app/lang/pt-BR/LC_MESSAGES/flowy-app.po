@@ -2335,7 +2335,7 @@ msgstr "O arquivo contém XML inseguro (definições de entidades); não foi abe
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr "O arquivo excede o tamanho permitido (máximo de {limit} bytes)"
 
-#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/linux_desktop.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
+#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
 msgid "Dosya okunamadı."
 msgstr "Não foi possível ler o arquivo."
 
@@ -5323,7 +5323,7 @@ msgstr "Sessão encerrada, mas não foi possível excluir um resto do armazename
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sessão encerrada. Não foi possível limpar o cache."
 
-#: crates/flowy-app/src/pages/account_library.rs
+#: crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Não foi possível sair. Tente novamente."
 
@@ -5558,6 +5558,14 @@ msgstr "Piano"
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Loja de discos"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr "Playlists populares"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr "Artistas populares"
 
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
@@ -9014,6 +9022,18 @@ msgstr "Efeitos de dias especiais"
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
 msgstr "Ordem personalizada"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr "Mais ouvidas no seu país"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr "Popular no seu país"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
+msgstr "Em alta no seu país"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"

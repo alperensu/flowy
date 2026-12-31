@@ -2333,7 +2333,7 @@ msgstr ""
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr ""
 
-#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/linux_desktop.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
+#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
 msgid "Dosya okunamadı."
 msgstr ""
 
@@ -5321,7 +5321,7 @@ msgstr ""
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr ""
 
-#: crates/flowy-app/src/pages/account_library.rs
+#: crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr ""
 
@@ -5555,6 +5555,14 @@ msgstr ""
 
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/artist.slint
@@ -9011,6 +9019,18 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

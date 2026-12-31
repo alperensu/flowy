@@ -2324,7 +2324,7 @@ msgstr "Dosya güvenli olmayan XML öğeleri (varlık tanımı) içeriyor; açı
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 
-#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/linux_desktop.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
+#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
 msgid "Dosya okunamadı."
 msgstr "Dosya okunamadı."
 
@@ -5306,7 +5306,7 @@ msgstr "Oturum kapandı, ancak güvenli depoda bir kalıntı silinemedi."
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Oturum kapandı. Önbellek temizlenemedi."
 
-#: crates/flowy-app/src/pages/account_library.rs
+#: crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Oturum kapatılamadı. Tekrar dene."
 
@@ -5541,6 +5541,14 @@ msgstr "Piyano"
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Plakçı"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr "Popüler listeler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr "Popüler sanatçılar"
 
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
@@ -8931,6 +8939,18 @@ msgstr "Özel gün efektleri"
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
 msgstr "Özel sıra"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr "Ülkende en çok dinlenenler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr "Ülkende popüler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
+msgstr "Ülkende yükselenler"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"

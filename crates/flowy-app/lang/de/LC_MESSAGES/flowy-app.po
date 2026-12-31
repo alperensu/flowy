@@ -2335,7 +2335,7 @@ msgstr "Die Datei enthält unsicheres XML (Entitätsdefinitionen); sie wurde nic
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr "Die Datei überschreitet die zulässige Größe (maximal {limit} Byte)"
 
-#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/linux_desktop.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
+#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
 msgid "Dosya okunamadı."
 msgstr "Die Datei konnte nicht gelesen werden."
 
@@ -5323,7 +5323,7 @@ msgstr "Abgemeldet, aber ein Rest im sicheren Speicher konnte nicht gelöscht we
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr "Sitzung beendet. Cache konnte nicht geleert werden."
 
-#: crates/flowy-app/src/pages/account_library.rs
+#: crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr "Abmeldung fehlgeschlagen. Versuche es erneut."
 
@@ -5558,6 +5558,14 @@ msgstr "Klavier"
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Plattenladen"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr "Beliebte Playlists"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr "Beliebte Künstler"
 
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
@@ -9014,6 +9022,18 @@ msgstr "Effekte für besondere Tage"
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
 msgstr "Eigene Reihenfolge"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr "Meistgehört in deinem Land"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr "Beliebt in deinem Land"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
+msgstr "Im Trend in deinem Land"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"
