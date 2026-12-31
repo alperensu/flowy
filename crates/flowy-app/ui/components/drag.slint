@@ -1,5 +1,5 @@
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
-import { CardItem } from "../state.slint";
+import { CardItem, AppState } from "../state.slint";
 
 // Sürükle-bırak durumu (Slint'te yerel sürükle-bırak yok). Mantık Rust'ta (`src/drag.rs`):
 // basış, 4 px eşik, imleç izleme, bırakma, Esc ve odak kaybı pencere düzeyinde izlenir.
@@ -85,6 +85,15 @@ export global Drag {
     public function arm-card(card: CardItem) {
         self.arm("card", "", -1, card.title, card.subtitle, card.art);
         self.card = card;
+    }
+    // Alt çubuktaki çalan şarkı (kapak, ad, sanatçı): listeye ya da sıraya bırakılır.
+    // Yalnız bilgisayarda; çalan şarkıyı yeniden "sıradaki" yapmak için çubuğa bırakılmaz.
+    public function arm-now() {
+        if Phone.active || !AppState.now.has-track { return; }
+        self.arm-card({ kind: "now", title: AppState.now.title, subtitle: AppState.now.artist, art: AppState.cover });
+    }
+    public pure function moving-now() -> bool {
+        return self.kind == "card" && self.card.kind == "now";
     }
     public function claim(owner: string, target: string, id: string, name: string, gap: int, x: length, y: length) {
         self.owner = owner;

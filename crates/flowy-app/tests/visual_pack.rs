@@ -355,6 +355,7 @@ fn row(n: usize, title: &str, album: &str, plays: &str, dl: i32, hue: u8) -> Tra
         artist: "Örnek Sanatçı".into(),
         artists: model(vec![link("Örnek Sanatçı")]),
         album: album.into(),
+        album_id: SharedString::new(),
         duration: format!("3:{:02}", n * 7).into(),
         plays: plays.into(),
         explicit: n == 3,

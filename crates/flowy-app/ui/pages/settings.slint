@@ -3,10 +3,10 @@ import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
+import { Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
-import { KeyFocus } from "../components/focus.slint";
+import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
@@ -521,16 +521,18 @@ component AccountBlock inherits VerticalLayout {
             Rectangle {
                 width: code-input.preferred-width;
                 height: code-input.preferred-height;
-                code-input := TextInput {
-                    text: AccountState.code;
-                    read-only: true;
-                    color: Theme.text;
-                    font-size: Theme.fs-28;
-                    font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
-                    single-line: true;
-                    accessible-role: text;
-                    accessible-label: @tr("Giriş kodu ") + AccountState.code;
-                    changed text => { AccountState.code-copied = false; }
+                TypingGuard {
+                    code-input := TextInput {
+                        text: AccountState.code;
+                        read-only: true;
+                        color: Theme.text;
+                        font-size: Theme.fs-28;
+                        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        single-line: true;
+                        accessible-role: text;
+                        accessible-label: @tr("Giriş kodu ") + AccountState.code;
+                        changed text => { AccountState.code-copied = false; }
+                    }
                 }
                 TouchArea {
                     mouse-cursor: pointer;

@@ -6,8 +6,8 @@ import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
-import { KeyFocus } from "focus.slint";
-import { ArtistLinks } from "artist_links.slint";
+import { TypingGuard, KeyFocus } from "focus.slint";
+import { ArtistLinks, AlbumLink } from "artist_links.slint";
 import { ProgressRing } from "download.slint";
 import { Drag, DragGap, DropZone, DropLine } from "drag.slint";
 
@@ -490,6 +490,48 @@ global Shimmer {
     out property <float> t: Motion.level > 0 ? mod(animation-tick() / Motion.shimmer, 1.0) : 0.3;
 }
 
+// Çalan satırın eşitleyici çubukları: sinüs tabanlı (rastgele değil), duraklatınca yumuşakça
+// iner. Sürekli çizim yalnız çalarken ve hareket Dengeli ya da üstündeyken.
+export component EqBars inherits Rectangle {
+    in property <color> tint: Theme.accent-label;
+    in property <bool> active;
+    width: 16px;
+    height: 16px;
+    property <float> amp: root.active ? 1 : 0;
+    animate amp { duration: Motion.slow; easing: Motion.ease; }
+    // Gösterge kipi: 0 yok (hareketsiz), 1 seviye, 2 spektrum (yalnız ritim nabzı açıkken).
+    property <int> mode: SettingsState.visualizer;
+    property <bool> spectrum: root.mode == 2 && Motion.pulse && AudioState.spectrum.length >= 5;
+    property <bool> live: root.active && Motion.ambient && root.mode != 0;
+    // Saat `AppState.ambient-phase` (yalnız çalarken ilerler); ritim nabzı açıkken çubuk
+    // yükseklikleri gerçek ses düzeyiyle ölçeklenir.
+    property <float> ph: root.live ? AppState.ambient-phase * 6.5 : 0;
+    if !root.spectrum: Rectangle {
+        for i in 3: Rectangle {
+            property <float> base: 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad);
+            property <float> wave: root.live ? (Motion.pulse ? min(1.0, 0.15 + AppState.audio-level * (0.55 + 0.6 * self.base)) : self.base) : (i == 1 ? 1 : 0.6);
+            x: i * 6px + 1px;
+            width: 3px;
+            height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
+            y: root.height - self.height;
+            border-radius: Theme.corner(1.5px);
+            background: root.tint;
+        }
+    }
+    // Spektrum: 5 çubuk, bas solda; değerler `AudioState.spectrum` (en çok 30 Hz güncellenir).
+    if root.spectrum: Rectangle {
+        for i in 5: Rectangle {
+            property <float> v: AudioState.spectrum[i];
+            x: i * 3px + 1px;
+            width: 2px;
+            height: max(3px, root.height * (0.2 + 0.8 * root.amp * min(1.0, self.v * 1.15)));
+            y: root.height - self.height;
+            border-radius: Theme.corner(1px);
+            background: root.tint;
+        }
+    }
+}
+
 // Kapağı tembel yüklenen kart: görünür alana (+ bir ekran tampon) girince küçük resmini ister.
 export component ArtCard inherits Card {
     in property <CardItem> item;
@@ -522,7 +564,23 @@ export component ArtCard inherits Card {
     liked-tile: root.item.kind == "liked";
     smart-id: root.item.kind == "smart" ? root.item.id : "";
     play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist" || root.item.kind == "automatic"));
-    playing: !Phone.active && AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
+    playing: AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
+    if Phone.active && root.playing: Rectangle {
+        x: 12px;
+        y: 12px;
+        width: 28px;
+        height: 24px;
+        border-radius: Theme.corner(8px);
+        background: Theme.popup;
+        accessible-role: text;
+        accessible-label: @tr("Çalıyor");
+        EqBars {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: Theme.accent;
+            active: true;
+        }
+    }
     play => { Pages.play-card(root.item); }
     flight: root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local" || root.item.kind == "automatic";
     flight-key: root.item.kind + ":" + root.item.id;
@@ -814,48 +872,6 @@ export component TableHeader inherits Rectangle {
         y: parent.height - 1px;
         height: 1px;
         background: Theme.text.with-alpha(0.078);
-    }
-}
-
-// Çalan satırın eşitleyici çubukları: sinüs tabanlı (rastgele değil), duraklatınca yumuşakça
-// iner. Sürekli çizim yalnız çalarken ve hareket Dengeli ya da üstündeyken.
-export component EqBars inherits Rectangle {
-    in property <color> tint: Theme.accent-label;
-    in property <bool> active;
-    width: 16px;
-    height: 16px;
-    property <float> amp: root.active ? 1 : 0;
-    animate amp { duration: Motion.slow; easing: Motion.ease; }
-    // Gösterge kipi: 0 yok (hareketsiz), 1 seviye, 2 spektrum (yalnız ritim nabzı açıkken).
-    property <int> mode: SettingsState.visualizer;
-    property <bool> spectrum: root.mode == 2 && Motion.pulse && AudioState.spectrum.length >= 5;
-    property <bool> live: root.active && Motion.ambient && root.mode != 0;
-    // Saat `AppState.ambient-phase` (yalnız çalarken ilerler); ritim nabzı açıkken çubuk
-    // yükseklikleri gerçek ses düzeyiyle ölçeklenir.
-    property <float> ph: root.live ? AppState.ambient-phase * 6.5 : 0;
-    if !root.spectrum: Rectangle {
-        for i in 3: Rectangle {
-            property <float> base: 0.5 + 0.5 * sin((root.ph * (1 + i * 0.31) + i * 1.9) * 1rad);
-            property <float> wave: root.live ? (Motion.pulse ? min(1.0, 0.15 + AppState.audio-level * (0.55 + 0.6 * self.base)) : self.base) : (i == 1 ? 1 : 0.6);
-            x: i * 6px + 1px;
-            width: 3px;
-            height: max(3px, root.height * (0.2 + 0.8 * root.amp * self.wave));
-            y: root.height - self.height;
-            border-radius: Theme.corner(1.5px);
-            background: root.tint;
-        }
-    }
-    // Spektrum: 5 çubuk, bas solda; değerler `AudioState.spectrum` (en çok 30 Hz güncellenir).
-    if root.spectrum: Rectangle {
-        for i in 5: Rectangle {
-            property <float> v: AudioState.spectrum[i];
-            x: i * 3px + 1px;
-            width: 2px;
-            height: max(3px, root.height * (0.2 + 0.8 * root.amp * min(1.0, self.v * 1.15)));
-            y: root.height - self.height;
-            border-radius: Theme.corner(1px);
-            background: root.tint;
-        }
     }
 }
 
@@ -1266,7 +1282,7 @@ component TrackRowBody inherits Rectangle {
             min-width: 0px;
             max-width: 320px;
             preferred-width: 0px;
-            Text {
+            if root.track.album-id == "" || Phone.active: Text {
                 width: 100%;
                 text: root.track.album;
                 font-size: Theme.fs-13;
@@ -1274,6 +1290,23 @@ component TrackRowBody inherits Rectangle {
                 horizontal-alignment: left;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            if root.track.album-id != "" && !Phone.active: AlbumLink {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: min(self.preferred-width, parent.width);
+                height: 20px;
+                id: root.track.album-id;
+                text: root.track.album;
+                font-size: Theme.fs-13;
+                base-color: root.colors.secondary;
+                hover-color: root.colors.normal;
+                vertical-alignment: center;
+                pressed => { root.note-press(); }
+                context-menu(x, y) => {
+                    MenuState.keyboard = false;
+                    Pages.row-menu(root.list, root.index, root.track.key, x, y);
+                }
             }
         }
 
@@ -1709,34 +1742,36 @@ export component TextField inherits Rectangle {
             y: Phone.active && input.text == "" ? -1000px : 0px;
             width: 100%;
             height: 100%;
-            input := TextInput {
-                property <length> scroll;
-                x: min(0px, max(view.width - self.width - self.text-cursor-width, self.scroll));
-                y: -holder.y;
-                width: max(view.width - self.text-cursor-width, self.preferred-width);
-                height: view.height;
-                cursor-position-changed(p) => {
-                    if p.x + self.x < 0px {
-                        self.scroll = -p.x;
-                    } else if p.x + self.x > view.width - self.text-cursor-width {
-                        self.scroll = view.width - p.x - self.text-cursor-width;
-                    } else {
-                        self.scroll = self.x;
+            TypingGuard {
+                input := TextInput {
+                    property <length> scroll;
+                    x: min(0px, max(view.width - self.width - self.text-cursor-width, self.scroll));
+                    y: -holder.y;
+                    width: max(view.width - self.text-cursor-width, self.preferred-width);
+                    height: view.height;
+                    cursor-position-changed(p) => {
+                        if p.x + self.x < 0px {
+                            self.scroll = -p.x;
+                        } else if p.x + self.x > view.width - self.text-cursor-width {
+                            self.scroll = view.width - p.x - self.text-cursor-width;
+                        } else {
+                            self.scroll = self.x;
+                        }
                     }
+                    font-size: Theme.fs-15;
+                    color: Theme.text;
+                    selection-background-color: Theme.accent.with-alpha(0.40);
+                    selection-foreground-color: Theme.text;
+                    vertical-alignment: center;
+                    single-line: true;
+                    accessible-role: AccessibleRole.text-input;
+                    accessible-label: root.placeholder;
+                    edited => {
+                        root.typed = self.text;
+                        root.edited(self.text);
+                    }
+                    accepted => { root.accepted(self.text); }
                 }
-                font-size: Theme.fs-15;
-                color: Theme.text;
-                selection-background-color: Theme.accent.with-alpha(0.40);
-                selection-foreground-color: Theme.text;
-                vertical-alignment: center;
-                single-line: true;
-                accessible-role: AccessibleRole.text-input;
-                accessible-label: root.placeholder;
-                edited => {
-                    root.typed = self.text;
-                    root.edited(self.text);
-                }
-                accepted => { root.accepted(self.text); }
             }
         }
     }

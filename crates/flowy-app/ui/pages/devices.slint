@@ -1,7 +1,7 @@
 import { Theme, Motion, Phone, Animations } from "../theme.slint";
-import { SettingsState } from "../state.slint";
+import { Pages, SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
-import { KeyFocus } from "../components/focus.slint";
+import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { JellyPopup } from "../components/jelly_popup.slint";
 import { Toggle, Row } from "settings_parts.slint";
 
@@ -1328,22 +1328,24 @@ export component DevicesSection inherits VerticalLayout {
                     overflow: elide;
                     visible: pair-input.text == "";
                 }
-                pair-input := TextInput {
-                    x: 12px;
-                    width: parent.width - 24px;
-                    height: parent.height;
-                    font-size: Theme.fs-13;
-                    color: Theme.text;
-                    selection-background-color: Theme.accent.with-alpha(0.40);
-                    selection-foreground-color: Theme.text;
-                    vertical-alignment: center;
-                    single-line: true;
-                    enabled: DevicesState.connect-state != 1;
-                    accessible-role: AccessibleRole.text-input;
-                    accessible-label: @tr("Eşleşme metni");
-                    accepted => {
-                        if DevicesState.connect-state != 1 {
-                            DevicesState.connect(self.text);
+                TypingGuard {
+                    pair-input := TextInput {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        height: parent.height;
+                        font-size: Theme.fs-13;
+                        color: Theme.text;
+                        selection-background-color: Theme.accent.with-alpha(0.40);
+                        selection-foreground-color: Theme.text;
+                        vertical-alignment: center;
+                        single-line: true;
+                        enabled: DevicesState.connect-state != 1;
+                        accessible-role: AccessibleRole.text-input;
+                        accessible-label: @tr("Eşleşme metni");
+                        accepted => {
+                            if DevicesState.connect-state != 1 {
+                                DevicesState.connect(self.text);
+                            }
                         }
                     }
                 }

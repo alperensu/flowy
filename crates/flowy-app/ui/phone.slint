@@ -667,6 +667,31 @@ export component PhoneNowPlaying inherits Rectangle {
                 }
             }
         }
+        // Söylenen satır. Yükseklik sabit: zamanlı söz yoksa ya da satır arasında yazı boş kalır,
+        // kapak ve başlık yerinden oynamaz.
+        lyric-line := Rectangle {
+            height: 24px;
+            property <string> line: NowState.lyrics-kind == 1 && NowState.current >= 0 && NowState.current < NowState.lines.length ? NowState.lines[NowState.current] : "";
+            if lyric-line.line != "": Rectangle {
+                accessible-role: button;
+                accessible-label: @tr("Şarkı sözlerini göster");
+                accessible-value: lyric-line.line;
+                accessible-action-default => { NowState.set-fullscreen(true); }
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    accessible-role: none;
+                    text: lyric-line.line;
+                    font-size: Theme.fs-15;
+                    font-weight: 600;
+                    color: Theme.text-2;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                TouchArea { clicked => { NowState.set-fullscreen(true); } }
+            }
+        }
         titles := Rectangle {
             height: 68px;
             Rectangle {

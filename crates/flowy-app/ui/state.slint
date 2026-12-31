@@ -1,4 +1,4 @@
-import { Phone, Theme } from "theme.slint";
+import { Phone, Theme, Settings } from "theme.slint";
 // Rust ile arayüz arasındaki paylaşılan durum. Rust (bridge.rs) yazar, arayüz okur.
 
 export enum Page { home, search, library, artist, album, playlist, now-playing, settings, statistics }
@@ -89,6 +89,8 @@ export struct TrackRow {
     artist: string,
     artists: [ArtistLink],
     album: string,
+    // Albüm sayfasının kimliği; boşsa satırdaki albüm adı düz yazıdır.
+    album-id: string,
     duration: string,
     // Herkese açık dinlenme sayısı (kompakt, ör. "1,2 Mn"); bilinmiyorsa boş.
     plays: string,
@@ -184,6 +186,16 @@ export struct PaletteItem {
     subtitle: string,
     art: image,
     art-url: string,
+}
+
+// Fare tekerleği ses adımı (alt çubuktaki ses düğmesi ve sürgüsü); Ctrl+↑/↓ ile aynı adım.
+export global VolumeWheel {
+    public function turn(delta: length) {
+        let v = max(0, min(1, AppState.volume + (delta > 0px ? Settings.volume-step : -Settings.volume-step)));
+        AppState.volume = v;
+        AppState.set-volume(v);
+        AppState.commit-volume(v);
+    }
 }
 
 export global AppState {
@@ -307,6 +319,8 @@ export global AppState {
     in-out property <bool> core-ready;
 
     callback toggle-play();
+    // Yalnız çalmayı başlatır (çalarken bir şey yapmaz): duraklatılmışken söz satırına basma.
+    callback start-playing();
     callback next();
     callback prev();
     callback seek(int);
@@ -1125,6 +1139,12 @@ export global SettingsState {
     in-out property <int> text-scale: 1;
     in-out property <int> cover-round: 1;
     in-out property <bool> restore-queue: true;
+    // Alt çubuktaki sağ süre: 0 temanın varsayılanı, 1 toplam süre, 2 kalan süre.
+    in-out property <int> time-mode: 0;
+    callback set-time-mode(int);
+    public pure function time-remaining(theme-default: bool) -> bool {
+        return self.time-mode == 2 || (self.time-mode == 0 && theme-default);
+    }
     // Oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içersin mi.
     in-out property <bool> smart-shuffle: true;
     // Kenar çubuğunda son ve sık dinlenen sanatçılar.

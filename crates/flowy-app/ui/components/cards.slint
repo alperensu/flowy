@@ -167,7 +167,8 @@ export component Card inherits Rectangle {
         font-family: Theme.font-text;
         font-size: root.plain ? Theme.fs-15 : Theme.fs-13;
         font-weight: Theme.w-strong;
-        color: Theme.text;
+        // Telefonda çal düğmesi durmaz: çalan liste başlık renginden de belli olur.
+        color: Phone.active && root.playing ? Theme.accent-label : Theme.text;
         overflow: elide;
     }
 

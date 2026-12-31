@@ -469,7 +469,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
 
-                if e.text == "l" || e.text == "L" || e.text == "\u{c}" {
+                if !e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "\u{c}") {
                     AppState.navigate(Page.search, "");
                     SearchState.focus-seq += 1;
                     return accept;
@@ -643,6 +643,31 @@ export component AppWindow inherits Window {
             if !root.phone && !root.any-modal && e.text == "?" {
                 root.shortcuts-help-open = true;
                 return accept;
+            }
+            // Tekrar, beğen, ana sayfa, beğenilenler, yeni liste. Metin kutusundayken `TypingGuard` tuşu burada görünmeden yutar.
+            if !root.phone && !root.any-modal && !root.shortcuts-help-open && !NowState.fullscreen {
+                if e.modifiers.alt && !e.modifiers.control && !e.modifiers.shift && e.text == Key.Home {
+                    AppState.navigate(Page.home, "");
+                    return accept;
+                }
+                if e.modifiers.control && !e.modifiers.alt {
+                    if e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "\u{c}") {
+                        AppState.navigate(Page.playlist, "liked");
+                        return accept;
+                    }
+                    if !e.modifiers.shift && (e.text == "n" || e.text == "N" || e.text == "\u{e}") {
+                        if !e.repeat { LibraryState.new-playlist(); }
+                        return accept;
+                    }
+                    if !e.modifiers.shift && (e.text == "r" || e.text == "R" || e.text == "\u{12}") {
+                        if !e.repeat && AppState.now.has-track { AppState.cycle-repeat(); }
+                        return accept;
+                    }
+                    if !e.modifiers.shift && (e.text == "d" || e.text == "D" || e.text == "\u{4}") {
+                        if !e.repeat && AppState.now.has-track && !AppState.now.recommended { AppState.toggle-like(); }
+                        return accept;
+                    }
+                }
             }
             if !root.any-modal && !root.shortcuts-help-open && !e.modifiers.alt {
                 if !e.modifiers.control && e.text == " " {
@@ -1302,7 +1327,7 @@ export component AppWindow inherits Window {
             width: root.width - 2 * root.inset;
             height: root.plakci ? root.bar-h : Theme.common-bar-h;
             radius: root.plakci ? 0px : Theme.r-panel;
-            enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+            enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
             owner: "player";
             target: "player";
         }
@@ -1645,6 +1670,9 @@ export component AppWindow inherits Window {
                             { keys: "", action: @tr("Gezinme") },
                             { keys: "Alt + ←", action: @tr("Önceki sayfaya dön (fare geri tuşu da)") },
                             { keys: "Alt + →", action: @tr("Sonraki sayfaya git (fare ileri tuşu da)") },
+                            { keys: "Alt + Home", action: @tr("Ana sayfaya git") },
+                            { keys: "Ctrl + Shift + L", action: @tr("Beğenilenleri aç") },
+                            { keys: "Ctrl + N", action: @tr("Yeni çalma listesi") },
                             { keys: "Esc", action: @tr("Açık menüyü veya pencereyi kapat") },
                             { keys: "", action: @tr("Oynatma") },
                             { keys: "Boşluk", action: @tr("Çal / duraklat") },
@@ -1656,6 +1684,8 @@ export component AppWindow inherits Window {
                             { keys: ", / .", action: @tr("Çalma hızını azalt / artır") },
                             { keys: "A / B / L", action: @tr("Döngü başlangıcı / sonu / döngüyü kapat") },
                             { keys: "Ctrl + S", action: @tr("Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı)") },
+                            { keys: "Ctrl + R", action: @tr("Tekrar kipini döndür") },
+                            { keys: "Ctrl + D", action: @tr("Çalan şarkıyı beğen ya da beğeniyi kaldır") },
                             { keys: "↑ / ↓", action: @tr("Hızlı arama sonuçlarında gezin") },
                             { keys: "Menü / Shift + F10", action: @tr("Odaktaki öğenin menüsünü aç") },
                             { keys: "Alt + ↑ / ↓", action: @tr("Odaktaki kuyruk öğesini taşı") },
