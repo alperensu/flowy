@@ -87,6 +87,7 @@ export { EnrichState, EnrichRow }
 export { AddSheet, AddRow }
 export { LyricCard, CardSheet, CardLook }
 import { Hifi, Unite } from "themes/hifi/parcalar.slint";
+import { TelAna as HifiTelAna, TelGezinme as HifiTelGezinme, TelMini as HifiTelMini, TelCalan as HifiTelCalan } from "themes/hifi/telefon.slint";
 import { Calan as HifiCalan } from "themes/hifi/calan.slint";
 import { Program } from "themes/hifi/program.slint";
 import { Etiketler } from "themes/hifi/etiket.slint";
@@ -168,7 +169,7 @@ export component AppWindow inherits Window {
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
         : Phone.now-open ? (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
             : root.acik(Theme.cover-tint ? Theme.source-accent.mix(Theme.bg, 0.5) : Theme.bg, Theme.bg))
-        : root.acik(root.bar-detail && Theme.kind != 0 ? DetailState.edge-color : Theme.bg, Theme.bg);
+        : root.acik(root.bar-detail && Theme.kind != 0 && Theme.kind != 3 ? DetailState.edge-color : Theme.bg, Theme.bg);
     out property <bool> bar-bottom-light: !root.phone || root.bar-dimmed ? false
         : root.bar-sheet || root.bar-panel ? root.acik(Theme.popup, Theme.bg)
         : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
@@ -574,6 +575,10 @@ export component AppWindow inherits Window {
                     NowState.set-fullscreen(false);
                 } else if AppState.queue-open {
                     AppState.queue-open = false;
+                } else if root.hifi-tema && Hifi.kapat() {
+                    root.restore-focus();
+                } else if Phone.now-open && root.hifi-tema && Hifi.detay {
+                    Hifi.detay = false;
                 } else if Phone.now-open && LayoutSlots.tel-calan == 2 && Sinema.detay {
                     Sinema.detay = false;
                 } else if Phone.now-open {
@@ -877,7 +882,7 @@ export component AppWindow inherits Window {
             height: router.height;
         }
         router := Router {
-            visible: !NowState.fullscreen && !(root.phone && LayoutSlots.tel-calan == 2 && Phone.now-open);
+            visible: !NowState.fullscreen && !(root.phone && (LayoutSlots.tel-calan == 2 || LayoutSlots.tel-calan == 3) && Phone.now-open);
             x: root.content-x;
             y: root.top-y + (Theme.kind == 0 && !root.phone ? root.together-h : 0px);
             width: root.width - root.content-x - root.content-right - root.panel-slot;
@@ -908,6 +913,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                     pencere-h: root.height;
+                }
+                if slot-home.visible && root.phone && LayoutSlots.tel-ana == 3: HifiTelAna {
+                    width: 100%;
+                    height: 100%;
                 }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 2: SinemaTelAna {
                     width: 100%;
@@ -1271,6 +1280,29 @@ export component AppWindow inherits Window {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 6px;
             width: root.width - root.content-x - root.content-right - 16px;
+        }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && !Phone.now-open && LayoutSlots.tel-gezinme == 3: HifiTelGezinme {
+            rail: root.landscape;
+            x: root.safe-left;
+            y: root.landscape ? root.safe-top : root.height - root.safe-bottom - Phone.nav-h;
+            width: root.landscape ? Phone.rail-w : root.width - root.safe-left - root.safe-right;
+            height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
+        }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && !Phone.now-open && AppState.now.has-track && LayoutSlots.tel-mini == 3: HifiTelMini {
+            x: root.content-x + 8px;
+            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
+            width: root.width - root.content-x - root.content-right - 16px;
+        }
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 3: HifiTelCalan {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+            landscape: root.landscape;
         }
         if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 2: SinemaTelCalan {
             x: 0;

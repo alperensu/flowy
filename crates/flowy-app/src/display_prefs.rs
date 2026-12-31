@@ -978,7 +978,7 @@ pub(crate) mod tests {
 
 
             ] {
-                assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
+                assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
             }
             assert_eq!(slots.get_satir(), if kind == 3 { 3 } else { 0 });
             for slot in [
@@ -991,7 +991,7 @@ pub(crate) mod tests {
                 assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
             }
             for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {
-                assert_eq!(slot, i32::from(kind == 1));
+                assert_eq!(slot, if matches!(kind, 1 | 3) { kind } else { 0 });
             }
             assert_eq!(settings.get_light_theme(), light);
             if kind == 1 || kind == 2 {

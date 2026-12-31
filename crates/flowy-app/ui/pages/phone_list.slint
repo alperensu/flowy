@@ -9,6 +9,7 @@ import { DetailCover } from "../components/detail_cover.slint";
 import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { AddSheet, TextAction } from "../components/add_sheet.slint";
+import { Baslik as HifiBaslik } from "../themes/hifi/liste.slint";
 import { TelBaslik } from "../themes/sinema/telefon.slint";
 import { PlakciTelBaslik } from "../themes/plakci/liste_basligi.slint";
 
@@ -834,6 +835,23 @@ export component PhoneTrackList inherits Rectangle {
                 changed play-end => { self.report(); }
                 if PhoneList.has-chips: ChipStrip { search => { root.open-search(); } }
             }
+            if empty.visible && LayoutSlots.tel-liste-basligi == 3: HifiBaslik {
+                page-w: root.width;
+                page-h: root.height;
+                has-actions: PhoneList.has-actions;
+                has-chips: PhoneList.has-chips;
+                playing: PhoneList.playing;
+                can-play: PhoneList.can-play;
+                chips-h: PhoneList.chips-h;
+                function report() {
+                    root.title-end = self.title-end;
+                    root.play-end = self.play-end;
+                }
+                init => { self.report(); }
+                changed title-end => { self.report(); }
+                changed play-end => { self.report(); }
+                if PhoneList.has-chips: ChipStrip { search => { root.open-search(); } }
+            }
             if empty.visible && LayoutSlots.tel-liste-basligi == 1: PlakciTelBaslik {
                 page-w: root.width;
                 page-h: root.height;
@@ -984,6 +1002,38 @@ export component PhoneTrackList inherits Rectangle {
                         width: root.width - 2 * PhoneList.edge;
                     }
                     sinema-serit := ChipStrip {
+                        visible: PhoneList.has-chips && !root.editing;
+                        shift: root.chips-shift;
+                        search => { root.open-search(); }
+                    }
+                }
+                if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 3: HifiBaslik {
+                    page-w: root.width;
+                    page-h: root.height;
+                    has-actions: PhoneList.has-actions;
+                    has-chips: PhoneList.has-chips;
+                    playing: PhoneList.playing;
+                    can-play: PhoneList.can-play;
+                    chips-h: PhoneList.chips-h;
+                    property <length> tasan: hifi-serit.overflow;
+                    function report() {
+                        root.title-end = self.title-end;
+                        root.play-end = self.play-end;
+                        root.head-h = self.height;
+                        root.chips-y = self.chips-y;
+                        root.chips-overflow = self.tasan;
+                    }
+                    init => { self.report(); }
+                    changed title-end => { self.report(); }
+                    changed play-end => { self.report(); }
+                    changed height => { self.report(); }
+                    changed chips-y => { self.report(); }
+                    changed tasan => { self.report(); }
+                    if root.editing: EditNote {
+                        x: PhoneList.edge;
+                        width: root.width - 2 * PhoneList.edge;
+                    }
+                    hifi-serit := ChipStrip {
                         visible: PhoneList.has-chips && !root.editing;
                         shift: root.chips-shift;
                         search => { root.open-search(); }

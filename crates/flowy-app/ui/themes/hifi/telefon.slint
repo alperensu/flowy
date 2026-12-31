@@ -1,0 +1,258 @@
+import { Theme, Phone, Settings } from "../../theme.slint";
+import { AppState, Page, SearchState, NowState, Pages } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { SarkiIslem, HizDugme, UykuDugme, CihazDugme } from "../plakci/parcalar.slint";
+import { Hifi, Cam, Unite, Simge, Tus, Yuz } from "parcalar.slint";
+import { Program } from "program.slint";
+import { Etiket } from "etiket.slint";
+import { Kapak, Bilgi } from "calan.slint";
+import { Calma } from "kabin.slint";
+import { Ekran } from "ekran.slint";
+
+export component TelGezinme inherits Rectangle {
+    in property <bool> rail;
+    background: Theme.bar-bg;
+    for m[i] in [
+        { ad: @tr("Ana sayfa"), ikon: @image-url("../../icons/house.svg"), sayfa: Page.home },
+        { ad: @tr("Ara"), ikon: @image-url("../../icons/search.svg"), sayfa: Page.search },
+        { ad: @tr("Kütüphane"), ikon: @image-url("../../icons/library-big.svg"), sayfa: Page.library },
+        { ad: @tr("Ayarlar"), ikon: @image-url("../../icons/settings.svg"), sayfa: Page.settings }
+    ]: Rectangle {
+        property <bool> aktif: AppState.page == m.sayfa || (m.sayfa == Page.library && (AppState.page == Page.album || AppState.page == Page.artist || AppState.page == Page.playlist));
+        x: root.rail ? 6px : 6px + i * (root.width - 6px) / 4;
+        y: root.rail ? 6px + i * (root.height - 6px) / 4 : 6px;
+        width: root.rail ? root.width - 12px : (root.width - 6px) / 4 - 6px;
+        height: root.rail ? (root.height - 6px) / 4 - 6px : root.height - 12px;
+        accessible-role: tab;
+        accessible-label: m.ad;
+        accessible-checked: self.aktif;
+        function ac() {
+            AppState.navigate(m.sayfa, "");
+            if m.sayfa == Page.search { SearchState.focus-seq += 1; }
+        }
+        accessible-action-default => { self.ac(); }
+        Yuz { basili: parent.aktif || ta.pressed; }
+        Image {
+            y: root.rail ? (parent.height - self.height) / 2 : 9px;
+            width: 20px;
+            height: 20px;
+            source: m.ikon;
+            colorize: Theme.text;
+        }
+        if !root.rail: Text {
+            y: 29px;
+            height: parent.height - 32px;
+            width: parent.width - 6px;
+            text: m.ad;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea { clicked => { parent.ac(); } }
+        KeyFocus { activate => { parent.ac(); } }
+    }
+}
+
+export component TelMini inherits Rectangle {
+    height: Phone.mini-h;
+    HorizontalLayout {
+        spacing: 6px;
+        Cam {
+            horizontal-stretch: 1;
+            accessible-role: button;
+            accessible-label: @tr("Şimdi çalıyor");
+            accessible-action-default => { Phone.now-open = true; }
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 4px;
+                padding-bottom: 6px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: AppState.now.title;
+                        font-family: Theme.font-display;
+                        font-size: 27px * Settings.text-scale;
+                        color: Theme.screen-text;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: AppState.position-text;
+                        font-family: Theme.font-display;
+                        font-size: 24px * Settings.text-scale;
+                        color: Theme.screen-text;
+                    }
+                }
+                Text {
+                    text: AppState.now.artist;
+                    color: Theme.screen-text-2;
+                    font-size: Theme.fs-13;
+                    overflow: elide;
+                }
+                Rectangle {
+                    height: 3px;
+                    background: Theme.track;
+                    Rectangle {
+                        x: 0px;
+                        width: AppState.now.duration-ms > 0 ? parent.width * clamp(AppState.position-ms / AppState.now.duration-ms, 0, 1) : 0px;
+                        background: Theme.bar-fill;
+                    }
+                }
+            }
+            TouchArea { clicked => { Phone.now-open = true; } }
+            KeyFocus { activate => { Phone.now-open = true; } }
+        }
+        SarkiIslem { secenek: false; }
+        Simge {
+            icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+            label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+            clicked => { AppState.toggle-play(); }
+        }
+    }
+}
+
+export component TelAna inherits Rectangle {
+    property <bool> yatay: Phone.landscape || root.height < 480px;
+    property <int> adet: min(8, Plakci.kisayol.length);
+    property <length> ust: root.yatay ? 52px : 62px;
+    property <length> etiket-h: root.yatay ? 0px : ceil(root.adet / 2) * 54px;
+    property <length> program-y: root.ust + root.etiket-h + 8px;
+    init => { Plakci.kisayol-kur(); }
+    for i in 2: Image {
+        x: 14px;
+        y: 10px;
+        height: 32px;
+        width: 112px;
+        source: i == 0 ? @image-url("../../brand/flowy-lockup-mark.svg") : @image-url("../../brand/flowy-lockup-word.svg");
+        colorize: i == 0 ? transparent : Theme.text;
+    }
+    Simge {
+        x: root.width - self.width - 10px;
+        y: 2px;
+        icon: @image-url("../../icons/history.svg");
+        label: @tr("İstatistikler");
+        clicked => { AppState.navigate(Page.statistics, ""); }
+    }
+    for i in (root.yatay ? 0 : root.adet): Etiket {
+        x: 10px + mod(i, 2) * (root.width - 14px) / 2;
+        y: root.ust + floor(i / 2) * 54px;
+        width: (root.width - 26px) / 2;
+        s: Plakci.kisayol[i];
+    }
+    Program {
+        x: 10px;
+        y: root.program-y;
+        width: root.width - 20px;
+        height: root.height - self.y - 6px;
+    }
+}
+
+component TelTuslar inherits VerticalLayout {
+    spacing: 8px;
+    alignment: center;
+    Calma { boy: 48px; cal-w: 64px; }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        CihazDugme { size: 48px; }
+        HizDugme { size: 48px; }
+        UykuDugme { size: 48px; }
+        Simge {
+            icon: @image-url("../../icons/share-2.svg");
+            label: @tr("Paylaş");
+            clicked => { NowState.share-now(); }
+        }
+        Simge {
+            icon: @image-url("../../icons/list-music.svg");
+            label: @tr("Sıradakiler");
+            clicked => { AppState.queue-open = true; }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: center;
+        SarkiIslem { secenek: false; }
+        Tus { text: @tr("Sözler"); clicked => { Hifi.detay = true; } }
+    }
+}
+
+export component TelCalan inherits Rectangle {
+    in property <length> top-inset;
+    in property <length> bottom-inset;
+    in property <length> left-inset;
+    in property <length> right-inset;
+    in property <bool> landscape;
+    property <length> w: root.width - root.left-inset - root.right-inset - 20px;
+    property <length> h: root.height - root.top-inset - root.bottom-inset - 62px;
+    property <bool> kaset: !root.landscape && root.height >= 700px;
+    property <length> kaset-h: root.kaset ? min(202px, root.h - 426px) : 0px;
+    visible: Phone.now-open && !AppState.queue-open;
+    background: Theme.bg;
+    changed visible => { if !self.visible { Hifi.detay = false; Hifi.kapak = false; } }
+    TouchArea { }
+    HorizontalLayout {
+        x: root.left-inset + 10px;
+        y: root.top-inset + 4px;
+        width: root.w;
+        height: 48px;
+        Simge {
+            icon: @image-url("../../icons/chevron-down.svg");
+            label: @tr("Kapat");
+            clicked => { if Hifi.detay { Hifi.detay = false; } else { Phone.now-open = false; } }
+        }
+        Text {
+            text: NowState.context-title != "" ? NowState.context-title : @tr("Şimdi çalıyor");
+            font-size: Theme.fs-15;
+            font-weight: Theme.w-strong;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Simge {
+            icon: @image-url("../../icons/ellipsis.svg");
+            label: @tr("Şarkı seçenekleri");
+            clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+        }
+    }
+    if Hifi.detay: Bilgi {
+        x: root.left-inset + 10px;
+        y: root.top-inset + 58px;
+        width: root.w;
+        height: root.h;
+    }
+    if !Hifi.detay: Rectangle {
+        x: root.left-inset + 10px;
+        y: root.top-inset + 58px;
+        width: root.w;
+        height: root.h;
+        Unite {
+            x: 0;
+            y: 0;
+            width: root.landscape ? parent.width - 304px : parent.width;
+            height: root.landscape ? parent.height : parent.height - 184px;
+            if root.kaset: Kapak {
+                y: 10px;
+                width: parent.width - 20px;
+                height: root.kaset-h;
+            }
+            Ekran {
+                y: root.kaset-h + (root.kaset ? 20px : 10px);
+                width: parent.width - 20px;
+                height: parent.height - self.y - 10px;
+                kisa: self.height < 180px;
+            }
+        }
+        TelTuslar {
+            x: root.landscape ? parent.width - 294px : 0px;
+            y: root.landscape ? 0px : parent.height - 178px;
+            width: root.landscape ? 294px : parent.width;
+            height: root.landscape ? parent.height : 178px;
+        }
+    }
+}
