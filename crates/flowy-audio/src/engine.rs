@@ -126,6 +126,15 @@ pub enum PlayerCommand {
         id: u64,
         tune: Tune,
     },
+    /// Per-song trim of the next preload. `start_ms` is used when the preload opens near handover.
+    SetNextTrim {
+        id: u64,
+        start_ms: u64,
+        end_ms: Option<u64>,
+    },
+    /// Per-song endpoint of the current source; seeking into the cut tail disables it for that
+    /// pass, while seeking back inside arms it again.
+    SetTrim(Option<u64>),
     /// A-B loop between `a_ms` and `b_ms` of the current track (`None` clears it). The decoder
     /// jumps back to A when it reaches B while the already queued audio keeps playing, so the
     /// loop is gapless. Ignored when B is not at least 500 ms after A. A track change or end clears it.
@@ -474,6 +483,9 @@ struct Engine {
     tune: Tune,
     /// `(preload id, tune)` from the last `SetNextTune`.
     next_tune: (u64, Tune),
+    current_trim_end_ms: Option<u64>,
+    /// `(preload id, start, end)` from the last `SetNextTrim`.
+    next_trim: (u64, u64, Option<u64>),
     smart: bool,
     /// A loop wrap re-seeks the decoder; a short starve right after it is not "Buffering".
     loop_wrap_at: Option<Instant>,
@@ -580,6 +592,8 @@ impl Engine {
             effects,
             tune: Tune::default(),
             next_tune: (0, Tune::default()),
+            current_trim_end_ms: None,
+            next_trim: (0, 0, None),
             smart: false,
             loop_wrap_at: None,
             hint: (0, false),
@@ -850,6 +864,7 @@ impl Engine {
         self.mixer.set_next(None);
         self.next_token = 0;
         self.next_id = 0;
+        self.next_trim = (0, 0, None);
         self.primes[0] = None;
         self.pending_seek = None;
         self.flush_output();
@@ -931,7 +946,11 @@ impl Engine {
             self.next_token = self.spawn_load(
                 prime.stream,
                 prime.key,
-                0,
+                if self.next_trim.0 == self.next_id {
+                    self.next_trim.1
+                } else {
+                    0
+                },
                 Slot::Next,
                 prime.reader,
                 self.next_id,
@@ -945,6 +964,7 @@ impl Engine {
         self.mixer.set_next(None);
         self.next_token = 0;
         self.next_id = 0;
+        self.next_trim = (0, 0, None);
         self.primes = Default::default();
     }
 
@@ -987,6 +1007,9 @@ impl Engine {
         self.next_token = 0;
         if self.mixer.current().is_some() || self.loading_current {
             self.next_id = id;
+            if self.next_trim.0 != id {
+                self.next_trim = (id, 0, None);
+            }
             self.prime(stream, key, 0);
         } else {
             self.next_id = 0;
@@ -1122,6 +1145,28 @@ impl Engine {
                 self.next_tune = (id, tune.sanitized());
                 self.tune_next();
                 self.apply_lookahead();
+            }
+            PlayerCommand::SetNextTrim {
+                id,
+                start_ms,
+                end_ms,
+            } => {
+                self.next_trim = (id, start_ms, end_ms);
+                if id == self.next_id
+                    && let Some(s) = self.mixer.next_mut()
+                {
+                    s.source_mut().set_trim_end_ms(end_ms);
+                    if s.source().position_ms() != start_ms {
+                        s.source_mut().seek_ms(start_ms);
+                        s.reset();
+                    }
+                }
+            }
+            PlayerCommand::SetTrim(end_ms) => {
+                self.current_trim_end_ms = end_ms;
+                if let Some(s) = self.mixer.current_mut() {
+                    s.source_mut().set_trim_end_ms(end_ms);
+                }
             }
             PlayerCommand::SetLoop(range) => {
                 self.set_loop(range.filter(|(a, b)| *b >= a.saturating_add(MIN_LOOP_MS)));
@@ -1323,6 +1368,7 @@ impl Engine {
                     if self.load_start_ms != src.position_ms() {
                         src.seek_ms(self.load_start_ms);
                     }
+                    src.set_trim_end_ms(self.current_trim_end_ms);
                     let mut src = Tuned::new(src, rate, ch, self.tune);
                     // After `reconfigure`, which resets the decode-ahead cap.
                     set_lookahead(&mut src, self.lookahead_ms());
@@ -1336,6 +1382,15 @@ impl Engine {
                     });
                     self.emit_position();
                 } else {
+                    let (start_ms, end_ms) = if self.next_trim.0 == l.id {
+                        (self.next_trim.1, self.next_trim.2)
+                    } else {
+                        (0, None)
+                    };
+                    src.set_trim_end_ms(end_ms);
+                    if src.position_ms() != start_ms {
+                        src.seek_ms(start_ms);
+                    }
                     let mut src = Tuned::new(src, rate, ch, self.wanted_next_tune());
                     set_lookahead(&mut src, self.lookahead_ms());
                     self.mixer.set_next(Some(src));
@@ -1582,6 +1637,11 @@ impl Engine {
         if took_over != 0 {
             self.stream_id = took_over;
             self.next_tune = (0, Tune::default());
+            self.current_trim_end_ms = if self.next_trim.0 == took_over {
+                self.next_trim.2
+            } else {
+                None
+            };
             if let Some(cur) = self.mixer.current() {
                 self.tune = cur.tune();
             }

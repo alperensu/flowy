@@ -520,6 +520,15 @@ const ENSURED_TABLES: &[&str] = &[
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;",
+    // Per-song start/end trim; validated against the real duration by the player.
+    "CREATE TABLE IF NOT EXISTS track_trim (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, id)
+    ) WITHOUT ROWID;",
     // Playlists whose listens must not shape the taste profile.
     "CREATE TABLE IF NOT EXISTS playlist_taste_off (
         playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE

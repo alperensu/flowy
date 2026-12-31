@@ -139,7 +139,7 @@ use crate::prefs::{CoverBackground, ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::window::{Backdrop, BackdropResult};
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackFit, FeedbackState,
+    AppState, AppWindow, AudioState, CardItem, DetailState, DialogState, FeedbackFit, FeedbackState,
     HiddenArtistRow, HomeState, LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem,
     PaletteState, SearchState, SeedChip, Settings, SettingsState, Shelf, StatChip, StoreJob,
     TrackRow, keys, warn,
@@ -5713,6 +5713,11 @@ impl PagesCtl {
                         );
                     }
                     Some(MenuEffect::ShareCard) => self.share_song(track),
+                    Some(MenuEffect::OpenSongTrim) => {
+                        if let Some(ui) = self.ui() {
+                            ui.global::<AudioState>().set_tune_open(true);
+                        }
+                    }
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(acct) = acct
@@ -5955,7 +5960,17 @@ impl PagesCtl {
         let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
-        let (entries, subs) = menu_entries_with(&track, liked, false, dl, Some(&facts));
+        let (mut entries, mut subs) =
+            menu_entries_with(&track, liked, false, dl, Some(&facts));
+        entries.push(MenuEntry {
+            label: t("Kırpma ayarları").into(),
+            action: MenuAction::SongTrim.index(),
+            enabled: true,
+            icon: "scissors".into(),
+            group: 1,
+            ..Default::default()
+        });
+        subs.push(Vec::new());
         let tags: Vec<String> = facts
             .all_tags
             .iter()

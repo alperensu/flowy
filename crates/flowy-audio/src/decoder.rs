@@ -828,6 +828,8 @@ pub struct TrackSource {
     dev_rate: u32,
     dev_ch: usize,
     duration_ms: Option<u64>,
+    trim_end_ms: Option<u64>,
+    trim_end_active: bool,
     loudness_db: Option<f32>,
     gain: f32,
     base_ms: u64,
@@ -1082,6 +1084,8 @@ impl TrackSource {
             dev_rate,
             dev_ch,
             duration_ms,
+            trim_end_ms: None,
+            trim_end_active: false,
             loudness_db,
             gain: 1.0,
             base_ms,
@@ -1128,6 +1132,22 @@ impl TrackSource {
         self.duration_ms
     }
 
+    /// Applies a per-song endpoint. A seek into the cut tail arms it again only when seeking
+    /// back before the endpoint.
+    pub fn set_trim_end_ms(&mut self, end_ms: Option<u64>) {
+        self.trim_end_ms = end_ms;
+        self.trim_end_active = end_ms.is_some_and(|end| self.position_ms() < end);
+    }
+
+    fn trim_remaining_frames(&self) -> Option<u64> {
+        let end = self.trim_end_ms.filter(|_| self.trim_end_active)?;
+        Some(
+            end.saturating_sub(self.position_ms())
+                .saturating_mul(self.dev_rate as u64)
+                / 1000,
+        )
+    }
+
     pub(crate) fn eof_frames(&self) -> Option<usize> {
         self.eof_frames
     }
@@ -1166,6 +1186,7 @@ impl TrackSource {
         };
         self.base_ms = ms;
         self.frames_out = 0;
+        self.trim_end_active = self.trim_end_ms.is_some_and(|end| ms < end);
         self.eof_frames = None;
         let mut g = self.pipe.st.lock().unwrap();
         g.q.clear();
@@ -1190,6 +1211,9 @@ impl FrameSource for TrackSource {
     fn read(&mut self, out: &mut [f32]) -> usize {
         let mut g = self.pipe.st.lock().unwrap();
         let mut n = out.len().min(g.q.len());
+        if let Some(left) = self.trim_remaining_frames() {
+            n = n.min(left as usize * self.dev_ch);
+        }
         n -= n % self.dev_ch;
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
             *d = s * self.gain;
@@ -1206,20 +1230,28 @@ impl FrameSource for TrackSource {
     }
 
     fn available(&self) -> usize {
-        self.pipe.st.lock().unwrap().q.len()
+        let available = self.pipe.st.lock().unwrap().q.len();
+        self.trim_remaining_frames()
+            .map_or(available, |left| available.min(left as usize * self.dev_ch))
     }
 
     fn finished(&self) -> bool {
         let g = self.pipe.st.lock().unwrap();
-        g.eof && g.q.is_empty() && g.seek.is_none()
+        (g.eof && g.q.is_empty() && g.seek.is_none())
+            || self.trim_remaining_frames() == Some(0)
     }
 
     fn remaining_frames(&self) -> Option<u64> {
-        self.duration_ms.map(|d| {
+        let natural = self.duration_ms.map(|d| {
             d.saturating_sub(self.position_ms())
                 .saturating_mul(self.dev_rate as u64)
                 / 1000
-        })
+        });
+        match (self.trim_remaining_frames(), natural) {
+            (Some(trim), Some(natural)) => Some(trim.min(natural)),
+            (Some(trim), None) => Some(trim),
+            (None, natural) => natural,
+        }
     }
 
     fn tail_envelope(&self, tail_frames: usize, block_frames: usize, out: &mut Vec<f32>) -> bool {

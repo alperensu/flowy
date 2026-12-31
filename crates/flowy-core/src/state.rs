@@ -244,6 +244,13 @@ pub enum AppCommand {
     SetLoopA,
     SetLoopB,
     ClearLoop,
+    /// Sets the current song's trim boundary to the listener's real position.
+    SetSongTrimStartNow,
+    SetSongTrimEndNow,
+    /// Starts this song again at its saved trim start.
+    ListenToSongTrim,
+    /// Removes this song's trim.
+    ResetSongTrim,
     /// Per-output-device equalizer curves (default off). Persisted.
     SetEqPerDevice(bool),
     /// Saves the current curve as a named preset (an existing name is overwritten); selects it.
@@ -439,6 +446,10 @@ impl AppCommand {
                 | Self::ResetTune
                 | Self::SetSongTune(_)
                 | Self::SetRememberTune(_)
+                | Self::SetSongTrimStartNow
+                | Self::SetSongTrimEndNow
+                | Self::ListenToSongTrim
+                | Self::ResetSongTrim
         )
     }
 }
@@ -598,6 +609,10 @@ pub struct AudioSettings {
     pub remember_tune: bool,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
+    pub song_trim_start_ms: u64,
+    pub song_trim_end_ms: u64,
+    pub song_trim_active: bool,
+    pub song_trim_allowed: bool,
 }
 
 impl Default for AudioSettings {
@@ -618,6 +633,10 @@ impl Default for AudioSettings {
             remember_tune: false,
             loop_a_ms: None,
             loop_b_ms: None,
+            song_trim_start_ms: 0,
+            song_trim_end_ms: 0,
+            song_trim_active: false,
+            song_trim_allowed: true,
         }
     }
 }
