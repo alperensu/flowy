@@ -27,6 +27,8 @@ pub const MAX_CHANNELS: usize = 64;
 pub const STANDARD_CHANNELS: usize = 8;
 /// Hard cap of the ring in samples (32 MiB of `f32`), whatever the device reports.
 const MAX_RING_SAMPLES: u64 = 8 * 1024 * 1024;
+/// How long a paused output keeps its device stream running (Android).
+const REST_AFTER: Duration = Duration::from_secs(3);
 /// `Output::flush` waits this long for the callback to acknowledge.
 const FLUSH_TIMEOUT: Duration = Duration::from_millis(250);
 /// At most this many fallback configs are tried per open.
@@ -95,6 +97,8 @@ pub struct OutputShared {
     pub failed: AtomicBool,
     pub underrun_frames: AtomicU64,
     pub xrun_count: AtomicU64,
+    /// Callbacks served so far (see [`Heartbeat`]).
+    beats: AtomicU32,
     pub(crate) track_ended: AtomicBool,
 }
 
@@ -108,6 +112,7 @@ impl OutputShared {
             failed: AtomicBool::new(false),
             underrun_frames: AtomicU64::new(0),
             xrun_count: AtomicU64::new(0),
+            beats: AtomicU32::new(0),
             track_ended: AtomicBool::new(false),
         }
     }
@@ -193,8 +198,46 @@ impl Taps {
     }
 }
 
+/// Notices a device stream that silently stopped asking for data. Android can freeze a stream
+/// (locked phone, lost Bluetooth route) without reporting any error.
+struct Heartbeat {
+    seen: u32,
+    since: Instant,
+    checked: Instant,
+}
+
+impl Heartbeat {
+    /// A longer pause between two checks means the whole process slept: start counting anew.
+    const MAX_GAP: Duration = Duration::from_secs(1);
+
+    fn new(now: Instant) -> Self {
+        Heartbeat {
+            seen: 0,
+            since: now,
+            checked: now,
+        }
+    }
+
+    /// `true` when a stream that should run has served no callback for `limit`.
+    fn stalled(&mut self, now: Instant, beats: u32, running: bool, limit: Duration) -> bool {
+        let slept = now.duration_since(self.checked) > Self::MAX_GAP;
+        self.checked = now;
+        if !running || slept || beats != self.seen {
+            self.seen = beats;
+            self.since = now;
+            return false;
+        }
+        now.duration_since(self.since) >= limit
+    }
+}
+
 pub struct Output {
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
+    heartbeat: Heartbeat,
+    /// Since when nothing plays; `None` while playing.
+    idle_since: Option<Instant>,
+    /// The device stream is stopped (see [`Output::rest`]).
+    asleep: bool,
     pub producer: rtrb::Producer<f32>,
     pub shared: Arc<OutputShared>,
     pub rate: u32,
@@ -356,6 +399,7 @@ fn build_stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
+                cb_shared.beats.fetch_add(1, Ordering::Relaxed);
                 // The MMCSS registration is a one-off blocking system call, made exactly once
                 // per stream thread on the very first callback, whatever the prefill state
                 // (a stream opened with a full ring never sees a "not ready" callback).
@@ -736,7 +780,10 @@ impl Output {
             built.sample_format, built.rate, built.channels, built.buffer
         );
         Ok(Output {
-            _stream: built.stream,
+            stream: built.stream,
+            heartbeat: Heartbeat::new(Instant::now()),
+            idle_since: None,
+            asleep: false,
             producer: built.producer,
             shared: built.shared,
             rate: built.rate,
@@ -746,6 +793,48 @@ impl Output {
             device_id: None,
             level: taps.level,
         })
+    }
+
+    /// Android: stops the device stream once nothing has played for [`REST_AFTER`]. A stream
+    /// that keeps sending silence holds the audio hardware awake and drains the battery.
+    pub fn rest(&mut self, playing: bool) {
+        if playing {
+            self.idle_since = None;
+            return;
+        }
+        let idle = self.idle_since.get_or_insert_with(Instant::now).elapsed();
+        if cfg!(target_os = "android") && !self.asleep && idle >= REST_AFTER {
+            // Asked once per pause: a stream that cannot stop simply keeps running.
+            self.asleep = true;
+            if let Err(error) = self.stream.pause() {
+                eprintln!("[uyarı] flowy-audio: çıkış uykuya alınamadı: {error:#}");
+            }
+        }
+    }
+
+    /// `true` when the stream should be playing but has asked for no data for `limit`.
+    pub fn stalled(&mut self, playing: bool, limit: Duration) -> bool {
+        let beats = self.shared.beats.load(Ordering::Relaxed);
+        let running = playing && !self.asleep;
+        self.heartbeat
+            .stalled(Instant::now(), beats, running, limit)
+    }
+
+    /// The stream has kept asking for data since it was opened (several seconds of audio), so
+    /// a stream that freezes again right after every reopen does not count.
+    pub fn runs_well(&self) -> bool {
+        self.shared.beats.load(Ordering::Relaxed) > 300
+    }
+
+    /// Starts a stopped stream again; one that cannot start is reopened by the engine.
+    pub fn wake(&mut self) {
+        self.idle_since = None;
+        if std::mem::take(&mut self.asleep)
+            && let Err(error) = self.stream.play()
+        {
+            eprintln!("[uyarı] flowy-audio: çıkış uyandırılamadı, yeniden açılıyor: {error:#}");
+            self.shared.failed.store(true, Ordering::Release);
+        }
     }
 
     /// Samples currently queued (written but not yet played).
@@ -774,6 +863,8 @@ impl Output {
 
     /// Discards everything queued; returns once the audio callback has acknowledged (or after 250 ms).
     pub fn flush(&mut self) {
+        // Only a running callback can acknowledge.
+        self.wake();
         self.gen_sent = self.gen_sent.wrapping_add(1);
         self.shared.track_ended.store(false, Ordering::Release);
         self.shared
@@ -811,6 +902,28 @@ mod tests {
         m.push(0.25 * 480.0, 480, 240, 48_000);
         m.push(0.0001, 480, 240, 48_000);
         assert!(read_level(&shared) > 0.3);
+    }
+
+    #[test]
+    fn heartbeat_reports_only_a_running_stream_that_went_quiet() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let limit = Duration::from_secs(2);
+        let mut h = Heartbeat::new(t0);
+        // Callbacks arrive: healthy.
+        for i in 1..10u32 {
+            assert!(!h.stalled(at(u64::from(i) * 500), i, true, limit));
+        }
+        // They stop at 4.5 s: noticed after the limit, not before.
+        assert!(!h.stalled(at(5_400), 9, true, limit));
+        assert!(!h.stalled(at(6_300), 9, true, limit));
+        assert!(h.stalled(at(6_500), 9, true, limit));
+        // Paused: never.
+        assert!(!h.stalled(at(7_000), 9, false, limit));
+        assert!(!h.stalled(at(7_900), 9, false, limit));
+        // The process slept for a minute: the count starts again.
+        assert!(!h.stalled(at(70_000), 9, true, limit));
+        assert!(!h.stalled(at(70_900), 9, true, limit));
     }
 
     #[test]

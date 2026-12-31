@@ -26,6 +26,10 @@ const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
 const IDLE_WAIT: Duration = Duration::from_millis(5);
 const DEVICE_RETRY: Duration = Duration::from_secs(1);
+/// A playing output that asks for no data this long is reopened; doubled up to the maximum
+/// while reopening does not help.
+const STALL_WAIT: Duration = Duration::from_secs(2);
+const STALL_WAIT_MAX: Duration = Duration::from_secs(32);
 /// Shortest A-B loop.
 /// After a loop wrap the re-seek may starve the source briefly without a "Buffering" flicker.
 const LOOP_REWRAP_QUIET: Duration = Duration::from_millis(1_500);
@@ -445,6 +449,7 @@ struct Engine {
     /// Tests only: no output device; positions are reported as if nothing were queued.
     headless: bool,
     device_retry_at: Option<Instant>,
+    stall_wait: Duration,
     device_resume_ms: Option<u64>,
     /// The preferred device the listener was last told could not be opened (one notice each).
     fallback_told: Option<String>,
@@ -556,6 +561,7 @@ impl Engine {
             out,
             headless: false,
             device_retry_at: None,
+            stall_wait: STALL_WAIT,
             device_resume_ms: None,
             fallback_told: None,
             mixer,
@@ -685,6 +691,9 @@ impl Engine {
                 }
             }
             self.check_device();
+            if let Some(o) = &mut self.out {
+                o.rest(self.state == PlaybackState::Playing);
+            }
             self.prepare_next();
             if self.produce() > 0 {
                 idle = false;
@@ -715,7 +724,10 @@ impl Engine {
     }
 
     fn set_state(&mut self, s: PlaybackState) {
-        if let Some(o) = &self.out {
+        if let Some(o) = &mut self.out {
+            if s == PlaybackState::Playing {
+                o.wake();
+            }
             o.shared
                 .playing
                 .store(s == PlaybackState::Playing, Ordering::Relaxed);
@@ -1365,6 +1377,19 @@ impl Engine {
 
     /// Rebuilds the output after a device error, keeping the playback position.
     fn check_device(&mut self) {
+        // Android only: desktop back ends report a lost device themselves.
+        if cfg!(target_os = "android")
+            && let Some(o) = &mut self.out
+        {
+            if o.runs_well() {
+                self.stall_wait = STALL_WAIT;
+            }
+            if o.stalled(self.state == PlaybackState::Playing, self.stall_wait) {
+                eprintln!("[uyarı] flowy-audio: çıkış veri istemiyor, yeniden açılıyor");
+                self.stall_wait = (self.stall_wait * 2).min(STALL_WAIT_MAX);
+                o.shared.failed.store(true, Ordering::Release);
+            }
+        }
         let failed = self
             .out
             .as_ref()
