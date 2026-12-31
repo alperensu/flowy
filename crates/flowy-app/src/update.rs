@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use flowy_store::Store;
+#[cfg_attr(not(windows), allow(unused_imports))]
 use flowy_update::policy::{SETTING_CACHE, SETTING_CHECK_FAILURES, SETTING_LAST_CHECK};
 use flowy_update::{
     CancelToken, CheckOutcome, InstallerUi, LaunchedInstaller, UpdateError, UpdatePolicy, Updater,

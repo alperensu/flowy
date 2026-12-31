@@ -31,7 +31,9 @@ use slint::ComponentHandle;
 use crate::i18n::{t, tf};
 use crate::meta::Meta;
 use crate::{AppState, AppWindow, ConnectionsState, SettingsState, StoreJob};
+#[cfg_attr(not(windows), allow(unused_imports))]
 use exec::{Exec, Host, HostFuture};
+#[cfg_attr(not(windows), allow(unused_imports))]
 use server::{Auth, ConnCtx};
 
 pub use state::observe;
