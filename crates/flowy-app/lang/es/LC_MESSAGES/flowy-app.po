@@ -3789,6 +3789,10 @@ msgstr "Cuadrícula"
 msgid "Izgara görünümü"
 msgstr "Vista de cuadrícula"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+msgstr "Un equipo de música antiguo con pantalla luminosa y rueda de volumen."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
 msgstr "Escribe la letra en japonés, coreano y chino con caracteres latinos debajo de cada línea. Se calcula en este dispositivo, sin conexión; puede ser aproximada."
@@ -4249,7 +4253,7 @@ msgstr "Se han seleccionado artistas de tu biblioteca. Puedes añadir o quitar a
 msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr "Se alcanzó el límite de datos personales (hasta 20 000 canciones)"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/state.slint
 msgid "Klasik"
 msgstr "Clásica"
 
@@ -5539,7 +5543,7 @@ msgstr "El análisis de acordes no está disponible en Ahorro de batería"
 msgid "Piyano"
 msgstr "Piano"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Tienda de discos"
 
@@ -6137,7 +6141,7 @@ msgstr "El borrado se envió al ordenador. Para restaurar la lista, abre la pág
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Se completó el borrado; la lista ya no se puede restaurar"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Cine"
 

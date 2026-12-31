@@ -280,7 +280,7 @@ export component SummaryPage inherits VerticalLayout {
         + (HomeState.genre-on[9] ? 1 : 0) + (HomeState.genre-on[10] ? 1 : 0) + (HomeState.genre-on[11] ? 1 : 0);
     property <[string]> values: [
         SetupState.languages[SetupState.language],
-        (Theme.kind == 1 ? @tr("Plakçı") : @tr("Klasik")) + ", " + (Theme.light ? (Theme.kind == 1 ? @tr("gündüz") : @tr("açık")) : (Theme.kind == 1 ? @tr("gece") : @tr("koyu"))),
+        SetupState.theme-name(Theme.kind) + ", " + (Theme.light ? (Theme.kind == 1 ? @tr("gündüz") : @tr("açık")) : (Theme.kind == 1 ? @tr("gece") : @tr("koyu"))),
         root.source == "" ? @tr("Sonra ekleyeceksin") : root.source,
         root.genres + HomeState.seed-picked.length == 0 ? @tr("Sonra seçebilirsin") : @tr("{0} tür, {1} sanatçı", root.genres, HomeState.seed-picked.length),
         root.device == "" ? @tr("Sonra bağlanacak") : root.device,

@@ -3775,6 +3775,10 @@ msgstr "Izgara"
 msgid "Izgara görünümü"
 msgstr "Izgara görünümü"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+msgstr "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
 msgstr "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
@@ -4235,7 +4239,7 @@ msgstr "Kitaplığındaki sanatçılar işaretlendi. Ekle ya da çıkar."
 msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/state.slint
 msgid "Klasik"
 msgstr "Klasik"
 
@@ -5522,7 +5526,7 @@ msgstr "Pil tasarrufu ön ayarında akor analizi yapılmaz"
 msgid "Piyano"
 msgstr "Piyano"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Plakçı"
 
@@ -6119,7 +6123,7 @@ msgstr "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Silme tamamlandı; liste artık geri getirilemiyor"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Sinema"
 

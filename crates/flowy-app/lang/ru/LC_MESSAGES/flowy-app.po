@@ -3803,6 +3803,10 @@ msgstr "Сетка"
 msgid "Izgara görünümü"
 msgstr "Сетка"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+msgstr "Старая стереосистема со светящимся экраном и ручкой громкости."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
 msgstr "Показывает японские, корейские и китайские тексты латиницей под каждой строкой. Вычисляется на этом устройстве без интернета; возможны неточности."
@@ -4263,7 +4267,7 @@ msgstr "Выбраны исполнители из медиатеки. Их мо
 msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr "Достигнут предел личных данных (не более 20 000 треков)"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/state.slint
 msgid "Klasik"
 msgstr "Классика"
 
@@ -5556,7 +5560,7 @@ msgstr "Анализ аккордов недоступен в режиме эк�
 msgid "Piyano"
 msgstr "Пианино"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Магазин пластинок"
 
@@ -6155,7 +6159,7 @@ msgstr "Удаление отправлено на компьютер. Чтоб�
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Удаление завершено; плейлист уже нельзя восстановить"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Кино"
 

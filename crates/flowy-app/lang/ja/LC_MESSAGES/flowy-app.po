@@ -3775,6 +3775,10 @@ msgstr "グリッド"
 msgid "Izgara görünümü"
 msgstr "グリッド表示"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+msgstr "光るディスプレイと音量つまみを備えた、昔ながらのステレオです。"
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
 msgstr "日本語・韓国語・中国語の歌詞の読み方を各行の下にローマ字で表示します。この端末でオフラインで計算され、正確でない場合があります。"
@@ -4235,7 +4239,7 @@ msgstr "ライブラリのアーティストが選択されています。追加
 msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr "個人データの上限に達しました（最大2万曲）"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/state.slint
 msgid "Klasik"
 msgstr "クラシック"
 
@@ -5522,7 +5526,7 @@ msgstr "省電力プリセットではコード解析を行いません"
 msgid "Piyano"
 msgstr "ピアノ"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "レコード店"
 
@@ -6119,7 +6123,7 @@ msgstr "削除をパソコンに送信しました。復元するには、パソ
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "削除が完了しました。プレイリストは復元できません"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "シネマ"
 

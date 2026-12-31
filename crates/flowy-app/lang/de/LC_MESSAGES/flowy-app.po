@@ -3789,6 +3789,10 @@ msgstr "Raster"
 msgid "Izgara görünümü"
 msgstr "Rasteransicht"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Işıklı ekranı ve ses düğmesiyle eski bir müzik seti."
+msgstr "Eine alte Stereoanlage mit leuchtendem Display und Lautstärkeregler."
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Japonca, Korece ve Çince sözlerin altında Latin harfleriyle okunuşu yazar. Bu cihazda, bağlantısız hesaplanır; yaklaşık olabilir."
 msgstr "Zeigt japanische, koreanische und chinesische Liedtexte unter jeder Zeile in lateinischer Schrift. Wird offline auf diesem Gerät berechnet und kann ungenau sein."
@@ -4249,7 +4253,7 @@ msgstr "Künstler aus deiner Mediathek sind markiert. Füge weitere hinzu oder e
 msgid "Kişisel veri sınırına ulaşıldı (en çok 20.000 şarkı)"
 msgstr "Limit für persönliche Daten erreicht (höchstens 20.000 Titel)"
 
-#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/pages/home.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/setup/music.slint crates/flowy-app/ui/setup/state.slint
 msgid "Klasik"
 msgstr "Klassik"
 
@@ -5539,7 +5543,7 @@ msgstr "Im Akkusparmodus ist die Akkordanalyse deaktiviert"
 msgid "Piyano"
 msgstr "Klavier"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
 msgstr "Plattenladen"
 
@@ -6137,7 +6141,7 @@ msgstr "Löschvorgang an den Computer gesendet. Zum Wiederherstellen öffne in F
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Löschung abgeschlossen; die Playlist kann nicht wiederhergestellt werden"
 
-#: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/state.slint
+#: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
 msgstr "Kino"
 

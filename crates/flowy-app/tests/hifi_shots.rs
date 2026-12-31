@@ -540,6 +540,10 @@ fn hifi_shots() {
         s.sayfa(Page::Home);
     }
     phone.set_landscape(false);
+    s.cek("tel-ana-390", 390, 844);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.cek("tel-koyu-390", 390, 844);
+    s.ui.global::<Settings>().set_light_theme(true);
     s.ui.global::<Settings>().set_text_scale(1.2);
     s.cek("tel-ana-120", 360, 780);
     phone.set_now_open(true);
