@@ -155,6 +155,8 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
     let windows = platform.windows.clone();
     slint::platform::set_platform(Box::new(platform)).unwrap();
     let ui = AppWindow::new().unwrap();
+    // Etiketler Türkçe aranır; İngilizce sistemde (GitHub) de aynı kalsın.
+    slint::select_bundled_translation("tr").expect("Türkçe çeviri");
     ui.show().unwrap();
     let window = windows.borrow()[0].clone();
     let a = ui.global::<AppState>();

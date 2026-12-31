@@ -4,7 +4,7 @@
 
 O Flowy é um player de música sem anúncios, leve e de código aberto para Windows e Android, escrito em Rust e Slint. Ele usa o YouTube Music como fonte de músicas e você não precisa criar conta. Ao parear o celular com o computador, os dois compartilham uma única biblioteca pela sua rede doméstica, sem servidor na nuvem.
 
-> A interface está disponível em turco, inglês, espanhol, alemão, português (Brasil), francês, russo e japonês; ela segue o idioma do sistema e, sem correspondência, usa inglês. Em seis desses idiomas cerca de 4% dos textos ainda não foram traduzidos e aparecem em inglês. Traduções são bem-vindas; veja [Como contribuir](#como-contribuir).
+> A interface está disponível em turco, inglês, espanhol, alemão, português (Brasil), francês, russo e japonês; ela segue o idioma do sistema e, sem correspondência, usa inglês. Traduções são bem-vindas; veja [Como contribuir](#como-contribuir).
 
 ## Recursos
 
@@ -25,6 +25,7 @@ O Flowy é um player de música sem anúncios, leve e de código aberto para Win
 - **Estatísticas de artistas:** dados públicos nas páginas de artista (ouvintes mensais do Spotify por meio de uma correspondência com o MusicBrainz) e a contagem mensal de reproduções do Flowy, que é opcional. Suas próprias estatísticas de audição são calculadas no seu computador.
 - **Modo jogo:** enquanto um jogo está aberto, o Flowy usa o mínimo de recursos e a música continua tocando.
 - **Perfis de desempenho:** Economia de bateria, Equilibrado e Fluido, além de um modo leve que desativa os efeitos visuais.
+- **Temas:** Klasik, Plakçı (uma loja de discos com toca-discos) e Sinema (a capa ocupa a janela inteira, com a letra por cima), no computador e no celular.
 - **Visual:** barra de título própria, cor de destaque tirada da capa, transparência Mica ou Acrylic e renderização por software em computadores em que o OpenGL não inicia.
 - **Miniplayer (Windows):** uma janela pequena que fica sempre visível, em três tamanhos, com as cores da capa, a linha atual da letra e controles de curtir, volume e posição. Também funciona no modo jogo.
 - **Cartões de letra:** escolha até cinco linhas e transforme-as em uma imagem com a capa, as cores dela e a forma de onda da música. Escolha o visual e o formato (publicação ou story) e salve ou copie no computador, ou salve ou compartilhe no celular.
@@ -75,7 +76,7 @@ O app Android não está no Google Play. Baixe o APK assinado na mesma página d
 - **Entrar no YouTube é opcional.** "Entrar com o YouTube Music" abre a página do próprio Google em uma janela separada (Microsoft Edge WebView2) que só abre, por https, páginas de login do Google e do YouTube. O Flowy não vê sua senha nem lê a página. Ele guarda apenas os cookies da sua sessão do YouTube, no armazenamento de credenciais do Windows, e os apaga quando você sai; o perfil temporário do navegador é apagado quando a janela fecha. As sessões vinculadas ao dispositivo do Chromium ficam desativadas nessa janela, porque a chave se perderia com o perfil temporário. O login com código continua disponível.
 - O Flowy define o país e o idioma das requisições ao YouTube Music pela região do Windows. Se a região não puder ser lida, usa a Turquia como padrão.
 - Ele se conecta ao GitHub (api.github.com e os arquivos das versões) para verificar novas versões. A atualização automática pode ser desligada em Configurações > Atualizações. O link do Spotify ou do YouTube que você informa na importação de playlists é enviado a esse serviço.
-- **Contador de reproduções opcional:** o Flowy pode contar as reproduções por artista. Vem desligado e a pergunta aparece uma única vez. Se você aceitar, só o identificador do canal do artista no YouTube e, opcionalmente, o identificador do vídeo da música são enviados a um pequeno Cloudflare Worker (código em [`services/sayac`](../../services/sayac)). Endereço IP, user agent e conta não são armazenados. Na sessão privada nada é enviado. Você pode desligar quando quiser em Configurações.
+- **Contador de reproduções opcional:** o Flowy pode contar as reproduções por artista. Vem desligado e a pergunta aparece uma única vez. Se você aceitar, só o identificador do canal do artista no YouTube e, opcionalmente, o identificador do vídeo da música são enviados a um pequeno Cloudflare Worker (código em [`services/sayac`](../../services/sayac)). User agent e conta não são armazenados. Seu endereço IP é usado para limitar a frequência de pedidos e não é gravado no banco de dados do contador. Na sessão privada nada é enviado. Você pode desligar quando quiser em Configurações.
 - Discord, ListenBrainz e Last.fm só recebem dados se você os conectar. Segredos, como tokens, ficam no cofre de credenciais do Windows, não em arquivos de texto simples. A sessão privada não envia nada a eles.
 - Se você enviar um feedback pelas Configurações, a nota, o texto que você escreveu e a versão do aplicativo vão para o mesmo Worker.
 - Você pode apagar o histórico de reprodução em Configurações > Privacidade.

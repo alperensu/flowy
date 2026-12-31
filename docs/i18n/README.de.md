@@ -4,7 +4,7 @@
 
 Flowy ist ein werbefreier, schlanker Open-Source-Musikplayer für Windows und Android, geschrieben in Rust und Slint. Als Musikquelle dient YouTube Music, ein Konto brauchst du nicht. Koppelst du dein Smartphone mit dem Computer, teilen beide über dein Heimnetz eine gemeinsame Bibliothek, ganz ohne Cloud-Server.
 
-> Die Oberfläche gibt es auf Türkisch, Englisch, Spanisch, Deutsch, Portugiesisch (Brasilien), Französisch, Russisch und Japanisch. Sie richtet sich nach der Systemsprache und fällt sonst auf Englisch zurück. In sechs dieser Sprachen sind etwa 4 % der Texte noch nicht übersetzt und erscheinen auf Englisch. Hilfe bei Übersetzungen ist willkommen, siehe [Mitmachen](#mitmachen).
+> Die Oberfläche gibt es auf Türkisch, Englisch, Spanisch, Deutsch, Portugiesisch (Brasilien), Französisch, Russisch und Japanisch. Sie richtet sich nach der Systemsprache und fällt sonst auf Englisch zurück. Hilfe bei Übersetzungen ist willkommen, siehe [Mitmachen](#mitmachen).
 
 ## Funktionen
 
@@ -25,6 +25,7 @@ Flowy ist ein werbefreier, schlanker Open-Source-Musikplayer für Windows und An
 - **Künstlerstatistiken:** öffentliche Zahlen auf Künstlerseiten (monatliche Spotify-Hörer über einen MusicBrainz-Abgleich) und die freiwillige monatliche Flowy-Abspielzahl. Deine eigenen Hörstatistiken werden auf deinem Rechner berechnet.
 - **Spielemodus:** Läuft ein Spiel, braucht Flowy so wenig Ressourcen wie möglich, die Musik läuft weiter.
 - **Leistungsprofile:** Akkuschonend, Ausgewogen und Flüssig, dazu ein Leichtmodus, der visuelle Effekte abschaltet.
+- **Themes:** Klasik, Plakçı (ein Plattenladen mit Plattenspieler) und Sinema (Cover im ganzen Fenster, darüber der Songtext), am Computer und am Smartphone.
 - **Optik:** eigene Titelleiste, Akzentfarbe aus dem Cover, Mica- oder Acrylic-Transparenz und Software-Rendering auf Rechnern, auf denen OpenGL nicht startet.
 - **Mini-Player (Windows):** ein kleines Fenster, das im Vordergrund bleibt, in drei Größen, mit Farben aus dem Cover, der aktuellen Songtextzeile sowie Like, Lautstärke und Songposition. Es funktioniert auch im Spielemodus.
 - **Songtext-Karten:** Wähle bis zu fünf Zeilen und mach daraus ein Bild mit Cover, dessen Farben und der Wellenform des Songs. Aussehen und Format (Beitrag oder Story) wählen, dann am Rechner speichern oder kopieren, am Smartphone speichern oder teilen.
@@ -75,7 +76,7 @@ Die Android-App gibt es nicht bei Google Play. Lade die signierte APK von dersel
 - **Die Anmeldung bei YouTube ist freiwillig.** „Mit YouTube Music anmelden“ öffnet Googles eigene Seite in einem separaten Fenster (Microsoft Edge WebView2), das nur Anmeldeseiten von Google und YouTube über https öffnet. Flowy sieht dein Passwort nicht und liest die Seite nicht. Gespeichert werden nur deine YouTube-Sitzungscookies im Windows-Anmeldeinformationsspeicher; beim Abmelden werden sie gelöscht, das temporäre Browserprofil beim Schließen des Fensters. Chromiums gerätegebundene Sitzungen sind in diesem Fenster abgeschaltet, weil ihr Schlüssel mit dem temporären Profil verloren ginge. Die Anmeldung per Code bleibt verfügbar.
 - Land und Sprache der YouTube-Music-Anfragen richtet Flowy nach der Windows-Region. Lässt sich die Region nicht lesen, gilt die Türkei als Standard.
 - Zur Suche nach neuen Versionen verbindet sich die App mit GitHub (api.github.com und die Release-Dateien). Automatische Updates lassen sich unter Einstellungen > Updates abschalten. Ein Spotify- oder YouTube-Link, den du dem Playlist-Import gibst, wird an den jeweiligen Dienst gesendet.
-- **Freiwilliger Abspielzähler:** Flowy kann Wiedergaben pro Künstler zählen. Er ist standardmäßig aus, und du wirst einmal gefragt. Stimmst du zu, gehen nur die YouTube-Kanal-ID des Künstlers und optional die YouTube-Video-ID des Songs an einen kleinen Cloudflare Worker (Quellcode in [`services/sayac`](../../services/sayac)). IP-Adresse, User-Agent und Konto werden nicht gespeichert. Im privaten Modus wird nichts gesendet. Du kannst den Zähler jederzeit in den Einstellungen abschalten.
+- **Freiwilliger Abspielzähler:** Flowy kann Wiedergaben pro Künstler zählen. Er ist standardmäßig aus, und du wirst einmal gefragt. Stimmst du zu, gehen nur die YouTube-Kanal-ID des Künstlers und optional die YouTube-Video-ID des Songs an einen kleinen Cloudflare Worker (Quellcode in [`services/sayac`](../../services/sayac)). User-Agent und Konto werden nicht gespeichert. Deine IP-Adresse wird für die Begrenzung der Anfragen verwendet und nicht in die Zähler-Datenbank geschrieben. Im privaten Modus wird nichts gesendet. Du kannst den Zähler jederzeit in den Einstellungen abschalten.
 - Discord, ListenBrainz und Last.fm erhalten nur dann Daten, wenn du sie verbindest. Geheimnisse wie Tokens liegen im Windows-Anmeldeinformationsspeicher, nicht in Klartextdateien. Ein privater Modus sendet ihnen nichts.
 - Wenn du in den Einstellungen Feedback sendest, gehen Bewertung, dein Text und die App-Version an denselben Worker.
 - Den Hörverlauf kannst du unter Einstellungen > Datenschutz löschen.
