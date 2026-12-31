@@ -8899,7 +8899,7 @@ fn wire(ui: &AppWindow) {
     st.on_select_theme(|kind| {
         with_pages(|p| {
             if let Some(ui) = p.ui()
-                && (kind == 3
+                && (matches!(kind, 3 | 7)
                     || ui
                         .global::<crate::SetupState>()
                         .get_themes()
@@ -9428,7 +9428,7 @@ mod theme_search_tests {
         ] {
             let marker = format!("|{id}|");
             let mut seen = [false; 2];
-            for kind in 0..6 {
+            for kind in [0, 1, 2, 3, 4, 5, 7] {
                 theme.set_kind(kind);
                 p.search_settings(query);
                 let visible = theme.invoke_setting_visible(id.into());

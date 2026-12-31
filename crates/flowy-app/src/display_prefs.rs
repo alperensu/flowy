@@ -72,7 +72,8 @@ impl ThemeChoices {
     }
 
     fn normalized(mut self) -> Self {
-        if !(0..=5).contains(&self.kind) {
+        // 7 Flowfy; aradaki boş numaralar (6) Klasik'e düşer.
+        if !matches!(self.kind, 0..=5 | 7) {
             self.kind = 0;
         }
         if !(0..=3).contains(&self.screen_light) {
@@ -83,7 +84,7 @@ impl ThemeChoices {
     }
 
     fn active_kind(self) -> i32 {
-        if matches!(self.kind, 1..=3) || cfg!(feature = "theme-preview") {
+        if matches!(self.kind, 1..=3 | 7) || cfg!(feature = "theme-preview") {
             self.kind
         } else {
             0
@@ -348,7 +349,7 @@ impl DisplayPrefs {
         let mut theme = ThemeMode::from_index(s.get_classic_mode());
         match choices.active_kind() {
             0 => theme = mode,
-            2 => (),
+            2 | 7 => (),
             kind => choices.modes[kind as usize - 1] = mode,
         }
         Self {
@@ -376,10 +377,11 @@ impl DisplayPrefs {
 
     pub(crate) fn mode(self) -> ThemeMode {
         let kind = self.choices.active_kind();
-        if kind == 0 {
-            self.theme
-        } else {
-            self.choices.modes[kind as usize - 1]
+        match kind {
+            0 => self.theme,
+            // Flowfy yalnız koyudur, `modes` içinde yeri yoktur.
+            7 => ThemeMode::Dark,
+            _ => self.choices.modes[kind as usize - 1],
         }
     }
 
@@ -610,6 +612,19 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn flowfy_is_dark_and_survives_the_gap_in_theme_numbers() {
+        use super::ThemeMode;
+        let prefs = DisplayPrefs::lenient(&serde_json::json!({
+            "theme": "light",
+            "choices": {"kind": 7, "modes": ["light", "dark", "light", "light", "light"]},
+        }));
+        assert_eq!(prefs.choices.kind, 7);
+        assert_eq!(prefs.choices.active_kind(), 7);
+        assert_eq!(prefs.mode(), ThemeMode::Dark);
+        assert_eq!(prefs.theme, ThemeMode::Light);
+    }
+
     #[cfg(not(feature = "theme-preview"))]
     #[test]
     fn stored_unfinished_theme_stays_hidden() {
@@ -687,10 +702,10 @@ pub(crate) mod tests {
         let ui = test_window();
         let theme = ui.global::<Theme>();
         let settings = ui.global::<SettingsState>();
-        for kind in 0..6 {
+        for kind in [0, 1, 2, 3, 4, 5, 7] {
             theme.set_kind(kind);
             for (id, visible) in [
-                ("theme-mode", kind != 2),
+                ("theme-mode", !matches!(kind, 2 | 7)),
                 ("screen-light", kind == 3),
                 ("sinema-background", kind == 2),
                 ("accent", matches!(kind, 0 | 2 | 4)),
@@ -792,6 +807,7 @@ pub(crate) mod tests {
             (3, 3),
             (4, 0),
             (5, 0),
+            (7, 0),
         ] {
             t.set_kind(kind);
             t.set_screen_light(screen);
@@ -1010,6 +1026,7 @@ pub(crate) mod tests {
             (3, true),
             (4, true),
             (5, true),
+            (7, false),
             (0, true),
         ] {
             DisplayPrefs::switch(&ui, kind);
@@ -1021,6 +1038,7 @@ pub(crate) mod tests {
                 "Handjet",
                 "Alumni",
                 "Nunito",
+                "Wix Madefor",
             ] {
                 assert!(state.get_font_notices().contains(owner), "{owner}");
             }

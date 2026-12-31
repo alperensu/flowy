@@ -11,6 +11,9 @@
 //!
 //! Düzen sabitleri Slint ile ortaktır (`Settings.tb-*`); vuruş bölgesi saf işlevle hesaplanır.
 
+/// Temanın kendi üst sırası yokken barın yüksekliği (Slint `Settings.tb-h` varsayılanı).
+pub const BAR_H: f32 = 40.0;
+
 /// macOS tarzı bar: renkli nokta düğmesinin vuruş genişliği ve aralığı (Slint `Settings.tb-dot-*`).
 pub const MAC_DOT_W: f32 = 22.0;
 pub const MAC_DOT_GAP: f32 = 2.0;
@@ -912,7 +915,8 @@ fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
         let result = install(
             ui.window(),
             Layout {
-                bar_h: g.get_tb_h(),
+                // `tb-h` temayla değişir; temanın yüksekliği `Plakci.ust-alan` ile gelir.
+                bar_h: BAR_H,
                 btn_w: g.get_tb_btn_w(),
                 btn_h: g.get_tb_btn_h(),
                 gap: g.get_tb_gap(),
