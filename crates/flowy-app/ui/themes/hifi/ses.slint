@@ -21,7 +21,7 @@ export component Ses inherits Rectangle {
 
     dugme := Rectangle {
         y: 0;
-        width: min(root.width, root.height - 40px, root.dar ? 72px : 132px);
+        width: min(root.width, root.height - 34px, root.dar ? 72px : 132px);
         height: self.width;
         accessible-role: slider;
         accessible-label: @tr("Ses");
@@ -89,7 +89,7 @@ export component Ses inherits Rectangle {
     }
     HorizontalLayout {
         y: dugme.height;
-        height: 38px;
+        height: 34px;
         alignment: center;
         IconButton {
             size: 32px;

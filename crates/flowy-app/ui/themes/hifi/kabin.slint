@@ -199,6 +199,7 @@ export component Kabin inherits Rectangle {
 
 export component Katman inherits Rectangle {
     in property <length> ust-h;
+    property <bool> ufak: root.width < 866px;
     TouchArea { clicked => { Hifi.kapat(); AppState.restore-focus(); } }
     if Hifi.logo: Unite {
         x: 118px;
@@ -214,11 +215,22 @@ export component Katman inherits Rectangle {
     if Hifi.araclar: Unite {
         x: root.width - self.width - 16px;
         y: root.ust-h + 82px;
-        width: 300px;
+        width: 384px;
         height: Hifi.tus + 16px;
         HorizontalLayout {
             alignment: center;
             spacing: 5px;
+            if root.ufak: Simge {
+                icon: @image-url("../../icons/mic-vocal.svg");
+                label: @tr("Sözler");
+                enabled: AppState.now.has-track;
+                clicked => { Hifi.kapat(); NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
+            }
+            if root.ufak: Simge {
+                icon: @image-url("../../icons/list-music.svg");
+                label: @tr("Sıradakiler");
+                clicked => { Hifi.kapat(); AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
+            }
             HizDugme { size: Hifi.tus; }
             UykuDugme { size: Hifi.tus; }
             CihazDugme { size: Hifi.tus; }
