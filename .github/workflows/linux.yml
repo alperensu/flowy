@@ -38,6 +38,7 @@ jobs:
         run: xvfb-run -a cargo test --locked --workspace --exclude flowy-android --lib --bins --no-fail-fast
 
   appimage:
+    needs: check
     permissions:
       contents: read
     runs-on: ubuntu-22.04
@@ -64,7 +65,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.100"
-      - uses: Swatinem/rust-cache@v2
       - name: Build x86_64 AppImage
         run: bash scripts/release/build-appimage.sh
       - uses: actions/upload-artifact@v4
