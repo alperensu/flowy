@@ -52,7 +52,9 @@ Tema yalnız renkleri değil, bütün yerleşimi değiştirir. İlk kurulumda se
   </tr>
 </table>
 
-Aynı üç tema telefonda da var, her birinin telefona özel yerleşimi var:
+0.6.2 ile gelen **Hi-Fi**, ışıklı ekranı, ses düğmesi ve spektrum çubukları olan metal bir kabindir. Ekranı yeşil, kehribar, buz mavisi ya da kırmızı yanar.
+
+Her tema telefonda da var, her birinin kendi telefon düzeni var:
 
 <img alt="Telefonda Klasik, Plakçı ve Sinema" src="assets/readme/phones.webp" width="100%">
 
@@ -161,7 +163,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 - **Sanatçı istatistikleri:** sanatçı sayfalarında herkese açık veriler (MusicBrainz eşleşmesiyle Spotify aylık dinleyici) ve isteğe bağlı Flowy aylık dinlenme sayısı. Kendi dinleme istatistikleriniz bilgisayarınızda hesaplanır.
 - **Oyun modu:** bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
 - **Performans ön ayarları:** Pil dostu, Dengeli ve Akıcı; ayrıca görsel efektleri kapatan hafif mod.
-- **Temalar:** bilgisayarda ve telefonda Klasik, Plakçı ve Sinema ([Temalar](#temalar)).
+- **Temalar:** bilgisayarda ve telefonda Klasik, Plakçı, Sinema ve Hi-Fi ([Temalar](#temalar)).
 - **Görünüm:** özel başlık çubuğu, kapaktan vurgu rengi, Mica ya da Acrylic saydamlık; OpenGL açılamayan bilgisayarlarda yazılımla çizim.
 - **Mini oynatıcı (Windows):** hep üstte duran, üç boyda küçük bir pencere. Renklerini kapaktan alır; o anki söz satırını, beğeni, ses ve şarkı konumu denetimlerini gösterir. Oyun modunda da çalışır.
 - **Söz kartları:** en çok beş satır seçin; kapak, kapağın renkleri ve şarkının dalga biçimiyle bir görsele dönüşsün. Görünümü ve boyu (gönderi ya da hikâye) seçin; bilgisayarda kaydedin ya da kopyalayın, telefonda kaydedin ya da paylaşın.

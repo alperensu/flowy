@@ -52,7 +52,9 @@ A theme changes the whole layout, not only the colours. Pick one during first-ru
   </tr>
 </table>
 
-The same three themes are on the phone, each with its own phone layout:
+**Hi-Fi**, new in 0.6.2, is a metal cabinet with a lit display, a volume knob and spectrum bars. Its display glows green, amber, ice blue or red.
+
+Every theme is on the phone too, each with its own phone layout:
 
 <img alt="Klasik, Plakçı and Sinema on a phone" src="assets/readme/phones.webp" width="100%">
 
@@ -161,7 +163,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Artist statistics:** public figures on artist pages (Spotify monthly listeners via a MusicBrainz match) and the opt-in Flowy play count for the month. Your own listening statistics are computed on your computer.
 - **Game mode:** while a game is running, Flowy uses as few resources as possible and the music keeps playing.
 - **Performance presets:** Battery-friendly, Balanced and Smooth, plus a light mode that turns off visual effects.
-- **Themes:** Klasik, Plakçı and Sinema, on the computer and the phone (see [Themes](#themes)).
+- **Themes:** Klasik, Plakçı, Sinema and Hi-Fi, on the computer and the phone (see [Themes](#themes)).
 - **Look and feel:** custom title bar, accent colour from the cover art, Mica or Acrylic transparency, software rendering on computers where OpenGL cannot start.
 - **Mini player (Windows):** a small window that stays on top, in three sizes, with colours taken from the cover, the current lyric line, and like, volume and seek controls. It keeps working in game mode.
 - **Lyrics cards:** pick up to five lines and turn them into an image with the cover, its colours and the song's waveform. Choose a look and a size (post or story), then save or copy it on the computer, or save or share it on the phone.
