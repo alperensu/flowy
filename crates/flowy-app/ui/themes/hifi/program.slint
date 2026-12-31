@@ -1,0 +1,279 @@
+import { Theme, Phone, Settings } from "../../theme.slint";
+import { AppState, HomeState, Pages, Page, SearchState, CardItem, MenuState } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Drag, DropZone } from "../../components/drag.slint";
+import { AutoScrollView } from "../../components/autoscroll.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Hifi, Unite, Cam, Simge, Tus } from "parcalar.slint";
+
+component Kart inherits Rectangle {
+    in property <CardItem> item;
+    in property <int> sutun: 1;
+    in property <int> tik;
+    in property <bool> odakta;
+    callback adim(int);
+    property <bool> caliyor: Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
+    property <bool> calinir: root.item.kind == "track" || root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist" || root.item.kind == "automatic";
+    property <bool> kabul: root.item.kind == "local" || root.item.kind == "liked";
+    property <bool> koyu: !root.caliyor;
+    property <length> kare: min(root.height, Phone.active ? 54px : 62px);
+    property <string> url: root.item.art.width == 0 ? root.item.art-url : "";
+    function iste() { if root.url != "" { Pages.want-art(root.url, 160); } }
+    init => { root.iste(); }
+    changed url => { root.iste(); }
+    function cal() { if root.caliyor && AppState.now.playing { AppState.toggle-play(); } else { Pages.play-card(root.item); } }
+    function menu(x: length, y: length, klavye: bool) {
+        MenuState.keyboard = klavye;
+        Pages.card-menu(root.item, x, y);
+    }
+    background: root.caliyor ? Theme.row-active-bg : ta.has-hover ? #17403a : transparent;
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.subtitle;
+    accessible-action-default => { Pages.open-card(root.item); }
+    Rectangle {
+        x: 0;
+        width: root.kare;
+        height: self.width;
+        background: #163532;
+        border-radius: 2px;
+        if root.item.art.width == 0: Image {
+            width: parent.width * 0.6;
+            height: self.width;
+            colorize: Theme.screen-text-2;
+            source: @image-url("../../icons/music-2.svg");
+        }
+        if root.item.art.width > 0: Image {
+            width: 100%;
+            height: 100%;
+            image-fit: cover;
+            source: root.item.art;
+        }
+    }
+    VerticalLayout {
+        x: root.kare + 12px;
+        width: parent.width - self.x - (root.calinir && (Phone.active || ta.has-hover || kf.has-focus) ? 44px : 10px);
+        alignment: center;
+        Text {
+            text: root.item.title;
+            color: root.koyu ? Theme.screen-text : Theme.row-active-text;
+            font-size: Theme.fs-17;
+            font-weight: Theme.w-strong;
+            overflow: elide;
+        }
+        Text {
+            text: root.item.subtitle;
+            color: root.koyu ? Theme.screen-text-2 : #1b4a40;
+            font-size: Theme.fs-15;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { if !Drag.blocks-click { Pages.open-card(root.item); } }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+            if !Phone.active && root.calinir && e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                Drag.arm-card(root.item);
+            }
+        }
+    }
+    if root.calinir && (Phone.active || ta.has-hover || kf.has-focus): Simge {
+        x: parent.width - self.width;
+        boy: 38px;
+        icon: root.caliyor && AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        label: root.caliyor && AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        clicked => { root.cal(); }
+    }
+    if !Phone.active && Drag.active && root.kabul: DropZone {
+        enabled: !(Drag.kind == "card" && Drag.card.kind == root.item.kind && Drag.card.id == root.item.id);
+        owner: "card-" + root.item.kind + root.item.id;
+        target: root.item.kind == "local" ? "playlist" : "liked";
+        target-id: root.item.kind == "local" ? "local:" + root.item.id : "liked";
+        target-name: root.item.title;
+    }
+    kf := KeyFocus {
+        property <int> tik: root.tik;
+        changed tik => { if root.odakta { self.focus(); } }
+        has-menu: true;
+        arrows: true;
+        step(d) => { root.adim(d * root.sutun); }
+        activate => { Pages.open-card(root.item); }
+        menu => { root.menu(root.absolute-position.x, root.absolute-position.y + root.height, true); }
+        other(e) => {
+            if e.modifiers.control || e.modifiers.alt { return reject; }
+            if e.text == Key.LeftArrow { root.adim(-1); return accept; }
+            if e.text == Key.RightArrow { root.adim(1); return accept; }
+            return reject;
+        }
+    }
+}
+
+component Baslangic inherits AutoScrollView {
+    property <int> durum: HomeState.status;
+    property <bool> dar: root.width < 620px;
+    VerticalLayout {
+        padding: root.dar ? 18px : 48px;
+        spacing: 16px;
+        alignment: start;
+        Text {
+            text: root.durum == 0 ? @tr("Yükleniyor") : root.durum == 2 ? @tr("Öneriler yüklenemedi") : @tr("Henüz öneri yok");
+            color: root.durum == 2 ? Hifi.lamba : Theme.screen-text;
+            font-family: Theme.font-display;
+            font-size: (root.dar ? 36px : 54px) * Settings.text-scale;
+            wrap: word-wrap;
+        }
+        if root.durum == 0: Rectangle {
+            height: 14px;
+            for i in 48: Rectangle {
+                x: parent.width * i / 48;
+                width: parent.width / 48 - 2px;
+                background: i < 5 ? Theme.bar-fill : Theme.track;
+            }
+        }
+        if root.durum != 0: Text {
+            text: root.durum == 4 ? @tr("Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Dinledikçe kendi geçmişin devralır.") : HomeState.message;
+            font-size: Theme.fs-17;
+            color: Theme.screen-text-2;
+            wrap: word-wrap;
+        }
+        if root.durum != 0: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            if root.durum == 2 || root.durum == 4: Tus {
+                text: root.durum == 4 ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+                clicked => { if root.durum == 4 { Hifi.secici = true; } else { HomeState.retry(); } }
+            }
+            if !root.dar: Tus {
+                text: @tr("Şarkı ara");
+                icon: @image-url("../../icons/search.svg");
+                clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+            }
+            if !root.dar: Tus { text: @tr("Liste aktar"); icon: @image-url("../../icons/import.svg"); clicked => { ImportState.show(""); } }
+        }
+        if root.dar && root.durum != 0: Tus {
+            text: @tr("Şarkı ara");
+            icon: @image-url("../../icons/search.svg");
+            clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+        }
+        if root.dar && root.durum != 0: Tus { text: @tr("Liste aktar"); icon: @image-url("../../icons/import.svg"); clicked => { ImportState.show(""); } }
+    }
+}
+
+export component Program inherits Unite {
+    property <bool> tel: Phone.active;
+    property <int> raf: clamp(Hifi.raf, 0, max(0, HomeState.shelves.length - 1));
+    property <[CardItem]> kartlar: HomeState.shelves.length > 0 ? HomeState.shelves[root.raf].items : [];
+    property <bool> hazir: HomeState.status != 2 && HomeState.shelves.length > 0;
+    property <bool> secici: HomeState.status == 4 && Hifi.secici;
+    property <int> sutun: root.tel ? 1 : root.width >= 1360px ? 5 : root.width >= 800px ? 3 : 2;
+    property <int> satir: clamp(floor((root.height - 76px) / (Settings.text-scale >= 1.2 ? 74px : 66px)), 1, 5);
+    property <int> kapasite: root.sutun * root.satir;
+    property <int> ilk: min(floor(Hifi.ilk / root.kapasite), max(0, ceil(root.kartlar.length / root.kapasite) - 1)) * root.kapasite;
+    property <int> son: min(root.kartlar.length, root.ilk + root.kapasite);
+    property <int> odak;
+    property <int> tik;
+    property <length> baslik-h: root.tel ? 48px : 34px;
+    property <length> kenar: root.tel ? 10px : 14px;
+    property <length> adim: root.tel ? 64px : (cam.height - 20px) / root.satir;
+    property <length> kart-w: (cam.width - 24px) / root.sutun;
+    changed secici => { if !self.secici { Hifi.secici = false; } }
+    changed raf => { Hifi.ilk = 0; }
+    function git(i: int) {
+        root.odak = clamp(i, 0, max(0, root.kartlar.length - 1));
+        Hifi.ilk = root.odak;
+        root.tik += 1;
+    }
+    if root.secici: AutoScrollView {
+        x: 12px;
+        y: 12px;
+        width: parent.width - 24px;
+        height: parent.height - 24px;
+        VerticalLayout {
+            spacing: 10px;
+            Simge { icon: @image-url("../../icons/x.svg"); label: @tr("Kapat"); clicked => { Hifi.secici = false; AppState.restore-focus(); } }
+            Onboarding { }
+        }
+    }
+    if !root.secici && root.hazir: HorizontalLayout {
+        x: root.kenar;
+        y: 10px;
+        height: root.baslik-h;
+        width: parent.width - 2 * root.kenar;
+        spacing: 5px;
+        Flickable {
+            min-width: 0px;
+            horizontal-stretch: 1;
+            content-width: max(self.width, raflar.preferred-width);
+            content-height: self.height;
+            raflar := HorizontalLayout {
+                x: 0;
+                width: self.preferred-width;
+                spacing: 5px;
+                alignment: start;
+                if HomeState.status == 4: Tus { boy: root.baslik-h; text: @tr("Tür ve sanatçı seç"); clicked => { Hifi.secici = true; } }
+                for shelf[i] in HomeState.shelves: Tus {
+                    boy: root.baslik-h;
+                    text: shelf.title;
+                    selected: i == root.raf;
+                    clicked => { Hifi.raf = i; Hifi.ilk = 0; }
+                }
+            }
+        }
+        if !root.tel: Text {
+            text: (root.ilk + 1) + "–" + root.son + " / " + root.kartlar.length;
+            color: Theme.text;
+            font-size: Theme.fs-13;
+            vertical-alignment: center;
+        }
+        if !root.tel: Simge {
+            boy: root.baslik-h;
+            icon: @image-url("../../icons/chevron-left.svg");
+            label: @tr("Önceki");
+            enabled: root.ilk > 0;
+            clicked => { Hifi.ilk = max(0, root.ilk - root.kapasite); }
+        }
+        if !root.tel: Simge {
+            boy: root.baslik-h;
+            icon: @image-url("../../icons/chevron-right.svg");
+            label: @tr("Sonraki");
+            enabled: root.son < root.kartlar.length;
+            clicked => { Hifi.ilk = root.son; }
+        }
+    }
+    cam := Cam {
+        visible: !root.secici;
+        x: root.kenar;
+        y: root.hazir ? root.baslik-h + 18px : 14px;
+        width: parent.width - 2 * root.kenar;
+        height: parent.height - self.y - 14px;
+        if !root.hazir: Baslangic { }
+        if root.hazir && root.kartlar.length == 0: Text {
+            text: HomeState.automatic-hint != "" ? HomeState.automatic-hint : @tr("Henüz öneri yok");
+            color: Theme.screen-text;
+            font-size: Theme.fs-17;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.hazir && !root.tel: Rectangle {
+            x: 12px;
+            y: 10px;
+            width: parent.width - 24px;
+            height: parent.height - 20px;
+            for i in root.son - root.ilk: Kart {
+                x: mod(i, root.sutun) * root.kart-w;
+                y: floor(i / root.sutun) * root.adim;
+                width: root.kart-w - 8px;
+                height: root.adim - 5px;
+                item: root.kartlar[root.ilk + i];
+                sutun: root.sutun;
+                tik: root.tik;
+                odakta: root.odak == root.ilk + i;
+                adim(d) => { root.git(root.ilk + i + d); }
+            }
+        }
+    }
+}

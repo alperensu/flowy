@@ -9,7 +9,7 @@ import { Malzeme, Tus, PlakCip, DuvarDugme } from "parcalar.slint";
 import { Plakci, Sirt } from "durum.slint";
 
 // Rafın modeli Rust'ta kurulur; girdilerden biri değişince yeniden istenir.
-component RafKur inherits Rectangle {
+export component RafKur inherits Rectangle {
     in property <length> boy;
     width: 0px;
     height: 0px;
@@ -71,7 +71,7 @@ component RafMenu inherits PopupWindow {
     }
 }
 
-component OlusturMenu inherits RafMenu {
+export component OlusturMenu inherits RafMenu {
     maddeler: [
         { ad: @tr("Yeni liste"), simge: @image-url("../../icons/plus.svg") },
         { ad: @tr("Yeni klasör"), simge: @image-url("../../icons/folder-plus.svg") },
@@ -85,7 +85,7 @@ component OlusturMenu inherits RafMenu {
 }
 
 // Metin süzgeci: Ctrl+F ve arama simgesiyle aynı durum (`AppState.sidebar-filter-open`).
-component RafSuzgec inherits TextField {
+export component RafSuzgec inherits TextField {
     property <bool> acik: AppState.sidebar-filter-open;
     height: 32px;
     border-radius: Theme.r-chip;
