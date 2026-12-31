@@ -5,9 +5,11 @@ use std::io::{self, Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 8192;
+const MAX_PENDING: usize = 64;
 const TIMEOUT: Duration = Duration::from_secs(2);
 
 enum Request {
@@ -119,7 +121,17 @@ fn play_file(ui: flowy_app::AppWindow, track: Option<flowy_plugin_api::Track>, a
     flowy_app::bridge::with_shell(|sh| sh.show_toast(flowy_app::i18n::t("Dosya okunamadı.")));
 }
 
-fn receive(mut stream: UnixStream) -> io::Result<()> {
+// Some: arayüz kuruluyor. None: yeni istekler doğrudan olay döngüsüne gider.
+type Pending = Mutex<Option<Vec<Request>>>;
+
+fn ready(pending: &Pending, mut deliver: impl FnMut(Request)) {
+    let items = pending.lock().unwrap_or_else(|e| e.into_inner()).take();
+    for item in items.into_iter().flatten() {
+        deliver(item);
+    }
+}
+
+fn receive(mut stream: UnixStream, pending: &Pending) -> io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut input = Vec::new();
@@ -133,7 +145,16 @@ fn receive(mut stream: UnixStream) -> io::Result<()> {
         .ok()
         .and_then(request)
         .ok_or(io::ErrorKind::InvalidData)?;
-    slint::invoke_from_event_loop(move || dispatch(item)).map_err(io::Error::other)?;
+    let mut queue = pending.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(items) = queue.as_mut() {
+        if items.len() >= MAX_PENDING {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        items.push(item);
+    } else {
+        slint::invoke_from_event_loop(move || dispatch(item)).map_err(io::Error::other)?;
+    }
+    drop(queue);
     stream.write_all(b"1")
 }
 
@@ -155,6 +176,7 @@ pub struct Instance {
     socket: PathBuf,
     _lock: File,
     initial: String,
+    pending: Arc<Pending>,
 }
 
 impl Drop for Instance {
@@ -231,18 +253,21 @@ impl Instance {
         }
         let listener = UnixListener::bind(&socket)?;
         fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+        let pending = Arc::new(Mutex::new(Some(Vec::new())));
+        let incoming = pending.clone();
         std::thread::Builder::new()
             .name("flowy-instance".into())
             .spawn(move || {
                 for client in listener.incoming() {
                     let Ok(stream) = client else { break };
-                    let _ = receive(stream);
+                    let _ = receive(stream, &incoming);
                 }
             })?;
         Ok(Some(Self {
             socket,
             _lock: lock,
             initial,
+            pending,
         }))
     }
 
@@ -252,5 +277,44 @@ impl Instance {
         {
             dispatch(item);
         }
+        // Bu iş parçacığı arayüzü kuruyor. Yeni olaylar ancak dönüşten sonra işlenir.
+        ready(&self.pending, dispatch);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn submit(pending: &Pending, path: &str) -> io::Result<()> {
+        let (mut client, server) = UnixStream::pair()?;
+        client.write_all(path.as_bytes())?;
+        client.shutdown(std::net::Shutdown::Write)?;
+        receive(server, pending)?;
+        let mut ack = [0];
+        client.read_exact(&mut ack)?;
+        assert_eq!(ack, [b'1']);
+        Ok(())
+    }
+
+    #[test]
+    fn before_ui_requests_are_acknowledged_in_order_and_bounded() {
+        let pending = Mutex::new(Some(Vec::new()));
+        for i in 0..MAX_PENDING {
+            submit(&pending, &format!("/song-{i}")).unwrap();
+        }
+        assert_eq!(
+            submit(&pending, "/extra").unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+        let mut delivered = 0;
+        ready(&pending, |item| {
+            assert!(
+                matches!(item, Request::File(path) if path == PathBuf::from(format!("/song-{delivered}")))
+            );
+            delivered += 1;
+        });
+        assert_eq!(delivered, MAX_PENDING);
+        assert!(pending.lock().unwrap().is_none());
     }
 }
