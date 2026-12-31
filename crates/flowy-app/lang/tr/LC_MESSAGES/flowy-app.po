@@ -3791,7 +3791,7 @@ msgstr "Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sın�
 msgid "Kalan süre: {}"
 msgstr "Kalan süre: {}"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Kalan süreyi göster"
 msgstr "Kalan süreyi göster"
 
@@ -6919,7 +6919,7 @@ msgstr "Ton (yarım ton)"
 msgid "Ton korunsun"
 msgstr "Ton korunsun"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Toplam süreyi göster"
 msgstr "Toplam süreyi göster"
 

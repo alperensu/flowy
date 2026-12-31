@@ -3805,7 +3805,7 @@ msgstr "Gelatina, simples ou desativado. As configurações do Windows e de dese
 msgid "Kalan süre: {}"
 msgstr "Tempo restante: {}"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Kalan süreyi göster"
 msgstr "Mostrar tempo restante"
 
@@ -6941,7 +6941,7 @@ msgstr "Tom (semitons)"
 msgid "Ton korunsun"
 msgstr "Manter o tom"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Toplam süreyi göster"
 msgstr "Mostrar duração total"
 

@@ -155,12 +155,29 @@ export component Konum inherits HorizontalLayout {
         released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * root.sure); }
         secondary-pressed => { AudioState.tune-open = AppState.now.has-track; }
     }
+    // Tıklama kalan süre ile toplam süre arasında geçer, tercih saklanır.
     Text {
+        property <bool> kalan: SettingsState.time-remaining(true);
+        property <bool> acik: !Phone.active && AppState.now.has-track;
         width: 56px * max(1, Settings.text-scale);
-        text: root.sure > 0 ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : "0:00";
+        text: root.sure <= 0 ? "0:00" : self.kalan ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : AppState.now.duration-text;
         color: Theme.text;
         font-size: Theme.fs-13;
         font-weight: 600;
+        accessible-role: button;
+        accessible-label: self.kalan ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+        accessible-value: self.text;
+        accessible-action-default => { SettingsState.set-time-mode(self.kalan ? 1 : 2); }
+        TouchArea {
+            enabled: parent.acik;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { SettingsState.set-time-mode(parent.kalan ? 1 : 2); }
+        }
+        KeyFocus {
+            enabled: parent.acik;
+            radius: 4px;
+            activate => { SettingsState.set-time-mode(parent.kalan ? 1 : 2); }
+        }
     }
 }
 
@@ -234,6 +251,7 @@ component Ses inherits Slider {
     label: @tr("Ses");
     value: AppState.volume;
     key-step: Settings.volume-step;
+    wheel: true;
     moved(v) => { AppState.set-volume(v); }
     released(v) => { AppState.commit-volume(v); }
 }
@@ -271,6 +289,7 @@ component Araclar inherits HorizontalLayout {
         icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : AppState.volume < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
         label: root.dar ? @tr("Ses") : AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
         active: Sinema.ses;
+        wheel: true;
         clicked => {
             if root.dar { Sinema.araclar = false; Sinema.ses = !Sinema.ses; }
             else { AppState.toggle-mute(); }
@@ -336,6 +355,7 @@ export component Dok inherits Rectangle {
                 alignment: center;
                 SongIdentity {
                     height: Settings.text-scale >= 1.2 ? 52px : 42px;
+                    draggable: true;
                     title-size: root.ufak ? Theme.fs-13 : Theme.fs-17;
                     artist-size: Theme.fs-13;
                     title-weight: 800;
@@ -377,6 +397,7 @@ export component Dok inherits Rectangle {
             Simge {
                 icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : @image-url("../../icons/volume-2.svg");
                 label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+                wheel: true;
                 clicked => { AppState.toggle-mute(); }
             }
             Ses { width: 104px; }

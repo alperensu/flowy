@@ -3805,7 +3805,7 @@ msgstr "Gelée, sobre ou désactivé. Les réglages Windows et de performance pe
 msgid "Kalan süre: {}"
 msgstr "Temps restant : {}"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Kalan süreyi göster"
 msgstr "Afficher le temps restant"
 
@@ -6941,7 +6941,7 @@ msgstr "Tonalité (demi-tons)"
 msgid "Ton korunsun"
 msgstr "Conserver la tonalité"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Toplam süreyi göster"
 msgstr "Afficher la durée totale"
 

@@ -3805,7 +3805,7 @@ msgstr "Jelly, simple, or off. Windows and performance settings may limit motion
 msgid "Kalan süre: {}"
 msgstr "Time left: {}"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Kalan süreyi göster"
 msgstr "Show remaining time"
 
@@ -6941,7 +6941,7 @@ msgstr "Pitch (semitones)"
 msgid "Ton korunsun"
 msgstr "Keep pitch"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Toplam süreyi göster"
 msgstr "Show total time"
 

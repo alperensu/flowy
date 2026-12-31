@@ -3819,7 +3819,7 @@ msgstr "Желе, простой или выключено. Настройки W
 msgid "Kalan süre: {}"
 msgstr "Осталось времени: {}"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Kalan süreyi göster"
 msgstr "Показать оставшееся время"
 
@@ -6963,7 +6963,7 @@ msgstr "Тон (полутоны)"
 msgid "Ton korunsun"
 msgstr "Сохранять тон"
 
-#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint
+#: crates/flowy-app/ui/shell/player_bar.slint crates/flowy-app/ui/themes/plakci/parcalar.slint crates/flowy-app/ui/themes/sinema/dok.slint
 msgid "Toplam süreyi göster"
 msgstr "Показать общую длительность"
 

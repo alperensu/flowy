@@ -129,7 +129,11 @@ fn settings_search_keeps_the_keyboard(ui: &AppWindow, window: &MinimalSoftwareWi
     };
     let (p, z) = (field().absolute_position(), field().size());
     let position = slint::LogicalPosition::new(p.x + 10.0, p.y + z.height / 2.0);
-    assert!(position.y < 820.0, "kutu kaydırmadan görünür: {}", position.y);
+    assert!(
+        position.y < 820.0,
+        "kutu kaydırmadan görünür: {}",
+        position.y
+    );
     let button = PointerEventButton::Left;
     window.dispatch_event(WindowEvent::PointerMoved { position });
     window.dispatch_event(WindowEvent::PointerPressed { position, button });

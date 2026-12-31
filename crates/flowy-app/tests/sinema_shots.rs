@@ -7,8 +7,8 @@ use std::rc::{Rc, Weak};
 
 use flowy_app::{
     AppState, AppWindow, ArtistLink, CardItem, DetailState, HomeState, LayoutSlots, NowPlayingView,
-    NowState, Page, Pages, Phone, QueueItem, Settings, Shelf, SidebarItem, Sinema, TrackRow,
-    UpdateState,
+    NowState, Page, Pages, Phone, QueueItem, Settings, SettingsState, Shelf, SidebarItem, Sinema,
+    TrackRow, UpdateState,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -328,6 +328,38 @@ impl Sahne {
         self.otur();
     }
 
+    /// Oynatma çubuğunun küçük işleri: süreye basınca tür değişir, tekerlek sesi ayarlar.
+    fn cubuk(&self) {
+        let sure = Rc::new(Cell::new(0));
+        let yaz = sure.clone();
+        self.ui
+            .global::<SettingsState>()
+            .on_set_time_mode(move |m| yaz.set(m));
+        self.bas("Toplam süreyi göster");
+        assert_eq!(sure.get(), 1);
+        let ses = Rc::new(Cell::new(0.0));
+        let yaz = ses.clone();
+        self.ui
+            .global::<AppState>()
+            .on_set_volume(move |v| yaz.set(v));
+        let surgu = ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label("Ses")
+            .find_first()
+            .expect("ses sürgüsü");
+        let (p, z) = (surgu.absolute_position(), surgu.size());
+        self.ui
+            .window()
+            .dispatch_event(WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(p.x + z.width / 2.0, p.y + z.height / 2.0),
+                delta_x: 0.0,
+                delta_y: 60.0,
+            });
+        self.otur();
+        assert!((ses.get() - 0.65).abs() < 1e-4, "ses {}", ses.get());
+        self.ui.window().dispatch_event(WindowEvent::PointerExited);
+    }
+
     fn cek(&self, ad: &str, w: u32, h: u32) {
         self.boyut(w, h);
         self.otur();
@@ -401,6 +433,7 @@ fn sinema_shots() {
     ] {
         assert!(s.var(label), "denetim yok: {label}");
     }
+    s.cubuk();
     s.bas("Sana özel");
     assert_eq!(s.ui.global::<Sinema>().get_raf(), 1);
     s.bas("Tekrar dinle");
