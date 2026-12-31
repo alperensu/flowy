@@ -14,7 +14,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # flowy-app tek başına ~8 GB ister; takas olmadan makine düşüyor.
       - name: Swap
         run: |
@@ -29,10 +29,10 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libssl-dev libgl-dev libegl-dev clang libclang-dev ninja-build xvfb xauth fonts-dejavu-core libgl1-mesa-dri desktop-file-utils squashfs-tools
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: "1.100"
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
       - run: cargo check --locked --workspace --exclude flowy-android --keep-going
       - name: Linux tests
         run: xvfb-run -a cargo test --locked --workspace --exclude flowy-android --lib --bins --no-fail-fast
@@ -47,7 +47,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # flowy-app tek başına ~8 GB ister; takas olmadan makine düşüyor.
       - name: Swap
         run: |
@@ -62,12 +62,12 @@ jobs:
       - run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libpulse-dev libfontconfig1-dev libfreetype-dev libxkbcommon-dev libwayland-dev libxcb1-dev libxcb-shape0-dev libxcb-xfixes0-dev libdbus-1-dev libssl-dev libgl-dev libegl-dev clang libclang-dev ninja-build xvfb xauth fonts-dejavu-core libgl1-mesa-dri desktop-file-utils squashfs-tools
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           toolchain: "1.100"
       - name: Build x86_64 AppImage
         run: bash scripts/release/build-appimage.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Flowy-linux-x86_64
           path: |
