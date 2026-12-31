@@ -712,3 +712,29 @@ fn purge_stops_repeat_one_after_the_playing_track_finishes() {
     // Going back does not return to the purged track.
     assert!(q.prev().is_none());
 }
+
+#[test]
+fn dropped_tracks_land_at_the_gap_in_their_order() {
+    let mut q = Queue::new();
+    ctx(&mut q, 4, 0);
+    q.add_last(track("m1"));
+    q.add_last(track("m2"));
+    // Elle eklenenlerin arasına ve sonuna: elle eklenen bölümüne katılır.
+    q.add_at(1, vec![track("a"), track("b")]);
+    assert_eq!(ids(&q.upcoming()), ["m1", "a", "b", "m2", "t1", "t2", "t3"]);
+    assert_eq!(q.manual_len(), 4);
+    // Sıradaki listenin içine: o satırların arasında çalar.
+    q.add_at(5, vec![track("c"), track("d")]);
+    assert_eq!(
+        ids(&q.upcoming()),
+        ["m1", "a", "b", "m2", "t1", "c", "d", "t2", "t3"]
+    );
+    q.add_at(99, vec![track("e")]);
+    assert_eq!(q.upcoming().last().unwrap().id, "e");
+    assert_eq!(q.upcoming_ids().len(), q.upcoming().len());
+    let order: Vec<String> = std::iter::from_fn(|| q.next()).map(|t| t.id).collect();
+    assert_eq!(
+        order,
+        ["m1", "a", "b", "m2", "t1", "c", "d", "t2", "t3", "e"]
+    );
+}

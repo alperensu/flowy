@@ -1608,7 +1608,7 @@ msgstr "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana 
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "Bu liste telefondan düzenlenemez"
 
@@ -1875,6 +1875,10 @@ msgstr "Burada da sil"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "Burada kalsın"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "Buraya ekle"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -8452,6 +8456,11 @@ msgstr[0] "{n} şarkı sıranın sonuna eklenecek. Devam edilsin mi?"
 msgid "{n} şarkı sıraya eklendi"
 msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n} şarkı sıraya eklendi"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"

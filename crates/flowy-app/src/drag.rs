@@ -867,6 +867,70 @@ mod tests {
         assert!(!d.get_blocks_click());
     }
 
+    /// Dışarıdan gelen şarkı açık yerel listede imlecin gösterdiği satır aralığını alır.
+    #[test]
+    fn headless_drag_from_elsewhere_finds_the_gap_in_the_open_list() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        let det = ui.global::<crate::DetailState>();
+        det.set_kind("playlist".into());
+        det.set_local(true);
+        det.set_reorderable(true);
+        det.set_status(1);
+        det.set_tracks(slint::ModelRc::new(slint::VecModel::from(
+            (0..3)
+                .map(|i| crate::TrackRow {
+                    title: format!("Satır {i}").into(),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        )));
+        ui.global::<AppState>().set_page(Page::Playlist);
+        mock_elapsed_time(Duration::from_millis(200));
+        let rows: Vec<_> = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l.starts_with("Satır "))
+            })
+            .find_all();
+        assert_eq!(rows.len(), 3);
+        let at = rows[1].absolute_position();
+        let h = rows[1].size().height;
+        press_row(&ui, &driver, (400.0, 30.0));
+        // İkinci satırın üst yarısı: onun önü.
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y + h * 0.25)),
+        );
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "insert");
+        assert_eq!(d.get_target_id().as_str(), "detail");
+        assert_eq!(d.get_gap(), 1);
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["insert"]);
+
+        // Düzenlenemeyen liste (çevrimiçi, bağlı bilgisayar): ret hedefi.
+        det.set_local(false);
+        det.set_reorderable(false);
+        mock_elapsed_time(Duration::from_millis(200));
+        press_row(&ui, &driver, (400.0, 30.0));
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y + h * 0.25)),
+        );
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "readonly");
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["insert", "readonly"]);
+    }
+
     static LOST_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
     #[test]
@@ -1100,6 +1164,11 @@ pub fn valid_target(kind: &str, list: &str, target: &str, same_list: bool) -> bo
                     ("track", "detail") | ("queue", "queue") | ("sidebar", "sidebar")
                 )
         }
+        // Sıradaki listede ya da açık yerel listede araya bırakma; `same_list` olan sürükleme
+        // yeniden sıralamadır ("gap"). "readonly": düzenlenemeyen listenin ret hedefi.
+        "insert" | "readonly" => {
+            !same_list && matches!(kind, "track" | "queue" | "card" | "download")
+        }
         "playlist" | "liked" => matches!(kind, "track" | "queue" | "card" | "download"),
         "queue" | "player" => matches!(kind, "track" | "card" | "download"),
         _ => false,
@@ -1116,5 +1185,9 @@ mod target_tests {
         assert!(valid_target("card", "", "playlist", false));
         assert!(!valid_target("sidebar", "sidebar", "queue", false));
         assert!(!valid_target("queue", "queue", "player", false));
+        assert!(valid_target("track", "search", "insert", false));
+        assert!(valid_target("queue", "queue", "insert", false));
+        assert!(!valid_target("track", "detail", "insert", true));
+        assert!(!valid_target("sidebar", "sidebar", "insert", false));
     }
 }

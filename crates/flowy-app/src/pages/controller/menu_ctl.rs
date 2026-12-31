@@ -1119,7 +1119,7 @@ impl PagesCtl {
             CARD_LIST_NEW => self.resolve_card(card, Add::NewList),
             a if (CARD_LIST_BASE..CARD_LIST_BASE + SUB_MAX as i32).contains(&a) => {
                 if let Some((pid, name)) = subs.lists.get((a - CARD_LIST_BASE) as usize).cloned() {
-                    self.resolve_card(card, Add::Playlist(pid, name));
+                    self.resolve_card(card, Add::Playlist(pid, name, None));
                 }
             }
             CARD_FOLDER_NEW => {

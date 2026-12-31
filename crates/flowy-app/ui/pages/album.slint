@@ -1,3 +1,4 @@
+import { Drag, DropZone } from "../components/drag.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Baslik as HifiBaslik } from "../themes/hifi/liste.slint";
@@ -666,6 +667,17 @@ export component TrackListPage inherits Rectangle {
         if DetailState.local && EnrichState.status == 2: Rectangle { vertical-stretch: 1; }
     }
 
+    // Dışarıdan sürüklenen şarkı: boş yerel liste sona alır; düzenlenemeyen liste (bağlı
+    // bilgisayar, albüm, çevrimiçi liste) reddeder. Dolu listede satır aralıkları alır.
+    if !Phone.active && Drag.active && DetailState.status == 1 && (DetailState.local ? DetailState.tracks.length == 0
+        : !DetailState.account-edit && DetailState.kind != "liked" && DetailState.kind != "locallib"): DropZone {
+        width: root.width;
+        height: root.height;
+        owner: "page";
+        target: DetailState.local ? "insert" : "readonly";
+        target-id: "detail";
+        highlight: DetailState.local;
+    }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
         y: root.sinema ? 20px : 0px;

@@ -8155,6 +8155,11 @@ fn wire(ui: &AppWindow) {
         })
     });
     pg.on_multi_all(|list| with_pages(|p| p.select_multi(list.as_str(), None, false, false)));
+    pg.on_move_row(|i, d| {
+        if let Ok(i) = usize::try_from(i) {
+            with_pages(|p| p.move_row(i, d));
+        }
+    });
     pg.on_edit_history(|queue, redo| {
         if queue {
             with_shell(|sh| sh.send(AppCommand::QueueEditHistory { redo }));

@@ -1608,7 +1608,7 @@ msgstr "このプレイリストは共有ファイルから開かれました。
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "このリストは完了しています。もう一度インポートするには、ファイルを選び直してください。"
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "このリストはスマートフォンから編集できません"
 
@@ -1875,6 +1875,10 @@ msgstr "ここでも消去"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "ここには残す"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "ここに追加"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -8452,6 +8456,11 @@ msgstr[0] "{n}曲をキューの最後に追加します。続行しますか？
 msgid "{n} şarkı sıraya eklendi"
 msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n}曲をキューに追加しました"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n}曲をキューに追加します。続けますか？"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"

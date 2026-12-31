@@ -110,7 +110,7 @@ component QueueRow inherits Rectangle {
         y: DragGap.size / 2 - 1px;
         width: root.width - 2 * Theme.sp-4;
     }
-    if Drag.active && Drag.target == "gap" && Drag.target-id == "queue" && Drag.gap == root.count && root.index == root.count - 1: DropLine {
+    if Drag.active && (Drag.target == "gap" || Drag.target == "insert") && Drag.target-id == "queue" && Drag.gap == root.count && root.index == root.count - 1: DropLine {
         x: Theme.sp-4;
         y: root.height - 2px;
         width: root.width - 2 * Theme.sp-4;
@@ -395,12 +395,13 @@ component QueueRow inherits Rectangle {
     if Drag.active: DropZone {
         width: root.width;
         height: root.height;
-        enabled: Drag.kind == "queue";
+        // Sıra satırı taşınır; dışarıdan gelen şarkı (bilgisayarda, süzgeç kapalıyken) araya girer.
+        enabled: Drag.kind == "queue" || (!Phone.active && !AppState.queue-filter-active);
         clip-top: root.clip-top;
         clip-bottom: root.clip-bottom;
         in-queue: true;
         owner: "queue-row-" + root.index;
-        target: "gap";
+        target: Drag.kind == "queue" ? "gap" : "insert";
         target-id: "queue";
         row-index: root.index;
         highlight: false;

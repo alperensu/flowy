@@ -1619,7 +1619,7 @@ msgstr "Esta playlist foi aberta a partir de um arquivo compartilhado. O Flowy s
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Esta lista já foi concluída; escolha o arquivo de novo para importá-la outra vez."
 
-#: crates/flowy-app/src/account_edit.rs
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller/drag_ctl.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "Esta lista não pode ser editada pelo telefone"
 
@@ -1886,6 +1886,10 @@ msgstr "Apagar aqui também"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "Manter aqui"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "Adicionar aqui"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -8528,6 +8532,12 @@ msgid "{n} şarkı sıraya eklendi"
 msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n} música adicionada à fila"
 msgstr[1] "{n} músicas adicionadas à fila"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n} música será adicionada à fila. Continuar?"
+msgstr[1] "{n} músicas serão adicionadas à fila. Continuar?"
 
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"

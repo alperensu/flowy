@@ -417,6 +417,32 @@ impl Queue {
         }
     }
 
+    /// Puts `tracks`, in the given order, in front of row `gap` of [`Queue::upcoming`]
+    /// (a gap past the end appends to the context). A gap inside the manual part, or right
+    /// after it, joins the manual part; a later one becomes part of the context.
+    pub fn add_at(&mut self, gap: usize, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        let manual = self.manual.len();
+        if gap <= manual {
+            for (k, t) in tracks.into_iter().enumerate() {
+                let id = self.fresh_id();
+                self.manual.insert(gap + k, (id, t));
+            }
+            return;
+        }
+        self.context_edited = true;
+        let at = (self.next_ctx + (gap - manual)).min(self.order.len());
+        for (k, t) in tracks.into_iter().enumerate() {
+            let id = self.fresh_id();
+            self.order.insert(at + k, self.tracks.len());
+            self.tracks.push(t);
+            self.ids.push(id);
+        }
+    }
+
     /// Position in `order` of the most recently played context track that is still in the
     /// order. A playing recommendation (or manual track) has no place of its own there, so the
     /// original sequence continues after the track played before it.

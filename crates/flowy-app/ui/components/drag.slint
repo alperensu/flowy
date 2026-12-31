@@ -68,6 +68,7 @@ export global Drag {
     pure callback valid-target(string, string, string, bool) -> bool;
     valid-target(kind, list, target, same) => {
         if target == "gap" { return same && ((kind == "track" && list == "detail") || kind == "queue" || kind == "sidebar"); }
+        if target == "insert" || target == "readonly" { return !same && kind != "sidebar"; }
         if target == "playlist" || target == "liked" { return kind != "sidebar"; }
         return (target == "queue" || target == "player") && kind != "sidebar" && kind != "queue";
     }
@@ -96,6 +97,8 @@ export global Drag {
         return self.kind == "card" && self.card.kind == "now";
     }
     public function claim(owner: string, target: string, id: string, name: string, gap: int, x: length, y: length) {
+        // Satır aralığı, altında kalan bütün-alan hedefine (sıra çekmecesi, sayfa) yenilmez.
+        if gap < 0 && self.target == "insert" && self.gap >= 0 && (owner == "queue" || owner == "page") { return; }
         self.owner = owner;
         self.target = target;
         self.target-id = id;
@@ -123,7 +126,8 @@ export global Drag {
     }
     // Aralık kipinde bu satır aşağı kayar mı (bırakma yeri satırın önünde ya da üstünde).
     public pure function shifted(list: string, index: int) -> bool {
-        return self.active && self.target == "gap" && self.target-id == list && self.gap >= 0 && index >= self.gap;
+        return self.active && (self.target == "gap" || self.target == "insert")
+            && self.target-id == list && self.gap >= 0 && index >= self.gap;
     }
 }
 
@@ -241,7 +245,9 @@ export component DragGhost inherits Rectangle {
         : Drag.target == "liked" ? @tr("Beğenilenlere ekle")
         : Drag.target == "queue" ? @tr("Sıradakilerin sonuna ekle")
         : Drag.target == "player" ? @tr("Sıradaki olarak çal")
-        : Drag.target == "gap" ? @tr("Buraya taşı") : "";
+        : Drag.target == "gap" ? @tr("Buraya taşı")
+        : Drag.target == "insert" ? @tr("Buraya ekle")
+        : Drag.target == "readonly" ? @tr("Bu liste telefondan düzenlenemez") : "";
     property <bool> ready;
     property <bool> dragging: Drag.active;
     changed dragging => { if self.dragging { self.ready = false; } }

@@ -868,6 +868,10 @@ impl Shell {
 
     /// Sürüklenmeye başlayan kuyruk satırı: seçimdeyse bütün seçim, değilse yalnız o satır
     /// (dizinler ve şarkılar). Satır artık yoksa `None`.
+    pub fn queue_revision(&self) -> u64 {
+        self.queue_revision
+    }
+
     pub fn queue_drag_rows(&self, index: usize) -> Option<(Vec<usize>, Vec<Track>)> {
         if index >= self.queue_size {
             return None;

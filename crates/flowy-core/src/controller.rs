@@ -1567,6 +1567,24 @@ impl Controller {
                     self.queue_mutated();
                 }
             }
+            AppCommand::AddAt {
+                revision,
+                gap,
+                tracks,
+            } => {
+                let tracks = Self::without_hidden_artists(tracks, 0, &self.hidden_set()).0;
+                if !tracks.is_empty() {
+                    let gap = if revision == self.queue_revision {
+                        gap
+                    } else {
+                        self.queue.manual_len()
+                    };
+                    let before = self.queue.clone();
+                    self.queue.add_at(gap, tracks);
+                    self.record_queue_edit(before);
+                    self.queue_mutated();
+                }
+            }
             AppCommand::Next => {
                 self.finish_listen(EndedReason::Skipped);
                 self.skips = 0;

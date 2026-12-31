@@ -456,6 +456,55 @@ impl Store {
         Ok(added)
     }
 
+    /// [`Store::append_to_playlist`] that puts the new rows in front of the row `before`, in
+    /// one transaction. A `before` that is gone (or `None`) leaves them at the end.
+    pub fn insert_into_playlist(
+        &self,
+        id: i64,
+        tracks: &[Track],
+        before: Option<&crate::EntryRef>,
+    ) -> anyhow::Result<Vec<crate::AddedEntry>> {
+        let now = self.now();
+        let mut conn = self.conn();
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let positions = add_to_playlist_in(&tx, id, tracks, now)?;
+        let mut added = Vec::with_capacity(tracks.len());
+        {
+            let mut stmt = tx.prepare(
+                "SELECT entry_uid FROM playlist_tracks WHERE playlist_id = ?1 AND position = ?2",
+            )?;
+            for (position, track) in positions.clone().zip(tracks) {
+                let entry_uid: String = stmt.query_row(params![id, position], |r| r.get(0))?;
+                added.push(crate::AddedEntry {
+                    entry_uid,
+                    provider: track.provider.clone(),
+                    track_id: track.id.clone(),
+                });
+            }
+        }
+        if let Some(before) = before {
+            let old: Vec<(i64, String)> = {
+                let mut stmt = tx.prepare(
+                    "SELECT position, entry_uid FROM playlist_tracks
+                     WHERE playlist_id = ?1 AND position < ?2 ORDER BY position",
+                )?;
+                stmt.query_map(params![id, positions.start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                    .collect::<Result<_, _>>()?
+            };
+            if let Some(at) = old.iter().position(|(_, uid)| *uid == before.entry_uid) {
+                let order: Vec<i64> = old[..at]
+                    .iter()
+                    .map(|(p, _)| *p)
+                    .chain(positions)
+                    .chain(old[at..].iter().map(|(p, _)| *p))
+                    .collect();
+                reorder_playlist_in(&tx, id, &order, now)?;
+            }
+        }
+        tx.commit()?;
+        Ok(added)
+    }
+
     /// Reorders a playlist by handing its existing position keys out again: `order` lists the
     /// current positions in the wanted display order, and the entry named by `order[k]` gets the
     /// k-th smallest position. The set of positions stays the same, so the next insertion key and

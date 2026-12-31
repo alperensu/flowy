@@ -1565,6 +1565,16 @@ component TrackRowBody inherits Rectangle {
                 Pages.edit-history(false, e.modifiers.shift);
                 return accept;
             }
+            // Yerel listede satırı (seçimle birlikte) Alt+ok ile taşır: sürüklemenin klavye yolu.
+            if !Phone.active && root.list == "detail" && DetailState.reorderable && !DetailState.filter-open
+                && e.modifiers.alt && (e.text == Key.UpArrow || e.text == Key.DownArrow) {
+                let d = e.text == Key.UpArrow ? -1 : 1;
+                if root.index + d >= 0 && root.index + d < root.count {
+                    Pages.defer-focus("detail", root.index + d);
+                    Pages.move-row(root.index, d);
+                }
+                return accept;
+            }
             if root.selectable {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
                     DetailState.select-all();
@@ -1613,7 +1623,7 @@ export component TrackTableRow inherits Rectangle {
         y: DragGap.size / 2 - 1px;
         width: root.width - 2 * Theme.sp-8;
     }
-    if root.reorderable && Drag.active && Drag.target == "gap" && Drag.target-id == root.list
+    if root.reorderable && Drag.active && (Drag.target == "gap" || Drag.target == "insert") && Drag.target-id == root.list
         && Drag.gap == root.count && root.index == root.count - 1: DropLine {
         x: Theme.sp-8;
         y: root.height - 2px;
@@ -1641,14 +1651,16 @@ export component TrackTableRow inherits Rectangle {
         }
     }
 
+    // Kendi satırı yeniden sıralanır, dışarıdan gelen şarkı (bilgisayarda) araya eklenir.
     if Drag.active && root.reorderable: DropZone {
+        property <bool> own: Drag.kind == "track" && Drag.list == root.list;
         width: root.width;
         height: root.height;
-        enabled: Drag.kind == "track" && Drag.list == root.list;
+        enabled: self.own || !Phone.active;
         clip-top: root.clip-top;
         clip-bottom: root.clip-bottom;
         owner: "row-" + root.list + "-" + root.index;
-        target: "gap";
+        target: self.own ? "gap" : "insert";
         target-id: root.list;
         row-index: root.index;
         highlight: false;

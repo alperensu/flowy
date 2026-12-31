@@ -409,6 +409,8 @@ export global Pages {
     callback multi-all(string);
     callback queue-menu(int, length, length);
     callback edit-history(bool, bool);
+    // Yerel listede satırı bir yukarı (-1) ya da aşağı (1) taşı.
+    callback move-row(int, int);
     // Kart sağ tık menüsü.
     callback card-menu(CardItem, length, length);
 }

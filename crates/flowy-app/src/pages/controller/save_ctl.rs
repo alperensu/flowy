@@ -34,7 +34,7 @@ pub(super) struct SaveState {
     query: String,
     pending: Option<i64>,
     // Sürükleyip bırakmada bekleyen yinelenen şarkı sorusu: liste, adı, şarkılar.
-    drop_ask: Option<(i64, String, Vec<Track>)>,
+    drop_ask: Option<(i64, String, Vec<Track>, Option<flowy_store::EntryRef>)>,
     desktop_epoch: u64,
     toggle_existing: bool,
     history: EditHistory,
@@ -641,12 +641,13 @@ impl PagesCtl {
         id: i64,
         name: String,
         tracks: Vec<Track>,
+        before: Option<flowy_store::EntryRef>,
         has_new: bool,
     ) {
         let Some(ui) = self.ui() else { return };
         self.save.desktop_epoch += 1;
         self.save.pending = None;
-        self.save.drop_ask = Some((id, name, tracks));
+        self.save.drop_ask = Some((id, name, tracks, before));
         let drag = ui.global::<crate::Drag>();
         let picker = ui.global::<crate::PlaylistPicker>();
         picker.set_x(drag.get_x());
@@ -658,14 +659,14 @@ impl PagesCtl {
         picker.set_open(true);
     }
     pub(super) fn picker_decide(&mut self, decision: i32) {
-        if let Some((id, name, tracks)) = self.save.drop_ask.take() {
+        if let Some((id, name, tracks, before)) = self.save.drop_ask.take() {
             if let Some(ui) = self.ui() {
                 let picker = ui.global::<crate::PlaylistPicker>();
                 picker.set_duplicate(false);
                 picker.set_open(false);
             }
             if decision != 0 {
-                self.append_dropped(id, name, tracks, decision == 2);
+                self.append_dropped(id, name, tracks, before, decision == 2);
             }
             return;
         }
