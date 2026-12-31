@@ -238,7 +238,7 @@ pub struct Tray {
     icon: Icon,
     rows: Vec<Props>,
     tip: String,
-    registered: bool,
+    owner: Option<zbus::names::OwnedUniqueName>,
     revision: u32,
 }
 
@@ -250,32 +250,35 @@ impl Tray {
             icon: Icon(state.clone()),
             rows: Vec::new(),
             tip: String::new(),
-            registered: false,
+            owner: None,
             revision: 1,
         })
     }
 
     pub fn register(&mut self, bus: &Connection) -> bool {
-        let Ok(watcher) = Proxy::new(bus, WATCHER, "/StatusNotifierWatcher", WATCHER) else {
-            self.registered = false;
-            return false;
-        };
-        let host = watcher
+        let owner = self.registered_owner(bus);
+        self.owner = owner;
+        self.owner.is_some()
+    }
+
+    fn registered_owner(&self, bus: &Connection) -> Option<zbus::names::OwnedUniqueName> {
+        let dbus = zbus::blocking::fdo::DBusProxy::new(bus).ok()?;
+        let owner = dbus.get_name_owner(WATCHER.try_into().ok()?).ok()?;
+        // Özellik ve kayıt aynı örneğe gitsin. İki yoklama arasında yeniden başlamış olabilir.
+        let watcher = Proxy::new(bus, owner.as_str(), "/StatusNotifierWatcher", WATCHER).ok()?;
+        if !watcher
             .get_property::<bool>("IsStatusNotifierHostRegistered")
-            .unwrap_or(false);
-        if !host {
-            self.registered = false;
-            return false;
+            .ok()?
+        {
+            return None;
         }
-        let Some(name) = bus.unique_name() else {
-            return false;
-        };
-        if !self.registered {
-            self.registered = watcher
+        if self.owner.as_ref() != Some(&owner) {
+            let name = bus.unique_name()?;
+            watcher
                 .call::<_, _, ()>("RegisterStatusNotifierItem", &name.as_str())
-                .is_ok();
+                .ok()?;
         }
-        self.registered
+        Some(owner)
     }
 
     pub fn update(&mut self, bus: &Connection) {
