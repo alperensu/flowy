@@ -535,7 +535,7 @@ fn hifi_shots() {
     s.ui.global::<SettingsState>()
         .set_hits("|screen-light||theme-kind|".into());
     s.ui.global::<SettingsState>().set_searching(true);
-    s.cek("masa-isik-ayar", 1280, 800);
+    s.cek("masa-isik-ayar", 1280, 1700);
     assert!(s.var("Buz mavisi"), "ekran ışığı seçeneği yok");
     s.bas("Yeşil");
     assert_eq!(s.ui.global::<Theme>().get_screen_light(), 0);
