@@ -35,6 +35,10 @@ pub trait SecretStore: Send + Sync {
     }
     fn set(&self, account: &str, value: &str) -> Result<(), String>;
     fn delete(&self, account: &str);
+    fn delete_checked(&self, account: &str) -> Result<(), SecretError> {
+        self.delete(account);
+        Ok(())
+    }
 }
 
 /// İşletim sistemi anahtar deposu.
@@ -63,6 +67,16 @@ impl SecretStore for KeyringSecrets {
         keyring::Entry::new(KEYRING_SERVICE, account)
             .and_then(|e| e.set_password(value))
             .map_err(|_| "Anahtar deposuna yazılamadı".to_string())
+    }
+
+    #[cfg(target_os = "linux")]
+    fn delete_checked(&self, account: &str) -> Result<(), SecretError> {
+        let e =
+            keyring::Entry::new(KEYRING_SERVICE, account).map_err(|_| SecretError::Unavailable)?;
+        match e.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(err) => Err(classify(&err)),
+        }
     }
 
     fn delete(&self, account: &str) {

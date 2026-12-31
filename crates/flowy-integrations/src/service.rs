@@ -460,10 +460,10 @@ impl Integrations {
     }
 
     /// Belirteci siler ve bekleyen kuyruğu temizler (başka hesaba sızmasın).
-    pub fn clear_listenbrainz(&self) {
+    pub fn clear_listenbrainz(&self) -> Result<(), SecretError> {
         {
             let _g = self.shared.cred_guard();
-            self.shared.secrets.delete(ACCOUNT_LISTENBRAINZ);
+            self.shared.secrets.delete_checked(ACCOUNT_LISTENBRAINZ)?;
             let _ = self.shared.store.scrobble_clear(PROVIDER_LB);
             let _ = self
                 .shared
@@ -472,6 +472,7 @@ impl Integrations {
         }
         self.shared.set_auth_failed(PROVIDER_LB, false);
         self.refresh();
+        Ok(())
     }
 
     // ---- Last.fm ---------------------------------------------------------------------
@@ -484,6 +485,11 @@ impl Integrations {
         }
         {
             let _g = self.shared.cred_guard();
+            #[cfg(target_os = "linux")]
+            self.shared
+                .secrets
+                .delete_checked(ACCOUNT_LASTFM_SESSION)
+                .map_err(|_| "Oturum kapatılamadı. Tekrar dene.".to_string())?;
             self.shared.secrets.set(ACCOUNT_LASTFM_SECRET, s)?;
             self.shared
                 .store
@@ -491,6 +497,7 @@ impl Integrations {
                 .map_err(|_| "Ayar yazılamadı".to_string())?;
             // Eski oturum başka anahtar çiftine aitti; kuyruk SİLİNMEZ (aynı kullanıcı
             // yeniden bağlanırsa gönderilir, farklı kullanıcıysa `finish_auth` siler).
+            #[cfg(not(target_os = "linux"))]
             self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
         }
         self.shared.set_auth_failed(PROVIDER_LF, false);
@@ -535,15 +542,16 @@ impl Integrations {
     }
 
     /// Oturumu siler ve bekleyen kuyruğu temizler (gizli anahtar kalır).
-    pub fn clear_lastfm_session(&self) {
+    pub fn clear_lastfm_session(&self) -> Result<(), SecretError> {
         {
             let _g = self.shared.cred_guard();
-            self.shared.secrets.delete(ACCOUNT_LASTFM_SESSION);
+            self.shared.secrets.delete_checked(ACCOUNT_LASTFM_SESSION)?;
             let _ = self.shared.store.scrobble_clear(PROVIDER_LF);
             let _ = self.shared.store.set(keys::LASTFM_USER, &String::new());
         }
         self.shared.set_auth_failed(PROVIDER_LF, false);
         self.refresh();
+        Ok(())
     }
 }
 
@@ -1581,6 +1589,37 @@ mod tests {
         }
         fn delete(&self, a: &str) {
             self.inner.delete(a)
+        }
+        fn delete_checked(&self, _: &str) -> Result<(), SecretError> {
+            Err(self.err)
+        }
+    }
+
+    #[test]
+    fn failed_disconnect_preserves_both_accounts_and_queues() {
+        let store = Store::open_in_memory().unwrap();
+        let svc = Integrations::start_with(
+            store.clone(),
+            Arc::new(MockHttp::default()),
+            Arc::new(FailingSecrets::new(SecretError::Denied)),
+            Arc::new(NoDiscord),
+            Duration::ZERO,
+        );
+        for (provider, key) in [
+            (PROVIDER_LB, keys::LISTENBRAINZ_USER),
+            (PROVIDER_LF, keys::LASTFM_USER),
+        ] {
+            store.set(key, &"ali".to_string()).unwrap();
+            store.scrobble_enqueue(provider, "ali", "{}", 1).unwrap();
+        }
+        assert_eq!(svc.clear_listenbrainz(), Err(SecretError::Denied));
+        assert_eq!(svc.clear_lastfm_session(), Err(SecretError::Denied));
+        for (provider, key) in [
+            (PROVIDER_LB, keys::LISTENBRAINZ_USER),
+            (PROVIDER_LF, keys::LASTFM_USER),
+        ] {
+            assert_eq!(store.get::<String>(key).unwrap(), "ali");
+            assert_eq!(store.scrobble_pending(provider), 1);
         }
     }
 
