@@ -22,13 +22,13 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
 <a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Windows için indir" height="56" src="https://img.shields.io/badge/Windows%20i%C3%A7in%20%C4%B0ndir-kurulum%20ya%20da%20ta%C5%9F%C4%B1nabilir-ff8a72?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
 <a href="#android"><img alt="Android uygulamasını edin" height="56" src="https://img.shields.io/badge/Android-GitHub%27dan%20APK-ff8a72?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
-[Neden Flowy](#neden-flowy) · [Özellikler](#özellikler) · [Telefon ve bilgisayar](#telefon-ve-bilgisayar) · [Kurulum](#kurulum) · [Kısayollar](#klavye-kısayolları) · [Gizlilik](#gizlilik) · [SSS](#sık-sorulan-sorular) · [Yol haritası](#yol-haritası) · [Derleme](#kaynaktan-derleme)
+[Neden Flowy](#neden-flowy) · [Temalar](#temalar) · [Özellikler](#özellikler) · [Telefon ve bilgisayar](#telefon-ve-bilgisayar) · [Kurulum](#kurulum) · [Kısayollar](#klavye-kısayolları) · [Gizlilik](#gizlilik) · [SSS](#sık-sorulan-sorular) · [Yol haritası](#yol-haritası) · [Derleme](#kaynaktan-derleme)
 
 <br>
 
 <img alt="Flowy ana sayfası, örnek verilerle" src="assets/readme/home.webp" width="100%">
 
-<sub>Bu README'deki bütün ekran görüntüleri Flowy'nin kendi başsız test koşumuyla, uydurma örnek verilerle çizilmiştir: hayali sanatçılar, şarkılar ve kodla üretilmiş kapaklar.</sub>
+<sub>Bu README'deki bütün ekran görüntüleri Flowy'nin kendi başsız test koşumuyla, örnek verilerle ve kodla üretilmiş kapaklarla çizilmiştir; kimsenin kütüphanesinden alınmamıştır.</sub>
 
 </div>
 
@@ -40,6 +40,22 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
 - **Gerçek bir yerel uygulama.** Rust ve [Slint](https://slint.dev); içinde tarayıcı motoru yok. Windows'ta oyun çalışırken müziği sürdüren bir oyun modu, performans ön ayarları ve OpenGL'in açılmadığı bilgisayarlar için yazılımla çizim yedeği var.
 - **Dinlemek için yapıldı.** 10 bantlı ekolayzır, şarkılar arası geçiş, eşzamanlı sözler, yerelde akor tanıma, akıllı karıştırma, çevrimdışı indirme, kendi müzik dosyalarınız ve hızlı arama paleti hazır gelir. Arayüz Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca olarak sunulur.
 
+## Temalar
+
+Tema yalnız renkleri değil, bütün yerleşimi değiştirir. İlk kurulumda seçer, istediğiniz zaman Ayarlar > Görünüm'den değiştirirsiniz. Yeni kurulumda Plakçı seçili gelir; güncelleme, kullandığınız temayı değiştirmez.
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><img alt="Klasik" src="assets/readme/home.webp"><br><b>Klasik</b><br>Alıştığınız oynatıcı: kenar çubuğu, raflar ve altta çalma çubuğu. Açık ve koyu.</td>
+    <td width="33%" valign="top"><img alt="Plakçı" src="assets/readme/theme-plakci.webp"><br><b>Plakçı</b><br>Bir plakçı dükkânı. Kasadaki kapakları karıştırın, listeleriniz rafta sırt sırta dursun, pikap dönsün.</td>
+    <td width="33%" valign="top"><img alt="Sinema" src="assets/readme/theme-sinema.webp"><br><b>Sinema</b><br>Kapak bütün pencereyi kaplar, sözler üstünden akar, bütün düğmeler tek bir yüzen çubukta durur.</td>
+  </tr>
+</table>
+
+Aynı üç tema telefonda da var, her birinin telefona özel yerleşimi var:
+
+<img alt="Telefonda Klasik, Plakçı ve Sinema" src="assets/readme/phones.webp" width="100%">
+
 ## Özellikler
 
 <table>
@@ -47,12 +63,12 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
     <td width="50%" valign="top">
       <img alt="Ana sayfa" src="assets/readme/home.webp"><br>
       <b>Kişiselleştirilmiş ana sayfa</b><br>
-      Raflar, bilgisayarınızdan çıkmayan dinleme geçmişinize göre şekillenir. İsterseniz genel listelere geçer ya da görmek istemediğiniz sanatçıları gizlersiniz.
+      Raflar, kendi cihazlarınızda kalan dinleme geçmişinize göre şekillenir. İsterseniz genel listelere geçer ya da görmek istemediğiniz sanatçıları gizlersiniz.
     </td>
     <td width="50%" valign="top">
-      <img alt="İlk açılış seçicisi" src="assets/readme/onboarding.webp"><br>
-      <b>Bir başlangıç noktası seçin</b><br>
-      Yeni kurulumda birkaç tür ve sanatçı seçersiniz ya da geçersiniz. Dinledikçe kendi geçmişiniz devralır.
+      <img alt="İlk kurulum, tema adımı" src="assets/readme/setup.webp"><br>
+      <b>Bir kez ayarlayın</b><br>
+      Yeni kurulumda dili, temayı ve birkaç sanatçıyı seçer, müziğinizi aktarır, telefonunuzu eşleştirirsiniz. Her adım geçilebilir.
     </td>
   </tr>
   <tr>
@@ -64,7 +80,7 @@ Açık kaynak, Rust ile yazıldı ve her şeyi kendi cihazlarınızda tutar.
     <td width="50%" valign="top">
       <img alt="Şimdi çalıyor ve eşzamanlı sözler" src="assets/readme/now-playing.webp"><br>
       <b>Eşzamanlı sözler</b><br>
-      LRCLIB'den zamanlı şarkı sözleri, tam ekran kipi ve yarım saniyelik adımlarla ayarlanabilen söz kayması.
+      LRCLIB'den zamanlı şarkı sözleri, tam ekran kipi ve 0,1 saniyelik adımlarla ayarlanabilen söz kayması.
     </td>
   </tr>
   <tr>
@@ -113,6 +129,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 
 - **QR kodla eşleşme.** Bilgisayarda Ayarlar > Cihazlar bölümünü açın, paylaşımı açın ve "Cihaz ekle"yi seçin. 2 dakika sonra geçersiz olan bir QR kod ve eşleşme metni görünür. Kodu telefondan okutun (kamera izni yalnız tarayıcı açılırken istenir) ve isteği bilgisayarda onaylayın. Siz onaylamadan hiçbir şey paylaşılmaz; "Erişimi kaldır" bir cihazı anında keser.
 - **Tek ortak hesap.** Bilgisayardaki kütüphane değişiklikleri (beğeniler, listeler, paylaşılan klasörler) birkaç saniye içinde telefona ulaşır. Telefonda şarkı beğenip beğeniyi kaldırabilir, çalma listesi oluşturabilir, yeniden adlandırabilir, silebilir, sıralayabilir; şarkı ekleyip çıkarabilirsiniz. Bilgisayara ulaşılamazken yaptığınız değişiklikler bir kuyrukta bekler ve sırayla gönderilir. Her cihaza düzenleme ve çalma yönetimi izni ayrı ayrı verilir ya da verilmez.
+- **İsterseniz tek dinleme geçmişi.** Ayarlar > Cihazlar'da bir cihaz için açın; geçmiş, istatistikler, notlar ve engellenen sanatçılar ortak olsun. Varsayılan olarak kapalıdır; geçmişi bir cihazda temizlerseniz öteki silmeden önce sorar.
 - **Bilgisayardaki müziği telefonda çalın.** Bilgisayardan akıtın ya da çevrimdışı dinlemek için indirin. Sık çaldığınız şarkılar, belirlediğiniz boyut sınırı içinde otomatik de indirilebilir.
 - **Uzaktan yönetim ve devir.** Telefon bilgisayarda çalmayı başlatıp duraklatabilir, şarkı atlatabilir, konum ve ses düzeyini ayarlayabilir. "Bu cihazda devam et", geçerli kuyruğu ve konumu eşleşmiş bir cihaza her iki yönde devreder.
 - **Telefona göre yapıldı.** Alt sayfa menüleri, aşağı çekince içinde arama açılan ve yerinde düzenlenen çalma listeleri, şarkı değiştirmek için kaydırma, hız, perde ve döngü denetimleri, kilit ekranı ve bildirim denetimleri, ana ekran widget'ı, uyku zamanlayıcısı, görsel olarak kaydedip paylaşabileceğiniz söz kartları ve Android Auto'da gezinme (önce Flowy'yi telefonda bir kez açın).
@@ -124,7 +141,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 <summary><b>Özelliklerin tam listesi</b></summary>
 
 - **Arama ve gezinme:** YouTube Music'te şarkı ve video arama; sanatçı, albüm ve çalma listesi sayfaları. Sanatçı sayfası son çıkanı ve içinde arama, süzme ve sıralama yapılan tam diskografiyi gösterir. Sonuçlar dinlediklerinize göre sıralanır; kitaplığınızdaki şarkılar bağlantı yokken de hemen görünür. Sıralama cihazınızda yapılır, Ayarlar'dan kapatılabilir.
-- **Kişiselleştirilmiş ana sayfa:** ana sayfa dinleme geçmişinize göre şekillenebilir. Geçmiş bilgisayarınızdan çıkmaz. İsterseniz genel listelere geçebilir ya da görmek istemediğiniz sanatçıları gizleyebilirsiniz.
+- **Kişiselleştirilmiş ana sayfa:** ana sayfa dinleme geçmişinize göre şekillenebilir. Kendi eşleşmiş telefonunuzla paylaşmayı seçmezseniz geçmiş bilgisayarınızda kalır. İsterseniz genel listelere geçebilir ya da görmek istemediğiniz sanatçıları gizleyebilirsiniz.
 - **Oynatma:** şimdi çalıyor ekranı, LRCLIB'den şarkı sözleri ve Japonca, Korece, Çince satırların Latin harfli okunuşu, yeniden sıralanabilir çalma sırası, şarkılar arası geçiş (crossfade), ses düzeyini eşitleme, sessizliği atlama, ses efektleri (lo-fi, eko, yankı gibi), şarkıya özel hız ve perde, uyku zamanlayıcısı.
 - **10 bantlı ekolayzır:** hazır ayarlar ve ön yükselticiyle.
 - **Akıllı karıştırma:** önerilen şarkıları sıraya katar; normal karıştırma da yakın zamanda çalınanları ve art arda aynı sanatçıyı geriye iter.
@@ -144,6 +161,7 @@ Flowy for Android, aynı çaların telefondaki hâlidir. Kütüphanenizin evi bi
 - **Sanatçı istatistikleri:** sanatçı sayfalarında herkese açık veriler (MusicBrainz eşleşmesiyle Spotify aylık dinleyici) ve isteğe bağlı Flowy aylık dinlenme sayısı. Kendi dinleme istatistikleriniz bilgisayarınızda hesaplanır.
 - **Oyun modu:** bir oyun çalışırken Flowy en az kaynakla çalışır, müzik sürer.
 - **Performans ön ayarları:** Pil dostu, Dengeli ve Akıcı; ayrıca görsel efektleri kapatan hafif mod.
+- **Temalar:** bilgisayarda ve telefonda Klasik, Plakçı ve Sinema ([Temalar](#temalar)).
 - **Görünüm:** özel başlık çubuğu, kapaktan vurgu rengi, Mica ya da Acrylic saydamlık; OpenGL açılamayan bilgisayarlarda yazılımla çizim.
 - **Mini oynatıcı (Windows):** hep üstte duran, üç boyda küçük bir pencere. Renklerini kapaktan alır; o anki söz satırını, beğeni, ses ve şarkı konumu denetimlerini gösterir. Oyun modunda da çalışır.
 - **Söz kartları:** en çok beş satır seçin; kapak, kapağın renkleri ve şarkının dalga biçimiyle bir görsele dönüşsün. Görünümü ve boyu (gönderi ya da hikâye) seçin; bilgisayarda kaydedin ya da kopyalayın, telefonda kaydedin ya da paylaşın.
@@ -207,8 +225,13 @@ Uygulamada **F1** ya da **Ctrl+/** ile bu liste açılır.
 | Tuşlar | İşlev |
 |---|---|
 | `Ctrl` + `K` | Hızlı aramayı aç veya kapat |
+| `Ctrl` + `L` | Arama kutusuna odaklan |
+| `Ctrl` + `F` | Kitaplığı filtrele |
 | `F1` / `Ctrl` + `/` | Kısayolları aç veya kapat |
 | `Alt` + `←` / `→` | Önceki / sonraki sayfa (fare geri ve ileri tuşları da çalışır) |
+| `Alt` + `Home` | Ana sayfaya git |
+| `Ctrl` + `Shift` + `L` | Beğenilenleri aç |
+| `Ctrl` + `N` | Yeni çalma listesi |
 | `Esc` | Açık menüyü veya pencereyi kapat |
 | `Boşluk` | Çal / duraklat |
 | `Enter` | Odaktaki düğmeyi çalıştır, satırı çal |
@@ -217,6 +240,10 @@ Uygulamada **F1** ya da **Ctrl+/** ile bu liste açılır.
 | `Shift` + `→` / `←` | 5 sn ileri / geri sar |
 | `M` | Sesi kapat / aç |
 | `Ctrl` + `S` | Karıştırma kipini döndür (Kapalı, Karıştır, Akıllı) |
+| `Ctrl` + `R` | Tekrar kipini döndür |
+| `Ctrl` + `D` | Çalan şarkıyı beğen ya da beğeniyi kaldır |
+| `,` / `.` | Çalma hızını azalt / artır |
+| `A` / `B` / `L` | Döngü başlangıcı / sonu / döngüyü kapat |
 | `↑` / `↓` | Hızlı arama sonuçlarında gezin |
 | `Menü` / `Shift` + `F10` | Odaktaki öğenin menüsünü aç |
 | `Alt` + `↑` / `↓` | Odaktaki çalma sırası öğesini taşı |
@@ -279,7 +306,7 @@ Hayır. Arama, gezinme ve çalma hesapsız çalışır. Giriş yapmak isteğe ba
 
 <br>
 
-Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca. Flowy sistem dilinize göre birini seçer, bulamazsa İngilizceye döner; Ayarlar'dan (Dil) değiştirebilirsiniz. Türkçe ve İngilizce eksiksizdir. Öbür altı dilde metinlerin yaklaşık %4'ü (bu sürümde 1.919 metinden 76'sı) henüz çevrilmedi ve biri çevirene kadar İngilizce görünür. Çeviri katalogları `crates/flowy-app/lang` altındadır; bir dili düzeltmek ya da eklemek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
+Türkçe, İngilizce, İspanyolca, Almanca, Portekizce (Brezilya), Fransızca, Rusça ve Japonca. Flowy sistem dilinize göre birini seçer, bulamazsa İngilizceye döner; Ayarlar'dan (Dil) değiştirebilirsiniz. Bu sürümde sekiz dilin çevirisi de tamdır. Dilinizde yanlış duran bir satır görürseniz düzeltmenizi bekleriz. Çeviri katalogları `crates/flowy-app/lang` altındadır; bir dili düzeltmek ya da eklemek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına bakın.
 
 </details>
 
@@ -310,7 +337,7 @@ Hesap da Flowy sunucusu da yok. Doğrudan yerel ağınız üzerinden eşitlenirl
 - Telefonu eşleştirmeden ya da 0.5.6'dan önce telefonda yaptığınız beğeniler, bir kez taşıyınca bilgisayara ulaşır (Ayarlar > Cihazlar > "Kitaplığı hesaba taşı"). Taşınan bir şarkının beğenisini sonradan bilgisayarda kaldırırsanız telefonda beğenili kalır.
 - Android uygulaması Google Play'den değil, GitHub'dan kurulur.
 - Telefon ve bilgisayar özellikleri otomatik testlerle ve Android emülatöründe denendi; gerçek telefonlarda henüz çok sınanmadı, Android Auto da gerçek bir araçta denenmedi.
-- Sekiz dilden altısında bazı arayüz metinleri çevrilmedi (yukarıya bakın).
+- Dinleme geçmişini paylaşmak için telefonda ve bilgisayarda 0.6.1 ya da daha yeni sürüm gerekir.
 
 </details>
 

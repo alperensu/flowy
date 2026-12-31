@@ -16,15 +16,14 @@ OUT = Path(__file__).resolve().parent.parent / "assets" / "readme"
 # ad: (kaynak dosya, kırpma kutusu ya da None)
 SHOTS = {
     "home": ("home", None),
-    "onboarding": ("onboarding", None),
     "playlist": ("playlist", None),
     "now-playing": ("now-playing", None),
     "chords": ("chords", None),
     "queue": ("queue", None),
     "palette": ("palette", None),
     "artist": ("artist", None),
-    "settings-audio": ("settings-audio-tall", (244, 672, 1440, 1466)),
-    "settings-appearance": ("settings-appearance-tall", (244, 672, 1440, 1300)),
+    "settings-audio": ("settings-audio-tall", (264, 632, 1046, 1503)),
+    "settings-appearance": ("settings-appearance-tall", (264, 632, 1046, 1317)),
 }
 
 

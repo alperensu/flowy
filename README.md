@@ -22,13 +22,13 @@ Open source, written in Rust, and it keeps everything on your own devices.
 <a href="https://github.com/alperensu/flowy/releases/latest"><img alt="Download for Windows" height="56" src="https://img.shields.io/badge/Download%20for%20Windows-installer%20or%20portable-ff8a72?style=for-the-badge&logo=windows&logoColor=0e0f13&labelColor=0e0f13"></a>
 <a href="#android"><img alt="Get the Android app" height="56" src="https://img.shields.io/badge/Android-APK%20from%20GitHub-ff8a72?style=for-the-badge&logo=android&logoColor=0e0f13&labelColor=0e0f13"></a>
 
-[Why Flowy](#why-flowy) · [Features](#features) · [Phone and computer](#phone-and-computer) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
+[Why Flowy](#why-flowy) · [Themes](#themes) · [Features](#features) · [Phone and computer](#phone-and-computer) · [Install](#install) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy) · [FAQ](#faq) · [Roadmap](#roadmap) · [Build](#build-from-source)
 
 <br>
 
 <img alt="Flowy home page with demo data" src="assets/readme/home.webp" width="100%">
 
-<sub>Every screenshot in this README is rendered by Flowy's own offscreen test harness with made-up demo data: invented artists, songs and generated cover art. The interface comes in eight languages; see <a href="#faq">FAQ</a>.</sub>
+<sub>Every screenshot in this README is rendered by Flowy's own offscreen test harness with demo data and generated cover art, not taken from anyone's library. The interface comes in eight languages; see <a href="#faq">FAQ</a>.</sub>
 
 </div>
 
@@ -40,6 +40,22 @@ Open source, written in Rust, and it keeps everything on your own devices.
 - **A real native app.** Rust and [Slint](https://slint.dev), with no browser engine inside. On Windows it has a game mode that keeps the music playing while a game runs, performance presets, and a software-rendering fallback for machines where OpenGL cannot start.
 - **Made for listening.** A 10-band equalizer, crossfade, synced lyrics, local chord detection, a smart shuffle, offline downloads, your own music files and a quick search palette are built in. The interface is available in Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese.
 
+## Themes
+
+A theme changes the whole layout, not only the colours. Pick one during first-run setup and switch any time in Settings > Appearance. New installs start with Plakçı selected; updating never changes the theme you have.
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><img alt="Klasik" src="assets/readme/home.webp"><br><b>Klasik</b><br>The familiar player: sidebar, shelves and a bar at the bottom. Light and dark.</td>
+    <td width="33%" valign="top"><img alt="Plakçı" src="assets/readme/theme-plakci.webp"><br><b>Plakçı</b><br>A record shop. Flip through sleeves in a crate, keep your playlists as spines on a shelf and watch the turntable play.</td>
+    <td width="33%" valign="top"><img alt="Sinema" src="assets/readme/theme-sinema.webp"><br><b>Sinema</b><br>The cover fills the window, the lyrics run across it and every control sits in one floating bar.</td>
+  </tr>
+</table>
+
+The same three themes are on the phone, each with its own phone layout:
+
+<img alt="Klasik, Plakçı and Sinema on a phone" src="assets/readme/phones.webp" width="100%">
+
 ## Features
 
 <table>
@@ -47,12 +63,12 @@ Open source, written in Rust, and it keeps everything on your own devices.
     <td width="50%" valign="top">
       <img alt="Home page" src="assets/readme/home.webp"><br>
       <b>Personalised home</b><br>
-      Shelves follow your listening history, which never leaves your computer. Switch to generic lists or hide artists you do not want to see.
+      Shelves follow your listening history, which stays on your own devices. Switch to generic lists or hide artists you do not want to see.
     </td>
     <td width="50%" valign="top">
-      <img alt="First-run picker" src="assets/readme/onboarding.webp"><br>
-      <b>Pick a starting point</b><br>
-      On a fresh install you choose a few genres and artists, or skip. Your own history takes over as you listen.
+      <img alt="First-run setup, theme step" src="assets/readme/setup.webp"><br>
+      <b>Set up once</b><br>
+      On a fresh install you pick a language, a theme and a few artists, bring in your music and pair your phone. Every step can be skipped.
     </td>
   </tr>
   <tr>
@@ -64,7 +80,7 @@ Open source, written in Rust, and it keeps everything on your own devices.
     <td width="50%" valign="top">
       <img alt="Now playing with synced lyrics" src="assets/readme/now-playing.webp"><br>
       <b>Synced lyrics</b><br>
-      Time-synced lyrics from LRCLIB, a full-screen mode and a timing offset you can nudge by half a second.
+      Time-synced lyrics from LRCLIB, a full-screen mode and a timing offset you can nudge by a tenth of a second.
     </td>
   </tr>
   <tr>
@@ -113,6 +129,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 
 - **Pair with a QR code.** On the computer, open Settings > Devices (Cihazlar), turn on sharing and choose "Add device" (Cihaz ekle). It shows a QR code and a pairing text that expire after 2 minutes. Scan the code from the phone (the camera permission is asked only when the scanner opens) and approve the request on the computer. Nothing is shared until you approve, and "Remove access" cuts a device off at once.
 - **One shared account.** Library changes on the computer (likes, playlists, shared folders) reach the phone within a couple of seconds. On the phone you can like and unlike songs, create, rename, delete and reorder playlists and add or remove songs; edits made while the computer is out of reach wait in a queue and are sent in order. Each device can be allowed to edit or not, and to control playback or not.
+- **One listening history, if you want it.** Turn it on for a device in Settings > Devices and the two share history, statistics, notes and blocked artists. It is off by default, and clearing the history on one device asks before the other deletes anything.
 - **Play the computer's music on the phone.** Stream it from the computer or download it for offline listening. Often-played songs can also be downloaded automatically, within a size limit you set.
 - **Remote control and handoff.** The phone can play, pause, skip, seek and set the volume on the computer. "Continue on this device" (Bu cihazda devam et) hands the current queue and position to a paired device in either direction.
 - **Made for the phone.** Bottom-sheet menus, playlists you can pull down to search and edit in place, swipe to change songs, speed, pitch and loop controls, lock-screen and notification controls, a home-screen widget, a sleep timer, lyrics cards you can save or share as an image, and Android Auto browsing (open Flowy once on the phone first).
@@ -124,7 +141,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 <summary><b>The full feature list</b></summary>
 
 - **Search and browse:** songs and videos on YouTube Music, plus artist, album and playlist pages. Artist pages show the latest release and a full discography you can search, filter and sort. Results are ordered with your own listening in mind, and songs from your library show up right away, also offline. This happens on your device and can be turned off in Settings.
-- **Personalised home:** the home page can follow your listening history. The history never leaves your computer. You can switch to generic lists or hide artists you do not want to see.
+- **Personalised home:** the home page can follow your listening history. The history stays on your computer unless you choose to share it with your own paired phone. You can switch to generic lists or hide artists you do not want to see.
 - **Playback:** now-playing view, lyrics from LRCLIB with Latin-letter readings for Japanese, Korean and Chinese, a play queue you can reorder, crossfade, loudness normalisation, skip silence, sound effects (such as lo-fi, echo and reverb), speed and pitch saved per song, and a sleep timer.
 - **10-band equalizer** with presets and a preamp.
 - **Smart shuffle:** mixes recommended tracks into the queue, and the normal shuffle avoids recently played tracks and repeated artists.
@@ -144,6 +161,7 @@ Flowy for Android is the same player on your phone. The computer is the home of 
 - **Artist statistics:** public figures on artist pages (Spotify monthly listeners via a MusicBrainz match) and the opt-in Flowy play count for the month. Your own listening statistics are computed on your computer.
 - **Game mode:** while a game is running, Flowy uses as few resources as possible and the music keeps playing.
 - **Performance presets:** Battery-friendly, Balanced and Smooth, plus a light mode that turns off visual effects.
+- **Themes:** Klasik, Plakçı and Sinema, on the computer and the phone (see [Themes](#themes)).
 - **Look and feel:** custom title bar, accent colour from the cover art, Mica or Acrylic transparency, software rendering on computers where OpenGL cannot start.
 - **Mini player (Windows):** a small window that stays on top, in three sizes, with colours taken from the cover, the current lyric line, and like, volume and seek controls. It keeps working in game mode.
 - **Lyrics cards:** pick up to five lines and turn them into an image with the cover, its colours and the song's waveform. Choose a look and a size (post or story), then save or copy it on the computer, or save or share it on the phone.
@@ -207,8 +225,13 @@ Press **F1** or **Ctrl+/** inside the app to see this list.
 | Keys | Action |
 |---|---|
 | `Ctrl` + `K` | Open or close quick search |
+| `Ctrl` + `L` | Focus the search box |
+| `Ctrl` + `F` | Filter the library |
 | `F1` / `Ctrl` + `/` | Open or close the shortcut list |
 | `Alt` + `Left` / `Right` | Go back / forward (the mouse back and forward buttons work too) |
+| `Alt` + `Home` | Go to the home page |
+| `Ctrl` + `Shift` + `L` | Open liked songs |
+| `Ctrl` + `N` | New playlist |
 | `Esc` | Close the open menu or window |
 | `Space` | Play / pause |
 | `Enter` | Activate the focused button, play the focused row |
@@ -217,6 +240,10 @@ Press **F1** or **Ctrl+/** inside the app to see this list.
 | `Shift` + `Right` / `Left` | Seek 5 seconds forward / back |
 | `M` | Mute / unmute |
 | `Ctrl` + `S` | Cycle the shuffle mode (Off, Shuffle, Smart) |
+| `Ctrl` + `R` | Cycle the repeat mode |
+| `Ctrl` + `D` | Like or unlike the current song |
+| `,` / `.` | Slower / faster playback |
+| `A` / `B` / `L` | Loop start / loop end / loop off |
 | `Up` / `Down` | Move through quick search results |
 | `Menu` / `Shift` + `F10` | Open the menu of the focused item |
 | `Alt` + `Up` / `Down` | Move the focused queue item |
@@ -307,7 +334,7 @@ No. Search, browsing and playback work without one. Signing in is optional, for 
 
 <br>
 
-Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese. Flowy picks one from your system language and falls back to English; you can change it in Settings (Language). Turkish and English are complete. About 4% of the texts (76 of 1,919 in this version) are not translated yet in the other six languages and show in English until someone translates them. The translation catalogues are in `crates/flowy-app/lang`, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to fix or add a language.
+Turkish, English, Spanish, German, Portuguese (Brazil), French, Russian and Japanese. Flowy picks one from your system language and falls back to English; you can change it in Settings (Language). All eight languages are fully translated in this version. If a line reads wrong in your language, a correction is welcome. The translation catalogues are in `crates/flowy-app/lang`, and [CONTRIBUTING.md](CONTRIBUTING.md) explains how to fix or add a language.
 
 </details>
 
@@ -338,7 +365,7 @@ No account and no Flowy server. They sync directly over your local network, so b
 - Likes made on the phone before you paired it, or before version 0.5.6, reach the computer once you move them (Settings > Devices > "Kitaplığı hesaba taşı"). If you later unlike a moved song on the computer, it stays liked on the phone.
 - The Android app is installed from GitHub, not from Google Play.
 - The phone and computer features are tested with automated tests and on the Android emulator, not yet on many real phones, and Android Auto has not been tried in a real car.
-- Some interface texts are untranslated in six of the eight languages (see above).
+- Sharing the listening history needs version 0.6.1 or newer on both the phone and the computer.
 
 </details>
 
