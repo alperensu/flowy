@@ -969,18 +969,20 @@ pub(crate) mod tests {
                 slots.get_ana_govde(),
                 if matches!(kind, 1 | 2) { kind } else { 0 }
             );
-            assert_eq!(slots.get_zemin(), if kind == 2 { 2 } else { 0 });
+            assert_eq!(slots.get_zemin(), if matches!(kind, 2 | 3) { kind } else { 0 });
             for slot in [
                 slots.get_tel_ana(),
                 slots.get_tel_calan(),
                 slots.get_tel_liste_basligi(),
                 slots.get_liste_basligi(),
                 slots.get_calan_govde(),
-                slots.get_gezinme(),
-                slots.get_oynatici(),
+
                 slots.get_kitaplik_sutunu(),
             ] {
                 assert_eq!(slot, if matches!(kind, 1 | 2) { kind } else { 0 });
+            }
+            for slot in [slots.get_gezinme(), slots.get_oynatici()] {
+                assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
             }
             for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {
                 assert_eq!(slot, i32::from(kind == 1));

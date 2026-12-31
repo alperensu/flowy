@@ -1,0 +1,177 @@
+import { Theme, Settings, Phone } from "../../theme.slint";
+import { AppState, AudioState, Pages, SettingsState } from "../../state.slint";
+import { Slider } from "../../components/slider.slint";
+import { SongIdentity } from "../../components/song_motion.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Hifi, Cam, Lamba } from "parcalar.slint";
+
+// Her sütun aynı iki döşemeyi kullanır. Kırpma yalnız tam karelerde değişir.
+component Spektrum inherits Rectangle {
+    in property <int> adet;
+    property <length> adim: root.width / root.adet;
+    for i in root.adet: Rectangle {
+        x: i * root.adim;
+        width: root.adim;
+        property <int> ilk: floor(i * Hifi.bantlar.length / root.adet);
+        property <int> son: floor((i + 1) * Hifi.bantlar.length / root.adet);
+        property <float> deger: self.son <= self.ilk ? 0 : self.son - self.ilk > 1
+            ? max(Hifi.bantlar[self.ilk], Hifi.bantlar[self.ilk + 1]) : Hifi.bantlar[self.ilk];
+        property <int> kademe: clamp(round(self.deger * 14), 1, 14);
+        Image { source: @image-url("sonuk.png"); width: 100%; height: 100%; image-fit: fill; }
+        Rectangle {
+            y: parent.height - self.height;
+            height: parent.height * parent.kademe / 14;
+            clip: true;
+            Image {
+                y: parent.height - self.height;
+                width: 100%;
+                height: root.height;
+                source: @image-url("yanik.png");
+                image-fit: fill;
+            }
+        }
+    }
+}
+
+export component Konum inherits Rectangle {
+    in property <bool> zaman: true;
+    in property <bool> kisa;
+    property <int> sure: AppState.now.duration-ms;
+    property <bool> var: AppState.now.has-track && root.sure > 0;
+    property <int> simdi: surgu.dragging ? surgu.shown * root.sure : AppState.position-ms;
+    property <bool> kalan: SettingsState.time-remaining(true);
+    property <int> adet: Phone.active ? 48 : 110;
+    property <int> dolu: floor(surgu.shown * root.adet);
+    property <length> boy: Phone.active ? 25px : root.kisa ? 32px : 48px;
+    out property <length> zaman-h: root.zaman ? root.boy * Settings.text-scale : 0px;
+    height: root.zaman-h + 24px;
+    if root.zaman: HorizontalLayout {
+        y: Phone.active ? 24px : 0px;
+        height: root.zaman-h;
+        alignment: start;
+        spacing: 14px;
+        Text {
+            text: root.var ? Plakci.sure(root.simdi) : "00:00";
+            color: Theme.screen-text;
+            font-family: Theme.font-display;
+            font-size: root.boy * Settings.text-scale;
+            vertical-alignment: center;
+            font-weight: 500;
+        }
+        Text {
+            text: !root.var ? "00:00" : root.kalan ? "−" + Plakci.sure(root.sure - root.simdi) : AppState.now.duration-text;
+            color: Theme.screen-text-2;
+            font-size: max(24px, root.boy * 0.6) * Settings.text-scale;
+            font-family: Theme.font-display;
+            vertical-alignment: center;
+            horizontal-alignment: Phone.active ? right : left;
+            horizontal-stretch: Phone.active ? 1 : 0;
+            accessible-role: button;
+            accessible-enabled: root.var;
+            accessible-label: root.kalan ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+            accessible-value: self.text;
+            accessible-action-default => { if root.var { SettingsState.set-time-mode(root.kalan ? 1 : 2); } }
+            TouchArea {
+                enabled: root.var;
+                mouse-cursor: pointer;
+                clicked => { SettingsState.set-time-mode(root.kalan ? 1 : 2); }
+            }
+            KeyFocus {
+                enabled: root.var;
+                activate => { SettingsState.set-time-mode(root.kalan ? 1 : 2); }
+            }
+        }
+    }
+    Rectangle {
+        y: Phone.active ? 0px : root.zaman-h;
+        height: 24px;
+        for i in root.adet: Rectangle {
+            x: i * parent.width / root.adet;
+            width: parent.width / root.adet - 2px;
+            height: 14px;
+            background: i < root.dolu ? Theme.bar-fill : #16423a;
+        }
+    }
+    surgu := Slider {
+        y: Phone.active ? 0px : root.zaman-h;
+        height: 24px;
+        fill: transparent;
+        rail-color: transparent;
+        knob-color: Theme.bar-fill;
+        inactive-fill: transparent;
+        immediate: !Phone.active;
+        value: root.var ? AppState.position-ms / root.sure : 0;
+        enabled: root.var;
+        label: @tr("Şarkı konumu");
+        bubble-text: Plakci.sure(surgu.shown * root.sure);
+        released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * root.sure); }
+        secondary-pressed => { AudioState.tune-open = root.var; }
+    }
+}
+
+export component Ekran inherits Cam {
+    in property <bool> kisa;
+    in property <bool> buyuk;
+    property <bool> tel: Phone.active;
+    property <length> kenar: root.tel ? 16px : 24px;
+    property <length> ic: root.width - 2 * root.kenar;
+    property <length> ad-w: root.tel || root.kisa ? root.ic : root.ic * 0.47;
+    property <length> boy: (root.tel ? 44px : root.kisa ? 32px : root.buyuk ? 72px : 52px) * Settings.text-scale;
+    property <length> metin: olcu.preferred-width <= root.ad-w ? root.boy
+        : root.buyuk && olcu.preferred-width * 0.75 <= root.ad-w ? root.boy * 0.75
+        : min(root.boy, 40px * Settings.text-scale);
+    property <length> alt: root.tel ? 10px : root.kisa ? 6px : 12px;
+    property <bool> dar: root.width < 790px || Settings.text-scale >= 1.2;
+    olcu := Text {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        text: AppState.now.has-track ? AppState.now.title : @tr("Çalan şarkı yok");
+        font-family: Theme.font-display;
+        font-size: root.boy;
+        font-weight: 500;
+        accessible-role: none;
+    }
+    SongIdentity {
+        x: root.kenar;
+        y: root.tel ? 8px : root.kisa ? 2px : 10px;
+        width: root.ad-w;
+        height: root.boy + (root.kisa ? 4px : Theme.fs-20 + 12px);
+        large: true;
+        draggable: !root.tel;
+        title-size: root.metin;
+        title-weight: 500;
+        artist-size: root.kisa ? 0px : root.tel ? Theme.fs-15 : Theme.fs-20;
+        empty-hint: @tr("Bir Şarkı seçtiğinde burada görünür");
+        colors: { normal: Theme.screen-text, secondary: Theme.screen-text-2, muted: Theme.screen-text-2, active: Hifi.lamba, hover: Theme.track, pressed: Theme.track };
+    }
+    if !root.kisa: Spektrum {
+        x: root.tel ? root.kenar : root.kenar + root.ic * 0.51;
+        y: root.tel ? root.boy + Theme.fs-20 + 27px : 18px;
+        width: root.tel ? root.ic : root.ic * 0.49;
+        height: max(12px, konum.y - self.y - 5px + (root.tel ? 0px : konum.zaman-h));
+        adet: root.tel ? 26 : root.dar ? 24 : 40;
+    }
+    konum := Konum {
+        x: root.kenar;
+        y: root.height - self.height - root.alt - (root.tel || root.kisa ? 0px : Theme.fs-13 + 3px);
+        width: root.ic;
+        kisa: root.kisa;
+    }
+    if !root.tel && !root.kisa: HorizontalLayout {
+        x: root.kenar;
+        y: root.height - root.alt - Theme.fs-13;
+        height: Theme.fs-13 + 2px;
+        width: root.ic;
+        spacing: 16px;
+        if !root.dar || AppState.now.shuffle-mode == 1: Lamba { text: @tr("Karıştır"); yanar: AppState.now.shuffle-mode == 1; }
+        if !root.dar || AppState.now.repeat > 0: Lamba { text: @tr("Tekrarla"); yanar: AppState.now.repeat > 0; }
+        if !root.dar || AppState.now.shuffle-mode == 2: Lamba { text: @tr("Akıllı karıştır"); yanar: AppState.now.shuffle-mode == 2; }
+        if AppState.sleep-active: Lamba { text: AppState.sleep-text; yanar: true; }
+        if !root.dar || AudioState.tuned: Lamba { text: AudioState.speed-text; yanar: AudioState.tuned; }
+        if !root.dar || AudioState.loop-active: Lamba { text: "A-B"; yanar: AudioState.loop-active; }
+        Rectangle { horizontal-stretch: 1; }
+        if Pages.offline: Lamba { text: @tr("Çevrimdışı"); yanar: true; }
+    }
+}

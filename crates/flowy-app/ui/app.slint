@@ -86,6 +86,9 @@ export { HandoffState, HandoffTarget }
 export { EnrichState, EnrichRow }
 export { AddSheet, AddRow }
 export { LyricCard, CardSheet, CardLook }
+import { Hifi, Unite } from "themes/hifi/parcalar.slint";
+import { Kabin, Katman } from "themes/hifi/kabin.slint";
+export { Hifi }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
 
@@ -180,17 +183,30 @@ export component AppWindow inherits Window {
     changed bar-window-light => { root.bars-changed(); }
 
     // Plakçı kabuğu: üst sıra ve kenara dayalı alt çubuk (ui/themes/plakci).
+    property <bool> hifi: !root.phone && LayoutSlots.gezinme == 3;
+    property <bool> hifi-tema: Theme.kind == 3;
+    property <bool> hifi-kisa: root.height < 720px;
+    property <length> hifi-ust: root.hifi-kisa ? 150px : Settings.text-scale >= 1.2 ? 290px : 270px;
+    property <bool> hifi-kart: root.hifi && !root.rafsiz;
+    changed hifi-tema => {
+        AudioState.spectrum-wanted(self.spectrum-wanted);
+        if !self.hifi-tema {
+            Hifi.sifirla();
+            if !root.plakci && !root.sinema { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            root.restore-focus();
+        }
+    }
     property <bool> sinema: !root.phone && LayoutSlots.gezinme == 2;
     changed sinema => {
         if !self.sinema {
             Sinema.kapat();
-            if !root.plakci { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
         }
     }
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
     changed plakci => {
         if !self.plakci {
-            Plakci.ust-alan(0px, 0px, 0px, 0px, 0px);
+            if !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
             Plakci.logo-acik = false;
             Plakci.araclar-acik = false;
         }
@@ -223,13 +239,13 @@ export component AppWindow inherits Window {
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
-    property <length> inset: root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
+    property <length> inset: root.hifi ? 8px : root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
     // Yüzen parçaların (panel, bildirim) kenar boşluğu.
-    property <length> edge: root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
+    property <length> edge: root.hifi ? 8px : root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.phone ? 0px : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
+    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Yatık raf: ana sayfada raf vardır; dar pencerede sütun yerine açılır panel gelir.
     property <length> bar-offset: Theme.kind == 0 ? root.side-w : 0px;
@@ -244,16 +260,16 @@ export component AppWindow inherits Window {
         : root.width < 1100px ? 200px : clamp(AppState.sidebar-width - 16px, 200px, 420px);
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: root.phone ? root.safe-top : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.hifi ? root.hifi-ust + 90px : root.phone ? root.safe-top : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
-    property <length> top-h: root.height - root.bar-h - root.together-h - 2 * root.inset - root.top-y;
-    property <length> content-x: root.phone ? root.safe-left + root.rail-w : root.inset + root.side-w + root.inset;
+    property <length> top-h: root.height - root.bar-h - root.together-h - (root.hifi ? 8px : 2 * root.inset) - root.top-y;
+    property <length> content-x: root.hifi ? 8px : root.phone ? root.safe-left + root.rail-w : root.inset + root.side-w + root.inset;
     property <length> content-right: root.phone ? root.safe-right : root.inset;
     property <bool> shortcuts-help-open: false;
     // Sağdaki "Şimdi çalan" paneli: açık, şarkı var, tam sayfa Şimdi Çalıyor ya da tam ekran
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
-    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema);
+    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi);
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     property <length> panel-w: max(260px, min(AppState.panel-width, root.width * 0.42));
@@ -312,6 +328,7 @@ export component AppWindow inherits Window {
     changed focus-root-tick => { root.restore-focus(); }
     property <bool> palette-open: PaletteState.open;
     changed palette-open => {
+        if self.palette-open && root.hifi-tema { Hifi.kapat(); }
         if self.palette-open && Theme.kind == 2 { Sinema.kapat(); }
         if !self.palette-open { root.restore-focus(); }
     }
@@ -338,12 +355,15 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && !root.hifi-tema && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
     // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
-    property <bool> spectrum-wanted: SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
+    property <bool> spectrum-wanted: root.hifi-tema ? AppState.now.has-track && AppState.now.playing
+        && Motion.ambient && !Theme.lite && !AppState.window-minimized && !NowState.fullscreen
+        && !SetupState.active && StoryState.slide < 0 && (root.phone ? Phone.now-open && !AppState.queue-open : !root.hifi-kisa)
+        : SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
     changed spectrum-wanted => { AudioState.spectrum-wanted(self.spectrum-wanted); }
     pulse-timer := Timer {
         interval: 33ms;
@@ -377,6 +397,7 @@ export component AppWindow inherits Window {
     }
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
+        if self.fullscreen && root.hifi-tema { Hifi.kapat(); }
         if self.fullscreen { Plakci.araclar-acik = false; if root.sinema { Sinema.kapat(); } }
         AutoScroll.cancel-session();
         Drag.cancel();
@@ -384,6 +405,7 @@ export component AppWindow inherits Window {
     // Ara sayfası açılışta kendi kutusunu odaklar; rota değişiminde ona dokunulmaz.
     property <Page> page: AppState.page;
     changed page => {
+        if root.hifi-tema { Hifi.kapat(); }
         if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
@@ -391,6 +413,7 @@ export component AppWindow inherits Window {
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
+        if root.hifi-tema { Hifi.kapat(); }
         if Theme.kind == 2 { Sinema.kapat(); }
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
@@ -590,6 +613,7 @@ export component AppWindow inherits Window {
                 }
             }
             if e.text == Key.Escape && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open {
+                if root.hifi-tema && Hifi.kapat() { root.restore-focus(); return accept; }
                 if Theme.kind == 2 && Sinema.kapat() { root.restore-focus(); return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
@@ -801,7 +825,7 @@ export component AppWindow inherits Window {
         }
 
         // Telefon: liste sayfasının kapak rengi durum çubuğunun arkasına uzanır.
-        if root.phone && !NowState.fullscreen && LayoutSlots.zemin != 2: Rectangle {
+        if root.phone && !NowState.fullscreen && LayoutSlots.zemin != 2 && LayoutSlots.zemin != 3: Rectangle {
             x: root.content-x;
             y: 0;
             width: root.width - self.x;
@@ -831,6 +855,12 @@ export component AppWindow inherits Window {
             height: router.height - 24px;
             border-radius: Theme.r-panel;
             background: Theme.glass-fill;
+        }
+        if root.hifi-kart && !NowState.fullscreen: Unite {
+            x: router.x;
+            y: router.y;
+            width: router.width;
+            height: router.height;
         }
         router := Router {
             visible: !NowState.fullscreen && !(root.phone && LayoutSlots.tel-calan == 2 && Phone.now-open);
@@ -872,11 +902,11 @@ export component AppWindow inherits Window {
             }
             slot-search := PageSlot {
                 active: router.page == Page.search;
-                x: root.sinema-kart ? 16px : 0px;
-                ust: root.sinema-kart ? 8px : 0px;
-                width: parent.width - (root.sinema-kart ? 40px : 0px);
-                height: parent.height - (root.sinema-kart ? 24px : 0px);
-                clip: root.sinema-kart;
+                x: root.hifi-kart ? 12px : root.sinema-kart ? 16px : 0px;
+                ust: root.hifi-kart ? 12px : root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.hifi-kart ? 24px : root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.hifi-kart || root.sinema-kart ? 24px : 0px);
+                clip: root.hifi-kart || root.sinema-kart;
                 if slot-search.visible: SearchPage {
                     width: 100%;
                     height: 100%;
@@ -884,11 +914,11 @@ export component AppWindow inherits Window {
             }
             slot-library := PageSlot {
                 active: router.page == Page.library;
-                x: root.sinema-kart ? 16px : 0px;
-                ust: root.sinema-kart ? 8px : 0px;
-                width: parent.width - (root.sinema-kart ? 40px : 0px);
-                height: parent.height - (root.sinema-kart ? 24px : 0px);
-                clip: root.sinema-kart;
+                x: root.hifi-kart ? 12px : root.sinema-kart ? 16px : 0px;
+                ust: root.hifi-kart ? 12px : root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.hifi-kart ? 24px : root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.hifi-kart || root.sinema-kart ? 24px : 0px);
+                clip: root.hifi-kart || root.sinema-kart;
                 if slot-library.visible: LibraryPage {
                     width: 100%;
                     height: 100%;
@@ -896,11 +926,11 @@ export component AppWindow inherits Window {
             }
             slot-artist := PageSlot {
                 active: router.page == Page.artist;
-                x: root.sinema-kart ? 16px : 0px;
-                ust: root.sinema-kart ? 8px : 0px;
-                width: parent.width - (root.sinema-kart ? 40px : 0px);
-                height: parent.height - (root.sinema-kart ? 24px : 0px);
-                clip: root.sinema-kart;
+                x: root.hifi-kart ? 12px : root.sinema-kart ? 16px : 0px;
+                ust: root.hifi-kart ? 12px : root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.hifi-kart ? 24px : root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.hifi-kart || root.sinema-kart ? 24px : 0px);
+                clip: root.hifi-kart || root.sinema-kart;
                 if slot-artist.visible: ArtistPage {
                     width: 100%;
                     height: 100%;
@@ -937,11 +967,11 @@ export component AppWindow inherits Window {
             }
             slot-statistics := PageSlot {
                 active: router.page == Page.statistics;
-                x: root.sinema-kart ? 16px : 0px;
-                ust: root.sinema-kart ? 8px : 0px;
-                width: parent.width - (root.sinema-kart ? 40px : 0px);
-                height: parent.height - (root.sinema-kart ? 24px : 0px);
-                clip: root.sinema-kart;
+                x: root.hifi-kart ? 12px : root.sinema-kart ? 16px : 0px;
+                ust: root.hifi-kart ? 12px : root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.hifi-kart ? 24px : root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.hifi-kart || root.sinema-kart ? 24px : 0px);
+                clip: root.hifi-kart || root.sinema-kart;
                 if slot-statistics.visible: StatisticsPage {
                     width: 100%;
                     height: 100%;
@@ -949,11 +979,11 @@ export component AppWindow inherits Window {
             }
             slot-settings := PageSlot {
                 active: router.page == Page.settings;
-                x: root.sinema-kart ? 16px : 0px;
-                ust: root.sinema-kart ? 8px : 0px;
-                width: parent.width - (root.sinema-kart ? 40px : 0px);
-                height: parent.height - (root.sinema-kart ? 24px : 0px);
-                clip: root.sinema-kart;
+                x: root.hifi-kart ? 12px : root.sinema-kart ? 16px : 0px;
+                ust: root.hifi-kart ? 12px : root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.hifi-kart ? 24px : root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.hifi-kart || root.sinema-kart ? 24px : 0px);
+                clip: root.hifi-kart || root.sinema-kart;
                 if slot-settings.visible: SettingsPage {
                     width: 100%;
                     height: 100%;
@@ -1266,6 +1296,18 @@ export component AppWindow inherits Window {
             y: root.height - 84px;
             width: root.width;
             height: 84px;
+        }
+        if root.hifi && !NowState.fullscreen && StoryState.slide < 0: Kabin {
+            x: 8px;
+            y: 4px;
+            width: root.width - 16px;
+            height: root.hifi-ust + 76px;
+            ust-h: root.hifi-ust;
+            kisa: root.hifi-kisa;
+            buyuk: router.page == Page.now-playing;
+        }
+        if root.hifi && !NowState.fullscreen && (Hifi.logo || Hifi.araclar): Katman {
+            ust-h: root.hifi-ust;
         }
         if root.sinema && !NowState.fullscreen && StoryState.slide < 0: Ust {
             x: 0;

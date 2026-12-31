@@ -789,13 +789,30 @@ fn set_spectrum_wanted(on: bool) {
     SPECTRUM_TIMER.with(|timer| {
         if !on {
             timer.stop();
+            if let Some(ui) = ui_handle() {
+                ui.global::<crate::Hifi>().set_bantlar(ModelRc::default());
+            }
             SPECTRUM_MODEL.with(|m| (0..SPECTRUM_SHOWN).for_each(|i| m.set_row_data(i, 0.0)));
             return;
         }
         let mut bars = [0.0f32; SPECTRUM_BARS];
+        let mut hifi = [0u8; SPECTRUM_BARS];
         let mut shown = [0.0f32; SPECTRUM_SHOWN];
         timer.start(TimerMode::Repeated, Duration::from_millis(34), move || {
             source.bars_into(&mut bars);
+            if let Some(ui) = ui_handle()
+                && ui.global::<crate::Theme>().get_kind() == 3
+            {
+                // Camda yalnız tam kareler görünür. Sessiz karede modele yazma.
+                let levels = bars.map(|v| (v * 14.0).round().max(1.0) as u8);
+                if levels != hifi {
+                    hifi = levels;
+                    let values = levels.map(|v| f32::from(v) / 14.0);
+                    ui.global::<crate::Hifi>()
+                        .set_bantlar(ModelRc::new(VecModel::from(values.to_vec())));
+                }
+                return;
+            }
             let mut next = [0.0f32; SPECTRUM_SHOWN];
             fold_bars(&bars, &mut next);
             if next != shown {

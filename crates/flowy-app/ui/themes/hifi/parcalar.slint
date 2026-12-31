@@ -1,0 +1,166 @@
+import { Theme, Settings, Phone, Motion } from "../../theme.slint";
+import { AppState } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { IconButton } from "../../components/buttons.slint";
+
+export global Hifi {
+    in-out property <[float]> bantlar;
+    in-out property <bool> logo;
+    in-out property <bool> araclar;
+    in-out property <bool> secici;
+    in-out property <int> raf;
+    in-out property <int> ilk;
+    out property <length> tus: Phone.active ? 48px : Settings.text-scale >= 1.2 ? 46px : 42px;
+    out property <color> lamba: #ff9a52;
+    public function kapat() -> bool {
+        if self.logo || self.araclar || self.secici {
+            self.logo = false;
+            self.araclar = false;
+            self.secici = false;
+            return true;
+        }
+        return false;
+    }
+    public function sifirla() {
+        self.kapat();
+        self.raf = 0;
+        self.ilk = 0;
+        self.bantlar = [];
+    }
+}
+
+export component Unite inherits Rectangle {
+    border-radius: Theme.r-panel;
+    background: Theme.glass-fill;
+    drop-shadow-color: Theme.shadow;
+    drop-shadow-offset-y: Theme.offset-y(3px);
+    drop-shadow-blur: Theme.elevation(7px);
+    Rectangle {
+        x: 3px;
+        y: 0px;
+        width: parent.width - 6px;
+        height: 1px;
+        background: Theme.light ? #ffffff : #5d6466;
+    }
+    @children
+}
+
+export component Cam inherits Rectangle {
+    border-radius: 4px;
+    background: Theme.screen-bg;
+    border-width: 2px;
+    border-color: #000000;
+    @children
+}
+
+export component Yuz inherits Rectangle {
+    in property <bool> basili;
+    in property <bool> uzerinde;
+    border-radius: Theme.r-button;
+    background: Theme.button-edge;
+    Rectangle {
+        y: root.basili ? 2px : 0px;
+        height: parent.height - 2px;
+        border-radius: Theme.r-button;
+        background: root.basili ? (Theme.light ? @linear-gradient(180deg, #c5c9c5 0%, #dcdfdb 100%)
+            : @linear-gradient(180deg, #25282a 0%, #34383a 100%)) : Theme.button-bg;
+        Rectangle {
+            border-radius: Theme.r-button;
+            background: root.uzerinde ? Theme.hover : transparent;
+            animate background { duration: Motion.fast; easing: Motion.ease; }
+        }
+    }
+    Rectangle {
+        y: 4px;
+        width: parent.width - 16px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        opacity: root.basili ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+    }
+}
+
+export component Tus inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> strong;
+    in property <length> boy: Hifi.tus;
+    out property <length> dogal: yazi.preferred-width + (root.icon.width > 0 ? 48px : 24px);
+    callback clicked;
+    callback ok(KeyEvent) -> EventResult;
+    ok(e) => { reject }
+    height: root.boy;
+    width: root.dogal;
+    accessible-role: button;
+    accessible-enabled: root.enabled;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Yuz { basili: root.selected || ta.pressed; uzerinde: ta.has-hover; }
+    if root.icon.width > 0: Image {
+        x: 12px;
+        width: 18px;
+        height: 18px;
+        source: root.icon;
+        colorize: Theme.text;
+    }
+    yazi := Text {
+        x: root.icon.width > 0 ? 36px : 8px;
+        width: root.width - self.x - 8px;
+        text: root.text;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        overflow: elide;
+        font-size: Theme.fs-15;
+        font-weight: root.strong ? Theme.w-strong : Theme.w-text;
+        color: Theme.text;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: Theme.r-button;
+        activate => { root.clicked(); }
+        other(e) => { root.ok(e) }
+    }
+}
+
+export component Simge inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> active;
+    in property <bool> enabled: true;
+    in property <length> boy: Hifi.tus;
+    in property <length> glyph: 21px;
+    in property <bool> wheel;
+    callback clicked;
+    width: root.boy;
+    height: root.boy;
+    Yuz { basili: root.active || buton.pressed; uzerinde: buton.hovered; }
+    buton := IconButton {
+        size: root.boy;
+        width: root.width;
+        icon-size: root.glyph;
+        icon: root.icon;
+        label: root.label;
+        tip: root.label;
+        enabled: root.enabled;
+        wheel: root.wheel;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Lamba inherits Text {
+    in property <bool> yanar;
+    font-size: Theme.fs-13;
+    font-weight: Theme.w-strong;
+    color: root.yanar ? Hifi.lamba : #79a99f;
+    vertical-alignment: center;
+    overflow: elide;
+}

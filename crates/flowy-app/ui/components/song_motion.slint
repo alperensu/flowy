@@ -163,7 +163,7 @@ export component SongIdentity inherits Rectangle {
             HorizontalLayout {
                 alignment: start;
                 spacing: Theme.sp-4;
-                if layer.current && AppState.now.recommended: SmartBadge {
+                if root.artist-size > 0px && layer.current && AppState.now.recommended: SmartBadge {
                     tint: root.colors.active;
                     width: 14px;
                     height: 14px;
@@ -171,7 +171,7 @@ export component SongIdentity inherits Rectangle {
                     icon-only: true;
                     tip: @tr("Akıllı karıştırma önerisi");
                 }
-                if layer.current && root.album == "": ArtistLinks {
+                if root.artist-size > 0px && layer.current && root.album == "": ArtistLinks {
                     base-color: root.secondary-color;
                     hover-color: root.colors.normal;
                     artists: AppState.now.artists;
@@ -180,7 +180,7 @@ export component SongIdentity inherits Rectangle {
                     font-size: root.artist-size;
                     pressed => { if root.draggable { Drag.arm-now(); } }
                 }
-                if layer.current && root.album != "": HorizontalLayout {
+                if root.artist-size > 0px && layer.current && root.album != "": HorizontalLayout {
                     spacing: 0px;
                     alignment: start;
                     ArtistLinks {
@@ -211,7 +211,7 @@ export component SongIdentity inherits Rectangle {
                         }
                     }
                 }
-                if !layer.current: Text {
+                if root.artist-size > 0px && !layer.current: Text {
                     text: layer.data.artist;
                     font-family: Theme.font-text;
                     font-size: root.artist-size;

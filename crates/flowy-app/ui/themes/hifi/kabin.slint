@@ -1,0 +1,229 @@
+import { Theme, Settings } from "../../theme.slint";
+import { AppState, Page, SearchState, NowState, FeedbackState, SettingsState } from "../../state.slint";
+import { NavButtons } from "../../shell/titlebar.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { SarkiIslem, HizDugme, UykuDugme, PanelDugme, CihazDugme, MiniDugme } from "../plakci/parcalar.slint";
+import { Hifi, Unite, Tus, Simge } from "parcalar.slint";
+import { Ekran } from "ekran.slint";
+import { Ses } from "ses.slint";
+
+component Ust inherits Rectangle {
+    property <bool> mac: Settings.titlebar && Settings.tb-style == 2;
+    property <length> sol: root.mac ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap : Settings.tb-margin;
+    property <length> logo-x: root.sol + 2 * Settings.tb-btn-w + Settings.tb-gap + 12px;
+    property <length> sag: Settings.titlebar && !root.mac ? 156px : 12px;
+    function bildir() {
+        Plakci.ust-alan(Settings.tb-h, root.logo-x - 4px, root.logo-x + 98px, 0px, 0px);
+    }
+    init => { root.bildir(); }
+    changed logo-x => { root.bildir(); }
+    height: Settings.tb-h;
+    if !Settings.titlebar: NavButtons { x: root.sol; }
+    Rectangle {
+        x: root.logo-x;
+        width: 92px;
+        accessible-role: button;
+        accessible-label: @tr("Flowy");
+        accessible-expandable: true;
+        accessible-expanded: Hifi.logo;
+        accessible-action-default => { Hifi.logo = !Hifi.logo; }
+        Image { width: 100%; height: 28px; source: @image-url("../../brand/flowy-lockup-mark.svg"); }
+        Image { width: 100%; height: 28px; source: @image-url("../../brand/flowy-lockup-word.svg"); colorize: Theme.text; }
+        TouchArea { mouse-cursor: pointer; clicked => { Hifi.logo = !Hifi.logo; } }
+        KeyFocus { activate => { Hifi.logo = !Hifi.logo; } }
+    }
+    Text {
+        x: root.logo-x + 110px;
+        width: root.width - self.x - root.sag;
+        text: "Hi-Fi";
+        font-size: Theme.fs-15;
+        font-weight: Theme.w-strong;
+        color: Theme.text;
+        vertical-alignment: center;
+        horizontal-alignment: right;
+    }
+}
+
+component Gezinme inherits HorizontalLayout {
+    in property <bool> dar;
+    spacing: 5px;
+    alignment: start;
+    for m[i] in [
+        { ad: @tr("Ana sayfa"), ikon: @image-url("../../icons/house.svg"), sayfa: Page.home },
+        { ad: @tr("Ara"), ikon: @image-url("../../icons/search.svg"), sayfa: Page.search },
+        { ad: @tr("Kütüphane"), ikon: @image-url("../../icons/library-big.svg"), sayfa: Page.library },
+        { ad: @tr("İstatistikler"), ikon: @image-url("../../icons/history.svg"), sayfa: Page.statistics },
+        { ad: @tr("Ayarlar"), ikon: @image-url("../../icons/settings.svg"), sayfa: Page.settings }
+    ]: Rectangle {
+        property <bool> aktif: AppState.page == m.sayfa || (m.sayfa == Page.library && (AppState.page == Page.album || AppState.page == Page.artist || AppState.page == Page.playlist));
+        function ac() {
+            AppState.navigate(m.sayfa, "");
+            if m.sayfa == Page.search { SearchState.focus-seq += 1; }
+        }
+        width: root.dar ? Hifi.tus : ad.preferred-width + 26px;
+        height: Hifi.tus;
+        ad := Text { visible: false; text: m.ad; font-size: Theme.fs-15; accessible-role: none; }
+        if root.dar: Simge { label: m.ad; icon: m.ikon; active: parent.aktif; clicked => { parent.ac(); } }
+        if !root.dar: Tus { width: 100%; text: m.ad; selected: parent.aktif; clicked => { parent.ac(); } }
+    }
+}
+
+export component Calma inherits HorizontalLayout {
+    in property <length> boy: Hifi.tus;
+    in property <length> cal-w: 64px;
+    property <bool> var: AppState.now.has-track;
+    spacing: 5px;
+    alignment: center;
+    Simge {
+        boy: root.boy;
+        icon: AppState.now.shuffle-mode == 2 ? @image-url("../../icons/sparkles.svg") : @image-url("../../icons/shuffle.svg");
+        enabled: root.var;
+        active: AppState.now.shuffle-mode > 0;
+        label: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+            : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+            : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
+        clicked => { AppState.toggle-shuffle(); }
+    }
+    Simge {
+        boy: root.boy;
+        icon: @image-url("../../icons/skip-back-fill.svg");
+        label: @tr("Önceki");
+        enabled: root.var;
+        clicked => { AppState.prev(); }
+    }
+    Simge {
+        boy: root.boy;
+        width: root.cal-w;
+        glyph: 26px;
+        icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        enabled: root.var;
+        clicked => { AppState.toggle-play(); }
+    }
+    Simge {
+        boy: root.boy;
+        icon: @image-url("../../icons/skip-forward-fill.svg");
+        label: @tr("Sonraki");
+        enabled: root.var;
+        clicked => { AppState.next(); }
+    }
+    Simge {
+        boy: root.boy;
+        icon: AppState.now.repeat == 2 ? @image-url("../../icons/repeat-1.svg") : @image-url("../../icons/repeat.svg");
+        label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+        enabled: root.var;
+        active: AppState.now.repeat > 0;
+        clicked => { AppState.cycle-repeat(); }
+    }
+}
+
+component Araclar inherits HorizontalLayout {
+    in property <bool> dar;
+    in property <bool> ufak;
+    spacing: 5px;
+    alignment: end;
+    if !root.ufak: Simge {
+        icon: @image-url("../../icons/mic-vocal.svg");
+        label: @tr("Sözler");
+        enabled: AppState.now.has-track;
+        active: AppState.page == Page.now-playing && NowState.lyrics-visible;
+        clicked => { NowState.lyrics-visible = true; AppState.navigate(Page.now-playing, ""); }
+    }
+    if !root.dar: HizDugme { size: Hifi.tus; }
+    if !root.ufak: UykuDugme { size: Hifi.tus; }
+    if !root.dar: CihazDugme { size: Hifi.tus; }
+    if !root.ufak: Simge {
+        icon: @image-url("../../icons/list-music.svg");
+        label: @tr("Sıradakiler");
+        active: AppState.queue-open;
+        clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
+    }
+    if !root.dar: PanelDugme { size: Hifi.tus; }
+    if !root.dar: MiniDugme { size: Hifi.tus; }
+    if root.dar: Simge {
+        icon: @image-url("../../icons/ellipsis.svg");
+        active: Hifi.araclar;
+        label: @tr("Diğer araçlar");
+        clicked => { Hifi.araclar = !Hifi.araclar; }
+    }
+}
+
+export component Kabin inherits Rectangle {
+    in property <bool> kisa;
+    in property <length> ust-h;
+    in property <bool> buyuk;
+    property <bool> dar: root.width < 1084px;
+    property <bool> ufak: root.width < 850px;
+    property <length> sag: root.ufak ? 94px : 196px;
+    property <bool> simge: root.dar || (root.width < 1230px && Settings.text-scale >= 1.2);
+    changed dar => { if !self.dar { Hifi.araclar = false; } }
+    accessible-role: groupbox;
+    accessible-label: @tr("Çalar");
+    Unite {
+        y: 0px;
+        height: root.ust-h;
+        Ust { y: 0px; }
+        Ekran {
+            x: 20px;
+            y: 45px;
+            width: parent.width - root.sag - 36px;
+            height: parent.height - self.y - (root.kisa ? 9px : 22px);
+            kisa: root.kisa;
+            buyuk: root.buyuk;
+        }
+        Ses {
+            x: parent.width - root.sag;
+            y: 48px;
+            width: root.sag - 8px;
+            height: parent.height - self.y - 8px;
+            dar: root.ufak;
+        }
+    }
+    Unite {
+        y: root.ust-h + 10px;
+        height: root.height - self.y;
+        HorizontalLayout {
+            padding-left: root.ufak ? 7px : 16px;
+            padding-right: self.padding-left;
+            spacing: root.ufak ? 4px : 12px;
+            alignment: center;
+            Gezinme { dar: root.simge; horizontal-stretch: 0; }
+            Rectangle { horizontal-stretch: 1; }
+            Calma { horizontal-stretch: 0; cal-w: root.ufak ? 48px : 64px; }
+            SarkiIslem { }
+            Araclar { dar: root.dar; ufak: root.ufak; horizontal-stretch: 0; }
+        }
+    }
+}
+
+export component Katman inherits Rectangle {
+    in property <length> ust-h;
+    TouchArea { clicked => { Hifi.kapat(); AppState.restore-focus(); } }
+    if Hifi.logo: Unite {
+        x: 118px;
+        y: 42px;
+        width: islem.dogal + 16px;
+        height: Hifi.tus + 16px;
+        islem := Tus {
+            text: @tr("Geri bildirim gönder");
+            icon: @image-url("../../icons/pencil.svg");
+            clicked => { Hifi.kapat(); FeedbackState.request(); }
+        }
+    }
+    if Hifi.araclar: Unite {
+        x: root.width - self.width - 16px;
+        y: root.ust-h + 82px;
+        width: 300px;
+        height: Hifi.tus + 16px;
+        HorizontalLayout {
+            alignment: center;
+            spacing: 5px;
+            HizDugme { size: Hifi.tus; }
+            UykuDugme { size: Hifi.tus; }
+            CihazDugme { size: Hifi.tus; }
+            PanelDugme { size: Hifi.tus; }
+            MiniDugme { size: Hifi.tus; }
+        }
+    }
+}

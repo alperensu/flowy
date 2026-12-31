@@ -1,4 +1,4 @@
-//! Bitmiş temaların (Plakçı, Sinema) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
+//! Bitmiş temaların (Plakçı, Sinema, Hi-Fi) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -18,7 +18,11 @@ const ONEST: &[&[u8]] = &[
 const NOTICES: &str = concat!(
     include_str!("../fonts/commissioner-OFL.txt"),
     "\n",
-    include_str!("../fonts/onest-OFL.txt")
+    include_str!("../fonts/onest-OFL.txt"),
+    "\n",
+    include_str!("../fonts/exo2-OFL.txt"),
+    "\n",
+    include_str!("../fonts/handjet-OFL.txt")
 );
 #[cfg(feature = "theme-preview")]
 const NOTICES: &str = concat!(
@@ -50,7 +54,6 @@ pub(crate) fn register(kind: i32) {
             ],
         )],
         2 => &[(2, ONEST)],
-        #[cfg(feature = "theme-preview")]
         3 => &[
             (
                 4,
