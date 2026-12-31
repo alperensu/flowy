@@ -90,7 +90,7 @@ export component Konum inherits Rectangle {
             x: i * parent.width / root.adet;
             width: parent.width / root.adet - 2px;
             height: 14px;
-            background: i < root.dolu ? Theme.bar-fill : #16423a;
+            background: i < root.dolu ? Theme.bar-fill : Theme.tones.cell-off;
         }
     }
     surgu := Slider {

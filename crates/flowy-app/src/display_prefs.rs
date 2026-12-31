@@ -33,6 +33,8 @@ pub(crate) struct ThemeChoices {
     kind: i32,
     modes: [ThemeMode; 5],
     poster_from_cover: bool,
+    /// Hi-Fi ekran ışığı: 0 yeşil, 1 kehribar, 2 buz mavisi, 3 kırmızı.
+    screen_light: i32,
 }
 
 impl Default for ThemeChoices {
@@ -42,6 +44,7 @@ impl Default for ThemeChoices {
             kind: 0,
             modes: [Dark, Dark, Light, Light, Light],
             poster_from_cover: false,
+            screen_light: 0,
         }
     }
 }
@@ -57,6 +60,7 @@ impl ThemeChoices {
         let mut choices = Self::default();
         choices.kind = field(v, "kind", choices.kind);
         choices.poster_from_cover = field(v, "poster_from_cover", choices.poster_from_cover);
+        choices.screen_light = field(v, "screen_light", choices.screen_light);
         if let Some(modes) = v.get("modes").and_then(|m| m.as_array()) {
             for (mode, value) in choices.modes.iter_mut().zip(modes) {
                 if let Ok(saved) = ThemeMode::deserialize(value) {
@@ -70,6 +74,9 @@ impl ThemeChoices {
     fn normalized(mut self) -> Self {
         if !(0..=5).contains(&self.kind) {
             self.kind = 0;
+        }
+        if !(0..=3).contains(&self.screen_light) {
+            self.screen_light = 0;
         }
         self.modes[1] = ThemeMode::Dark;
         self
@@ -296,8 +303,12 @@ impl DisplayPrefs {
         }
         if let Some(choices) = map.get("choices")
             && !choices.as_object().is_some_and(|m| {
-                m.keys()
-                    .all(|k| matches!(k.as_str(), "kind" | "modes" | "poster_from_cover"))
+                m.keys().all(|k| {
+                    matches!(
+                        k.as_str(),
+                        "kind" | "modes" | "poster_from_cover" | "screen_light"
+                    )
+                })
             })
         {
             return false;
@@ -323,6 +334,7 @@ impl DisplayPrefs {
         let mut choices = ThemeChoices {
             kind: s.get_saved_theme_kind(),
             poster_from_cover: ui.global::<Theme>().get_poster_from_cover(),
+            screen_light: ui.global::<Theme>().get_screen_light(),
             modes: s
                 .get_theme_modes()
                 .iter()
@@ -385,6 +397,8 @@ impl DisplayPrefs {
         s.set_theme_mode(mode as i32);
         ui.global::<Theme>()
             .set_poster_from_cover(self.choices.poster_from_cover);
+        ui.global::<Theme>()
+            .set_screen_light(self.choices.screen_light);
         ui.global::<Theme>().set_kind(kind);
         refresh_light(ui);
     }
@@ -550,6 +564,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn ekran_isigi_saklanir_ve_bozuk_deger_yesile_doner() {
+        use crate::{SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        let data = serde_json::json!({"choices": {"kind": 3, "screen_light": 2}});
+        assert!(DisplayPrefs::is_valid_export(&data));
+        DisplayPrefs::lenient(&data).apply(&ui);
+        assert_eq!(ui.global::<Theme>().get_screen_light(), 2);
+        assert_eq!(DisplayPrefs::from_ui(&ui).choices.screen_light, 2);
+        // Tema değişince seçim durur.
+        assert_eq!(DisplayPrefs::switch(&ui, 0).choices.screen_light, 2);
+        assert_eq!(ui.global::<SettingsState>().get_saved_theme_kind(), 0);
+        for bad in [serde_json::json!(9), serde_json::json!("mavi")] {
+            let data = serde_json::json!({"choices": {"kind": 3, "screen_light": bad}});
+            assert_eq!(DisplayPrefs::lenient(&data).choices.screen_light, 0);
+            assert!(!DisplayPrefs::is_valid_export(&data));
+        }
+    }
+
+    #[test]
     fn legacy_and_unknown_theme_keep_classic_mode() {
         use super::ThemeMode;
         for kind in [None, Some(-1), Some(6), Some(i32::MAX)] {
@@ -646,6 +680,7 @@ pub(crate) mod tests {
             theme.set_kind(kind);
             for (id, visible) in [
                 ("theme-mode", kind != 2),
+                ("screen-light", kind == 3),
                 ("accent", matches!(kind, 0 | 2 | 4)),
                 ("cover-bg", matches!(kind, 0 | 2)),
                 ("cover-round", matches!(kind, 0 | 2)),
@@ -735,8 +770,19 @@ pub(crate) mod tests {
                 .get_accent_palette()
                 .iter(),
         );
-        for kind in 0..6 {
+        for (kind, screen) in [
+            (0, 0),
+            (1, 0),
+            (2, 0),
+            (3, 0),
+            (3, 1),
+            (3, 2),
+            (3, 3),
+            (4, 0),
+            (5, 0),
+        ] {
             t.set_kind(kind);
+            t.set_screen_light(screen);
             for light in [false, true] {
                 ui.global::<Settings>().set_light_theme(light);
                 for phone in [false, true] {
@@ -760,7 +806,7 @@ pub(crate) mod tests {
                             let ratio = a.max(b) / a.min(b);
                             if ratio < min {
                                 let msg = format!(
-                                    "kind={kind} light={light} phone={phone} cover={cover:?} {pair} {ratio:.2} < {min}"
+                                    "kind={kind} ışık={screen} light={light} phone={phone} cover={cover:?} {pair} {ratio:.2} < {min}"
                                 );
                                 if kind == 0 {
                                     let mode = if light { "açık" } else { "koyu" };
@@ -900,6 +946,15 @@ pub(crate) mod tests {
                             check("lyrics/secondary", t.get_screen_text_2(), base, 4.5);
                             check("lyrics/past", past, base, 4.5);
                             check("lyrics/caption", t.get_screen_muted(), base, 4.5);
+                        }
+                        if kind == 3 {
+                            let s = t.get_tones();
+                            for base in [s.bg, s.row_alt, s.row_hover, s.row_pressed] {
+                                check("ekran/yazı", s.text, base, 4.5);
+                                check("ekran/ikinci yazı", s.text_2, base, 4.5);
+                            }
+                            check("ekran/lamba", s.lamp, s.bg, 4.5);
+                            check("ekran/sönük lamba", s.lamp_off, s.bg, 4.5);
                         }
                         assert!(t.get_common_bar_h() >= 72.);
                         assert!(t.get_cover_overlay().alpha() < 255);

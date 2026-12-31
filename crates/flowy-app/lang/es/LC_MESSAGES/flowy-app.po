@@ -1888,6 +1888,10 @@ msgid "Buraya taşı"
 msgstr "Mover aquí"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Buz mavisi"
+msgstr "Azul hielo"
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Bütün arayüz metinleri."
 msgstr "Todos los textos de la interfaz."
 
@@ -2562,6 +2566,10 @@ msgstr "Ecualizador, omisión de silencios y control de volumen."
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ekolayzeri sıfırla"
 msgstr "Restablecer ecualizador"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Ekran ışığı"
+msgstr "Luz de la pantalla"
 
 #: crates/flowy-app/ui/pages/phone_list.slint
 msgid "Eksiye dokununca şarkı listeden çıkar"
@@ -3717,6 +3725,10 @@ msgstr "Las cuentas son diferentes. Se mantiene tu sesión anterior. Inicia sesi
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Sin una cuenta de Spotify, un enlace de playlist devuelve hasta 100 canciones. Para la playlist completa, ábrela en Spotify y pulsa Ctrl+A, luego Ctrl+C."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Hi-Fi ekranının ve listelerin rengi."
+msgstr "Color de la pantalla Hi-Fi y de las listas."
+
 #: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Hikâye"
 msgstr "Historia"
@@ -4129,6 +4141,10 @@ msgstr "El ID de aplicación de Discord guardado no es válido. Edítalo o bórr
 msgid "Kayıtlı ayarlarım"
 msgstr "Mis ajustes guardados"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kehribar"
+msgstr "Ámbar"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kenar çubuğu"
 msgstr "Barra lateral"
@@ -4536,6 +4552,10 @@ msgstr "Pequeña · 64 MB"
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Küçült"
 msgstr "Minimizar"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kırmızı"
+msgstr "Rojo"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
@@ -7532,6 +7552,10 @@ msgstr "Diseño"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yerleşim, renkler ve yazı tipi birlikte değişir."
 msgstr "El diseño, los colores y las fuentes cambian a la vez."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeşil"
+msgstr "Verde"
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yine de ekle"

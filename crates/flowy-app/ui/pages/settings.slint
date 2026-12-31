@@ -1,7 +1,7 @@
 import { SetupState } from "../setup/state.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
-import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
+import { Theme, Motion, Settings, Animations, Phone, ScreenTones } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
@@ -18,6 +18,48 @@ import { HeadphoneState } from "headphones.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
+
+// Hi-Fi ekran ışığı seçeneği: kendi renginde yanan küçük gösterge.
+component ScreenLight inherits Rectangle {
+    in property <ScreenTones> tones;
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: 56px;
+    height: Phone.active ? 48px : 38px;
+    border-radius: Theme.corner(5px);
+    border-width: root.selected ? 2px : 0px;
+    border-color: Theme.text;
+    accessible-role: radio-button;
+    accessible-label: root.text;
+    accessible-checked: root.selected;
+    accessible-action-default => { root.clicked(); }
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: root.width - 8px;
+        height: root.height - 8px;
+        border-radius: Theme.corner(3px);
+        background: ta.has-hover ? root.tones.row-hover : root.tones.bg;
+        animate background { duration: Motion.fast; easing: Motion.ease; }
+        for boy[i] in [0.35, 0.6, 0.85, 0.5, 0.7, 0.3]: Rectangle {
+            x: 6px + i * (parent.width - 12px) / 6;
+            width: (parent.width - 12px) / 6 - 2px;
+            height: (parent.height - 10px) * boy;
+            y: parent.height - 5px - self.height;
+            background: i == 2 ? root.tones.lamp : root.tones.text;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        radius: root.border-radius;
+        space-activates: true;
+        activate => { root.clicked(); }
+    }
+}
 
 // Hazır ayar kartı: küçük canlı önizleme, ad, açıklama, ölçülmüş bellek etiketi.
 component PresetCard inherits Rectangle {
@@ -1028,6 +1070,18 @@ export component SettingsPage inherits Rectangle {
                             text: "Hi-Fi";
                             selected: Theme.kind == 3;
                             clicked => { SettingsState.select-theme(3); }
+                        }
+                    }
+                    if Theme.kind == 3 && SettingsState.shown("screen-light", 0): Row {
+                        sid: "screen-light";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Ekran ışığı");
+                        hint: @tr("Hi-Fi ekranının ve listelerin rengi.");
+                        for item[i] in [@tr("Yeşil"), @tr("Kehribar"), @tr("Buz mavisi"), @tr("Kırmızı")]: ScreenLight {
+                            tones: Theme.screen-tones(i);
+                            text: item;
+                            selected: Theme.screen-light == i;
+                            clicked => { Theme.screen-light = i; SettingsState.display-changed(); }
                         }
                     }
                     if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {

@@ -1886,6 +1886,10 @@ msgid "Buraya taşı"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Buz mavisi"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Bütün arayüz metinleri."
 msgstr ""
 
@@ -2559,6 +2563,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ekolayzeri sıfırla"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Ekran ışığı"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/phone_list.slint
@@ -3715,6 +3723,10 @@ msgstr ""
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Hi-Fi ekranının ve listelerin rengi."
+msgstr ""
+
 #: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Hikâye"
 msgstr ""
@@ -4127,6 +4139,10 @@ msgstr ""
 msgid "Kayıtlı ayarlarım"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kehribar"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kenar çubuğu"
 msgstr ""
@@ -4533,6 +4549,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Küçült"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kırmızı"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
@@ -7529,6 +7549,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yerleşim, renkler ve yazı tipi birlikte değişir."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeşil"
 msgstr ""
 
 #: crates/flowy-app/ui/components/playlist_picker.slint

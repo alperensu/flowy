@@ -27,7 +27,7 @@ component Kart inherits Rectangle {
         MenuState.keyboard = klavye;
         Pages.card-menu(root.item, x, y);
     }
-    background: root.caliyor ? Theme.row-active-bg : ta.has-hover ? #17403a : transparent;
+    background: root.caliyor ? Theme.row-active-bg : ta.has-hover ? Theme.tones.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.item.title + ", " + root.item.subtitle;
     accessible-action-default => { Pages.open-card(root.item); }
@@ -35,7 +35,7 @@ component Kart inherits Rectangle {
         x: 0;
         width: root.kare;
         height: self.width;
-        background: #163532;
+        background: Theme.tones.cell-off;
         border-radius: 2px;
         if root.item.art.width == 0: Image {
             width: parent.width * 0.6;
@@ -63,7 +63,7 @@ component Kart inherits Rectangle {
         }
         Text {
             text: root.item.subtitle;
-            color: root.koyu ? Theme.screen-text-2 : #1b4a40;
+            color: root.koyu ? Theme.screen-text-2 : Theme.row-active-text;
             font-size: Theme.fs-15;
             overflow: elide;
         }

@@ -1888,6 +1888,10 @@ msgid "Buraya taşı"
 msgstr "Hierher verschieben"
 
 #: crates/flowy-app/ui/pages/settings.slint
+msgid "Buz mavisi"
+msgstr "Eisblau"
+
+#: crates/flowy-app/ui/pages/settings.slint
 msgid "Bütün arayüz metinleri."
 msgstr "Alle Texte der Benutzeroberfläche."
 
@@ -2562,6 +2566,10 @@ msgstr "Equalizer, Stille überspringen und Lautstärkeverhalten."
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Ekolayzeri sıfırla"
 msgstr "Equalizer zurücksetzen"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Ekran ışığı"
+msgstr "Displaylicht"
 
 #: crates/flowy-app/ui/pages/phone_list.slint
 msgid "Eksiye dokununca şarkı listeden çıkar"
@@ -3717,6 +3725,10 @@ msgstr "Die Konten sind unterschiedlich. Deine bisherige Sitzung bleibt erhalten
 msgid "Hesapsız yolla Spotify bağlantısı en fazla 100 şarkı veriyor. Listenin tamamı için: Spotify’da listeyi aç → Ctrl+A → Ctrl+C."
 msgstr "Ohne Konto liefert ein Spotify-Link höchstens 100 Titel. Für die gesamte Playlist: in Spotify öffnen → Strg+A → Strg+C."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Hi-Fi ekranının ve listelerin rengi."
+msgstr "Farbe des Hi-Fi-Displays und der Listen."
+
 #: crates/flowy-app/ui/components/card_sheet.slint
 msgid "Hikâye"
 msgstr "Story"
@@ -4129,6 +4141,10 @@ msgstr "Die gespeicherte Discord-Anwendungs-ID ist ungültig. Korrigiere oder l�
 msgid "Kayıtlı ayarlarım"
 msgstr "Meine gespeicherten Voreinstellungen"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kehribar"
+msgstr "Bernstein"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kenar çubuğu"
 msgstr "Seitenleiste"
@@ -4536,6 +4552,10 @@ msgstr "Klein · 64 MB"
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/shell/titlebar.slint
 msgid "Küçült"
 msgstr "Minimieren"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Kırmızı"
+msgstr "Rot"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
@@ -7532,6 +7552,10 @@ msgstr "Layout"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Yerleşim, renkler ve yazı tipi birlikte değişir."
 msgstr "Layout, Farben und Schrift ändern sich zusammen."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Yeşil"
+msgstr "Grün"
 
 #: crates/flowy-app/ui/components/playlist_picker.slint
 msgid "Yine de ekle"

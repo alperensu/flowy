@@ -523,6 +523,19 @@ fn hifi_shots() {
         s.sayfa(p);
         s.cek(&format!("masa-{ad}"), 1280, 800);
     }
+    for (isik, ad) in [(1, "kehribar"), (2, "buz"), (3, "kirmizi")] {
+        s.ui.global::<Theme>().set_screen_light(isik);
+        s.sayfa(Page::Home);
+        s.cek(&format!("masa-isik-{ad}"), 1280, 800);
+        s.liste();
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("masa-isik-{ad}-liste"), 1280, 800);
+    }
+    s.sayfa(Page::Settings);
+    s.cek("masa-isik-ayar", 1280, 800);
+    assert!(s.var("Buz mavisi"), "ekran ışığı seçeneği yok");
+    s.bas("Yeşil");
+    assert_eq!(s.ui.global::<Theme>().get_screen_light(), 0);
     let phone = s.ui.global::<Phone>();
     phone.set_enabled(true);
     phone.set_active(true);

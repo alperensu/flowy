@@ -14,7 +14,7 @@ export global Hifi {
     in-out property <int> raf;
     in-out property <int> ilk;
     out property <length> tus: Phone.active ? 48px : Settings.text-scale >= 1.2 ? 46px : 42px;
-    out property <color> lamba: #ff9a52;
+    out property <color> lamba: Theme.tones.lamp;
     public function kapat() -> bool {
         if self.logo || self.araclar || self.secici {
             self.logo = false;
@@ -166,7 +166,7 @@ export component Lamba inherits Text {
     in property <bool> yanar;
     font-size: Theme.fs-13;
     font-weight: Theme.w-strong;
-    color: root.yanar ? Hifi.lamba : #79a99f;
+    color: root.yanar ? Hifi.lamba : Theme.tones.lamp-off;
     vertical-alignment: center;
     overflow: elide;
 }
