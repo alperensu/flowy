@@ -9363,6 +9363,10 @@ msgstr "No se pudieron cargar las canciones"
 msgid "Şarkılar zaten beğenilenlerde"
 msgstr "Las canciones ya están en Canciones que te gustan"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Şarkılar zaten bu listede"
+msgstr "Las canciones ya están en esta lista"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkıları al"
 msgstr "Obtener canciones"

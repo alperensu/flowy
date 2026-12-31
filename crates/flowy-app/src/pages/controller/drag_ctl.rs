@@ -81,6 +81,16 @@ impl PagesCtl {
         let list = d.get_list();
         let Ok(index) = usize::try_from(d.get_index()) else {
             self.drag = match kind.as_str() {
+                // Alt çubuktan sürüklenen çalan şarkı şimdi saklanır: bırakmadan önce sıradakine
+                // geçilirse yine tutulan şarkı eklenir.
+                "card" if d.get_card().kind.as_str() == "now" => {
+                    self.now_track.clone().map(|t| DragPayload::Rows {
+                        list: "now".into(),
+                        rows: Vec::new(),
+                        tracks: vec![t],
+                        positions: None,
+                    })
+                }
                 "card" => Some(DragPayload::Card(d.get_card())),
                 _ => None,
             };
@@ -401,12 +411,6 @@ impl PagesCtl {
     pub(super) fn resolve_card(&mut self, card: CardItem, add: Add) {
         let id = card.id.to_string();
         match card.kind.as_str() {
-            // Alt çubuktan sürüklenen çalan şarkı.
-            "now" => {
-                if let Some(t) = self.now_track.clone() {
-                    self.apply_add(add, vec![t]);
-                }
-            }
             "track" => {
                 if let Some((tracks, i)) = self.card_tracks.get(&id)
                     && let Some(t) = tracks.get(*i)
@@ -667,10 +671,21 @@ impl PagesCtl {
                     Ok(existing) => {
                         let fresh = super::save_ctl::new_tracks(&existing, &tracks).len();
                         post_pages(move |p| {
-                            if fresh < tracks.len() {
-                                p.ask_duplicate_drop(id, name, tracks, fresh > 0);
-                            } else {
+                            let phone = p
+                                .ui()
+                                .is_some_and(|ui| ui.global::<crate::Phone>().get_active());
+                            if fresh == tracks.len() {
                                 p.append_dropped(id, name, tracks, false);
+                            } else if phone {
+                                // Soru penceresi yalnız bilgisayarda çizilir (telefonun kendi
+                                // sayfası var); kart menüsünden eklerken olanlar atlanır.
+                                if fresh == 0 {
+                                    toast(t("Şarkılar zaten bu listede"));
+                                } else {
+                                    p.append_dropped(id, name, tracks, true);
+                                }
+                            } else {
+                                p.ask_duplicate_drop(id, name, tracks, fresh > 0);
                             }
                         });
                     }

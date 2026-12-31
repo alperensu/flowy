@@ -9446,6 +9446,10 @@ msgstr "Не удалось загрузить песни"
 msgid "Şarkılar zaten beğenilenlerde"
 msgstr "Треки уже в любимых"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Şarkılar zaten bu listede"
+msgstr "Песни уже есть в этом плейлисте"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkıları al"
 msgstr "Получить треки"

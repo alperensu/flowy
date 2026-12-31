@@ -9363,6 +9363,10 @@ msgstr "Impossible de charger les titres"
 msgid "Şarkılar zaten beğenilenlerde"
 msgstr "Titres déjà dans les titres aimés"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Şarkılar zaten bu listede"
+msgstr "Les titres sont déjà dans cette playlist"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkıları al"
 msgstr "Récupérer les titres"

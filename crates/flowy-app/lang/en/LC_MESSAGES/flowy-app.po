@@ -9363,6 +9363,10 @@ msgstr "Couldn't load the songs"
 msgid "Şarkılar zaten beğenilenlerde"
 msgstr "Songs already in liked songs"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Şarkılar zaten bu listede"
+msgstr "The songs are already in this playlist"
+
 #: crates/flowy-app/ui/pages/import.slint
 msgid "Şarkıları al"
 msgstr "Get songs"
