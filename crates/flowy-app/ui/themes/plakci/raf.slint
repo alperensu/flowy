@@ -655,7 +655,7 @@ export component YatikRaf inherits Rectangle {
                 govde := Rectangle {
                     x: s.tur == 2 ? 18px : 0px;
                     y: 0;
-                    width: parent.width - self.x - (satir.caliyor ? 0px : 8px + s.pay * (ta.has-hover ? 0.4 : 1));
+                    width: parent.width - self.x - (Theme.kind == 2 ? 8px : satir.caliyor ? 0px : 8px + s.pay * (ta.has-hover ? 0.4 : 1));
                     height: 44px;
                     border-radius: Theme.kind == 2 ? Theme.r-row : Theme.r-cover-s;
                     background: Theme.kind == 2 ? (ta.has-hover || satir.acik ? Theme.hover : transparent) : s.tur == 1 ? #0b6e70 : s.zemin;
@@ -668,7 +668,7 @@ export component YatikRaf inherits Rectangle {
                     property <color> murekkep: Theme.kind == 2 ? (satir.caliyor ? Theme.accent-label : Theme.text) : s.tur == 1 ? #ffffff : s.murekkep;
                     HorizontalLayout {
                         padding-left: Theme.kind == 2 ? 4px : 12px;
-                        padding-right: satir.caliyor ? 16px : 10px;
+                        padding-right: satir.caliyor && Theme.kind != 2 ? 16px : 10px;
                         spacing: Theme.kind == 2 ? 12px : 8px;
                         // Sinema'da sırt rengi yok: satırı kapağı tanıtır.
                         if Theme.kind == 2: VerticalLayout {
