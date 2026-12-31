@@ -209,6 +209,42 @@ fn local_track_never_reaches_the_youtube_resolver() {
     );
 }
 
+/// Süresi bilinmeyen dosya: motorun okuduğu süre kuyruk kaydına girer, yeniden açılışta görünür.
+#[test]
+fn snapshot_keeps_the_duration_the_engine_read() {
+    let (lib, mut t) = Lib::new(&["a"]);
+    t[0].duration_ms = None;
+    let r = rig(lib.store.clone());
+    r.play(t);
+    r.wait_loads(1);
+    r.state(PlaybackState::Playing);
+    let snapshot = || {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        r.handle.send(AppCommand::SnapshotQueue(tx));
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("kuyruk yanıtı")
+            .expect("kuyruk")
+    };
+    assert_eq!(snapshot().tracks[0].duration_ms, None);
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 1_000,
+            duration_ms: Some(123_000),
+            seek_gen: 0,
+        })
+        .unwrap();
+    r.wait_event("süre", |e| {
+        matches!(
+            e,
+            CoreEvent::Position {
+                duration_ms: Some(123_000),
+                ..
+            }
+        )
+    });
+    assert_eq!(snapshot().tracks[0].duration_ms, Some(123_000));
+}
+
 #[test]
 fn mixed_queue_plays_in_order_and_only_online_tracks_are_resolved_online() {
     let (lib, t) = Lib::new(&["a"]);

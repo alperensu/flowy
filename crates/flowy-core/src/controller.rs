@@ -4546,7 +4546,15 @@ impl Controller {
             Some(snap) => (&snap.queue, snap.position_ms, snap.private_play),
             None => (&self.queue, self.snapshot_position(), self.private_play),
         };
-        let current = queue.current()?.clone();
+        let mut current = queue.current()?.clone();
+        // A file opened from disk has no duration until the engine reads it: keep it so the
+        // restored song shows its length before it plays.
+        if self.preview.is_none()
+            && current.provider == crate::local::LOCAL_PROVIDER
+            && current.duration_ms.is_none()
+        {
+            current.duration_ms = self.duration_ms.filter(|d| *d > 0);
+        }
         let mut tracks = vec![current];
         // Smart-shuffle recommendations are not saved: they are not part of the playlist.
         let flags = queue.upcoming_recommended();
