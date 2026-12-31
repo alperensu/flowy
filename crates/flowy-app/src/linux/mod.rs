@@ -24,7 +24,7 @@ struct State {
     position: u64,
     duration: Option<u64>,
     cover: Option<String>,
-    seeked: u64,
+    seeked: Vec<u64>,
 }
 
 type Shared = Arc<Mutex<State>>;
@@ -35,25 +35,58 @@ static HOST: AtomicBool = AtomicBool::new(false);
 pub fn apply(event: &CoreEvent) {
     let Some(shared) = STATE.get() else { return };
     let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-    match event {
-        CoreEvent::NowPlaying(now) => {
-            let previous = s.now.as_ref().and_then(|n| n.track.as_ref());
-            if previous.map(track_key) != now.track.as_ref().map(track_key) {
-                s.serial = s.serial.wrapping_add(1);
-                s.position = 0;
-                s.duration = now.track.as_ref().and_then(|t| t.duration_ms);
-                s.cover = None;
+    s.apply(event);
+}
+
+impl State {
+    fn apply(&mut self, event: &CoreEvent) {
+        match event {
+            CoreEvent::NowPlaying(now) => {
+                let previous = self.now.as_ref().and_then(|n| n.track.as_ref());
+                if previous.map(track_key) != now.track.as_ref().map(track_key) {
+                    self.serial = self.serial.wrapping_add(1);
+                    self.position = 0;
+                    self.duration = now.track.as_ref().and_then(|t| t.duration_ms);
+                    self.cover = None;
+                }
+                self.now = Some(now.clone());
             }
-            s.now = Some(now.clone());
-        }
-        CoreEvent::Position { ms, duration_ms } => {
-            if s.position.abs_diff(*ms) > 1000 {
-                s.seeked = s.seeked.wrapping_add(1);
+            CoreEvent::Seeked { ms } => {
+                self.position = *ms;
+                if MEDIA.load(Ordering::Acquire) {
+                    self.seeked.push(*ms);
+                }
             }
-            s.position = *ms;
-            s.duration = duration_ms.or(s.duration);
+            CoreEvent::Position { ms, duration_ms } => {
+                self.position = *ms;
+                self.duration = duration_ms.or(self.duration);
+            }
+            _ => {}
         }
-        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_seek_is_queued_once_even_between_polls() {
+        let mut state = State::default();
+        for ms in [30_000, 30_500, 30_500] {
+            state.apply(&CoreEvent::Position {
+                ms,
+                duration_ms: Some(60_000),
+            });
+            if ms == 30_500 {
+                state.apply(&CoreEvent::Seeked { ms });
+            }
+        }
+        state.apply(&CoreEvent::Position {
+            ms: 32_000,
+            duration_ms: Some(60_000),
+        });
+        assert_eq!(state.seeked, [30_500, 30_500]);
     }
 }
 

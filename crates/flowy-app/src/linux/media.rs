@@ -111,6 +111,23 @@ impl State {
     }
 }
 
+fn seek_target(position: u64, duration: u64, absolute: bool, value: i64) -> Option<AppCommand> {
+    let end = micros(duration);
+    let us = if absolute {
+        if !(0..=end).contains(&value) {
+            return None;
+        }
+        value
+    } else {
+        let target = micros(position).saturating_add(value);
+        if target > end {
+            return Some(AppCommand::Next);
+        }
+        target.max(0)
+    };
+    Some(AppCommand::Seek((us / 1000) as u64))
+}
+
 struct Controls(Shared);
 
 impl Controls {
@@ -130,23 +147,20 @@ impl Controls {
             if id.is_some_and(|id| id.as_str() != s.track_id().as_str()) {
                 return None;
             }
-            let us = if id.is_some() {
-                value
-            } else {
-                micros(s.position).saturating_add(value)
-            };
-            if id.is_some() && !(0..=micros(duration)).contains(&us) {
-                return None;
-            }
-            Some((s.serial, us.clamp(0, micros(duration)) / 1000))
+            let command = seek_target(s.position, duration, id.is_some(), value)?;
+            Some((s.serial, command))
         });
-        if let Some((serial, ms)) = target {
+        if let Some((serial, command)) = target {
             let shared = self.0.clone();
             post(move |sh| {
                 if MEDIA.load(Ordering::Acquire)
                     && shared.lock().unwrap_or_else(|e| e.into_inner()).serial == serial
                 {
-                    sh.seek(ms.min(i32::MAX as i64) as i32);
+                    if let AppCommand::Seek(ms) = command {
+                        sh.seek(ms.min(i32::MAX as u64) as i32);
+                    } else {
+                        sh.send(command);
+                    }
                 }
             });
         }
@@ -251,7 +265,6 @@ pub struct Player {
     state: Shared,
     registered: bool,
     last: Properties,
-    seeked: u64,
     next_cover: std::time::Instant,
 }
 
@@ -263,7 +276,6 @@ impl Player {
             state: state.clone(),
             registered: false,
             last: Properties::new(),
-            seeked: 0,
             next_cover: std::time::Instant::now(),
         })
     }
@@ -295,6 +307,11 @@ impl Player {
 
     pub fn update(&mut self, bus: &Connection, images: &Path) {
         if !MEDIA.load(Ordering::Acquire) {
+            self.state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .seeked
+                .clear();
             if self.registered {
                 let _ = bus.release_name(NAME);
                 self.registered = false;
@@ -309,8 +326,8 @@ impl Player {
             self.registered = true;
         }
         self.cover(images);
-        let (mut props, seeked, position) = {
-            let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (mut props, seeked) = {
+            let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let mut props = Properties::from([
                 ("PlaybackStatus", Value::from(s.status())),
                 ("Metadata", Value::from(s.metadata())),
@@ -323,7 +340,7 @@ impl Player {
             for key in ["CanPlay", "CanPause", "CanGoNext", "CanGoPrevious"] {
                 props.insert(key, Value::from(s.has_track()));
             }
-            (props, s.seeked, micros(s.position))
+            (props, std::mem::take(&mut s.seeked))
         };
         props.retain(|k, v| self.last.get(k) != Some(v));
         if !props.is_empty() {
@@ -336,9 +353,35 @@ impl Player {
             );
             self.last.extend(props);
         }
-        if seeked != self.seeked {
-            self.seeked = seeked;
-            let _ = bus.emit_signal(None::<&str>, PATH, INTERFACE, "Seeked", &position);
+        for ms in seeked {
+            let _ = bus.emit_signal(None::<&str>, PATH, INTERFACE, "Seeked", &micros(ms));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relative_seek_past_end_advances_but_absolute_position_is_checked() {
+        assert!(matches!(
+            seek_target(30_000, 60_000, false, 40_000_000),
+            Some(AppCommand::Next)
+        ));
+        assert!(matches!(
+            seek_target(30_000, 60_000, false, 30_000_000),
+            Some(AppCommand::Seek(60_000))
+        ));
+        assert!(matches!(
+            seek_target(30_000, 60_000, false, i64::MIN),
+            Some(AppCommand::Seek(0))
+        ));
+        assert!(seek_target(30_000, 60_000, true, 60_000_001).is_none());
+        assert!(seek_target(30_000, 60_000, true, -1).is_none());
+        assert!(matches!(
+            seek_target(30_000, 60_000, true, 30_500_000),
+            Some(AppCommand::Seek(30_500))
+        ));
     }
 }

@@ -2749,6 +2749,10 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
     r.wait_event("old seek position", |e| {
         matches!(e, CoreEvent::Position { ms: 34_050, .. })
     });
+    #[cfg(target_os = "linux")]
+    r.wait_event("old seek acknowledged", |e| {
+        matches!(e, CoreEvent::Seeked { ms: 34_050 })
+    });
     assert_eq!(snapshot(&r).unwrap().position_ms, 40_000);
     r.player
         .send(PlayerEvent::PositionAfterSeek {
@@ -2761,6 +2765,10 @@ fn snapshot_keeps_the_latest_seek_until_its_position_arrives() {
         .unwrap();
     r.wait_event("latest seek position", |e| {
         matches!(e, CoreEvent::Position { ms: 40_050, .. })
+    });
+    #[cfg(target_os = "linux")]
+    r.wait_event("latest seek acknowledged", |e| {
+        matches!(e, CoreEvent::Seeked { ms: 40_050 })
     });
     assert_eq!(snapshot(&r).unwrap().position_ms, 40_050);
 }
