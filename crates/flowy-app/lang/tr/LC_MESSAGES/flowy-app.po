@@ -5550,6 +5550,14 @@ msgstr "Piyano"
 msgid "Plakçı"
 msgstr "Plakçı"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr "Popüler listeler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr "Popüler sanatçılar"
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
 msgstr "Popüler şarkılar"
@@ -8915,6 +8923,18 @@ msgstr "Özel gün efektleri"
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
 msgstr "Özel sıra"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr "Ülkende en çok dinlenenler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr "Ülkende popüler"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
+msgstr "Ülkende yükselenler"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"
