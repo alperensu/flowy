@@ -74,8 +74,8 @@ fn header_rows_flow_by_measured_width() {
     ui.global::<Settings>().set_motion_level(0);
 
     // Ortak liste başlığı (çipler, akan düğmeler): Klasik ve Plakçı'nın kendi başlığı var,
-    // bu yüzden ortak başlığı kullanan Hi-Fi'de (3) koşar; Sinema da kendi başlığını çizer. Klasik listesi `plakci_shots` içinde sınanır.
-    ui.global::<Theme>().set_kind(3);
+    // Sinema ve Hi-Fi de kendi başlığını çizer; ortak başlık henüz temasız olan 4'te koşar. Klasik listesi `plakci_shots` içinde sınanır.
+    ui.global::<Theme>().set_kind(4);
     let d = ui.global::<DetailState>();
     d.set_kind("playlist".into());
     d.set_status(1);

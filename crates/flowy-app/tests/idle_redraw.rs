@@ -378,7 +378,10 @@ fn opening_main_from_the_mini_player_clears_the_minimized_flag() {
 
 #[test]
 fn mini_player_is_always_on_top_from_its_first_show() {
-    assert!(include_str!("../ui/shell/mini_player.slint").contains("always-on-top: true"));
+    // Yalnız Linux'ta (Wayland) Rust kapatabilir; öteki sistemlerde ilk değer geçerlidir.
+    let src = include_str!("../ui/shell/mini_player.slint");
+    assert!(src.contains("in property <bool> desktop-top: true;"));
+    assert!(src.contains("always-on-top: root.desktop-top;"));
     assert!(!include_str!("../src/mini_player.rs").contains("set_window_level"));
 }
 
