@@ -1031,7 +1031,6 @@ fn state_of(tmp: &Path) -> crate::state::UpdateState {
 }
 
 /// Records an installed-app exe in state, as `launch_after_exit` does.
-#[cfg(windows)]
 fn set_app_exe(tmp: &Path) -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     let updates = tmp.join("updates");
