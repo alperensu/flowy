@@ -329,9 +329,14 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
             let Some(i) = integrations() else { return };
             let (tx, weak) = (tx.clone(), weak.clone());
             spawn("flowy-lb-disconnect", move || {
-                i.clear_listenbrainz();
+                let result = i.clear_listenbrainz();
                 reload(&tx, &weak, false);
-                ui_do(&weak, |ui| {
+                ui_do(&weak, move |ui| {
+                    if result.is_err() {
+                        ui.global::<ConnectionsState>()
+                            .set_lb_error(t("Oturum kapatılamadı. Tekrar dene.").into());
+                        return;
+                    }
                     ui.global::<ConnectionsState>().set_lb_error("".into());
                 });
             });
@@ -366,6 +371,9 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
                     c.set_lf_busy(false);
                     match r {
                         Ok(()) => c.set_lf_edit_keys(false),
+                        #[cfg(target_os = "linux")]
+                        Err(e) => c.set_lf_error(t(&e).into()),
+                        #[cfg(not(target_os = "linux"))]
                         Err(e) => c.set_lf_error(e.into()),
                     }
                 });
@@ -463,9 +471,14 @@ pub fn install(ui: &AppWindow, tx: &Sender<StoreJob>) {
             let Some(i) = integrations() else { return };
             let (tx, weak) = (tx.clone(), weak.clone());
             spawn("flowy-lf-disconnect", move || {
-                i.clear_lastfm_session();
+                let result = i.clear_lastfm_session();
                 reload(&tx, &weak, false);
-                ui_do(&weak, |ui| {
+                ui_do(&weak, move |ui| {
+                    if result.is_err() {
+                        ui.global::<ConnectionsState>()
+                            .set_lf_error(t("Oturum kapatılamadı. Tekrar dene.").into());
+                        return;
+                    }
                     let c = ui.global::<ConnectionsState>();
                     c.set_lf_error("".into());
                     c.set_lf_pending(false);

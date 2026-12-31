@@ -299,6 +299,24 @@ fn areas(main: Option<&AppWindow>) -> Vec<Area> {
     .unwrap_or_default()
 }
 
+#[cfg(target_os = "linux")]
+fn x11(window: &slint::Window) -> bool {
+    use slint::winit_030::{
+        WinitWindowAccessor,
+        winit::raw_window_handle::{HasWindowHandle, RawWindowHandle},
+    };
+    window
+        .with_winit_window(|w| {
+            w.window_handle().is_ok_and(|handle| {
+                matches!(
+                    handle.as_raw(),
+                    RawWindowHandle::Xlib(_) | RawWindowHandle::Xcb(_)
+                )
+            })
+        })
+        .unwrap_or(false)
+}
+
 fn window_rect(ui: &MiniPlayer) -> Rect {
     #[cfg(windows)]
     if let Some(r) = hwnd(ui).and_then(native::rect) {
@@ -314,6 +332,12 @@ fn apply_rect(ui: &MiniPlayer, r: Rect) {
     #[cfg(windows)]
     if let Some(h) = hwnd(ui) {
         native::set_rect(h, r);
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if !x11(ui.window()) {
+        ui.window()
+            .set_size(slint::PhysicalSize::new(r.w as u32, r.h as u32));
         return;
     }
     ui.window().set_position(PhysicalPosition::new(r.x, r.y));
@@ -510,7 +534,14 @@ fn show_menu() {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn show_menu() {
+    if let Some((_, size, _)) = open_parts() {
+        set_size(size.next());
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 fn show_menu() {}
 
 // --- Arayüze yazma --------------------------------------------------------------------------
@@ -564,6 +595,10 @@ impl Mini {
     }
 
     fn save_position(&mut self, position: (i32, i32)) {
+        #[cfg(target_os = "linux")]
+        if !x11(self.ui.window()) {
+            return;
+        }
         if self.stored != Some(position) {
             self.stored = Some(position);
             self.persist(POSITION_KEY, position);
@@ -939,6 +974,8 @@ fn build(
 ) -> Result<Mini, slint::PlatformError> {
     let ui = crate::backend::for_mini_window(|| {
         let ui = MiniPlayer::new()?;
+        #[cfg(target_os = "linux")]
+        ui.set_desktop_top(x11(main.window()));
         // Pencere bağdaştırıcısı ilk erişimde kurulur: pencere özellikleri o anda okunur.
         let _ = ui.window();
         Ok::<_, slint::PlatformError>(ui)
@@ -987,10 +1024,12 @@ fn open(main: &AppWindow) {
     };
     // Yer gösterimden önce verilir (pencere bir kez doğru yerde açılır).
     let stored = MINI.with_borrow(|m| m.as_ref().and_then(|m| m.stored));
+    #[cfg(target_os = "linux")]
+    let stored = stored.filter(|_| x11(main.window()));
     if let Some((r, _)) = geom::place(stored, size, &areas(Some(main))) {
         if exists {
             apply_rect(&ui, r);
-        } else {
+        } else if !cfg!(target_os = "linux") || ui.get_desktop_top() {
             ui.window().set_position(PhysicalPosition::new(r.x, r.y));
         }
     }

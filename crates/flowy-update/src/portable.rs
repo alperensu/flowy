@@ -71,6 +71,7 @@ fn install_dir() -> Option<PathBuf> {
 }
 
 /// Cleans a registry `InstallLocation` value (NSIS writes it quoted).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn parse_install_location(raw: &str) -> Option<PathBuf> {
     let s = raw.trim_end_matches('\0').trim().trim_matches('"').trim();
     let path = PathBuf::from(s);

@@ -52,6 +52,58 @@ fn lan_audio() -> Option<Arc<dyn AudioProvider>> {
     LAN_AUDIO.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Dosya yöneticisinden açılan parçalar yalnız bu oturumda geçerli.
+#[cfg(target_os = "linux")]
+static EXTERNAL: std::sync::Mutex<
+    std::collections::VecDeque<(String, std::path::PathBuf, String)>,
+> = std::sync::Mutex::new(std::collections::VecDeque::new());
+
+#[cfg(target_os = "linux")]
+pub fn external_track(path: &std::path::Path) -> Option<Track> {
+    flowy_local::container_for_ext(path.extension()?)?;
+    let file = flowy_local::open_external(path).ok()?;
+    let key = flowy_local::file_key(&file)?;
+    let id = format!("external-{key}");
+    let mut files = EXTERNAL.lock().ok()?;
+    files.retain(|(old, _, _)| old != &id);
+    if files.len() >= 64 {
+        files.pop_front();
+    }
+    files.push_back((id.clone(), path.to_path_buf(), key));
+    Some(Track {
+        provider: LOCAL_PROVIDER.into(),
+        id,
+        title: path.file_stem()?.to_string_lossy().into_owned(),
+        artists: Vec::new(),
+        album: None,
+        duration_ms: None,
+        thumbnails: Vec::new(),
+        explicit: false,
+        view_count: None,
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn open_external(id: &str) -> Option<LocalFile> {
+    let (_, path, key) = EXTERNAL
+        .lock()
+        .ok()?
+        .iter()
+        .find(|(key, _, _)| key == id)?
+        .clone();
+    let file = flowy_local::open_external(&path).ok()?;
+    if flowy_local::file_key(&file)? != key {
+        return None;
+    }
+    let len = file.metadata().ok()?.len();
+    let ext = flowy_local::container_for_ext(path.extension()?)?.to_owned();
+    Some(LocalFile {
+        file,
+        len,
+        ext: Some(ext),
+    })
+}
+
 /// Mağazadan açılan yerel kitaplık üzerinden dosya açar.
 pub struct LibraryFiles {
     lib: LocalLibrary,
@@ -68,6 +120,11 @@ impl LibraryFiles {
 
 impl LocalFiles for LibraryFiles {
     fn open(&self, track_id: &str) -> Result<LocalFile, LocalOpenError> {
+        #[cfg(target_os = "linux")]
+        if track_id.starts_with("external-") {
+            return open_external(track_id)
+                .ok_or_else(|| LocalOpenError::Missing("Yerel dosya bulunamadı".into()));
+        }
         match self.lib.open_track(track_id) {
             Ok(o) => Ok(LocalFile {
                 file: o.file,

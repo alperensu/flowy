@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Flowy
+Exec=flowy-app %u
+Icon=flowy
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+MimeType=x-scheme-handler/flowy;audio/mpeg;audio/flac;audio/mp4;audio/ogg;audio/opus;audio/x-wav;audio/x-mpegurl;application/vnd.apple.mpegurl;
+StartupWMClass=flowy

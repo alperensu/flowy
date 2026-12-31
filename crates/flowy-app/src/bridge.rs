@@ -1201,6 +1201,8 @@ impl Shell {
         match ev {
             CoreEvent::GuestSuggestionResult { .. } => {} // PagesCtl already delivered this result.
             CoreEvent::NowPlaying(np) => self.on_now_playing(np),
+            #[cfg(target_os = "linux")]
+            CoreEvent::Seeked { .. } => {}
             CoreEvent::Position { ms, duration_ms } => {
                 if self.quiet {
                     // Süre bilgisi kaybolmasın: son bilinen süre tutulur.

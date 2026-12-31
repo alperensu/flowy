@@ -1,6 +1,8 @@
 // Windows'ta konsol penceresi açılmasın (release).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(feature = "perf-probe")]
 mod perf_probe;
 #[cfg(windows)]
@@ -18,13 +20,12 @@ use flowy_app::images::ImageLoader;
 use flowy_app::meta::Meta;
 use flowy_app::pages::controller::{PagesCtl, post_pages, with_pages};
 use flowy_app::pages::settings::{
-    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs, stored_backdrop,
+    CROSSFADE_KEY, NORMALIZE_KEY, apply_ui_prefs, load_ui_prefs, shell_prefs,
 };
 use flowy_app::titlebar;
 use flowy_app::window::{Backdrop, BackdropResult, schedule_backdrop};
 use flowy_app::{
-    AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, data_dirs, keys,
-    warn,
+    AppState, AppWindow, DataDirs, PaletteState, SearchState, Settings, StoreJob, keys, warn,
 };
 use flowy_audio::{AudioEngine, EngineConfig};
 use flowy_core::{AppCommand, Controller, ControllerHandle, MediaCache, MediaOptions, QueueSource};
@@ -34,13 +35,19 @@ use flowy_store::Store;
 use flowy_ytmusic::YtMusic;
 use slint::{ComponentHandle, SharedString};
 
+#[cfg(target_os = "linux")]
+fn resolve_dirs() -> DataDirs {
+    flowy_app::linux_desktop::data_dirs().expect("XDG_DATA_HOME, XDG_CACHE_HOME veya HOME gerekli")
+}
+
+#[cfg(not(target_os = "linux"))]
 fn resolve_dirs() -> DataDirs {
     let env = |v: &str| {
         std::env::var_os(v)
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir)
     };
-    data_dirs(
+    flowy_app::data_dirs(
         std::env::var_os("FLOWY_DATA_DIR")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from),
@@ -51,6 +58,7 @@ fn resolve_dirs() -> DataDirs {
 
 /// Güncelleme klasörü (`%LOCALAPPDATA%\Flowy` ya da `FLOWY_DATA_DIR`); yardımcı ve
 /// güncelleyici aynı klasörü kullanmalı.
+#[cfg(not(target_os = "linux"))]
 fn resolve_update_dir() -> PathBuf {
     let local = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -598,6 +606,8 @@ fn start_core(
                 let _ = slint::invoke_from_event_loop(move || {
                     #[cfg(windows)]
                     system::apply(&ev);
+                    #[cfg(target_os = "linux")]
+                    linux::apply(&ev);
                     with_shell(|sh| sh.apply(ev));
                 });
             }
@@ -977,6 +987,10 @@ fn open_deep_link(link: flowy_integrations::deep_link::DeepLink) {
 fn activate_window() {
     #[cfg(windows)]
     system::show_main_window();
+    #[cfg(target_os = "linux")]
+    if let Some(ui) = sh_ui() {
+        flowy_app::window::show_main(ui.window());
+    }
 }
 
 /// Discord "Katıl" Flowy kapalıyken uygulamayı başlatabilsin diye `discord-<kimlik>` protokolünü
@@ -1013,6 +1027,11 @@ fn use_trial_dir() {
     if option_env!("FLOWY_DENEME").is_none() || given {
         return;
     }
+    #[cfg(target_os = "linux")]
+    let dir = flowy_app::linux_desktop::xdg("XDG_DATA_HOME", ".local/share")
+        .expect("HOME")
+        .join("flowy-trial");
+    #[cfg(not(target_os = "linux"))]
     let dir = std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -1031,6 +1050,7 @@ fn main() {
         return;
     }
     // Protokol bağlantısı yalnız izin listesindeki bayraklarla birleşebilir (bkz. `launch`).
+    #[cfg(not(target_os = "linux"))]
     let deep_link = match flowy_app::launch::parse_args(std::env::args_os().skip(1)) {
         flowy_app::launch::Launch::Run(link) => link,
         flowy_app::launch::Launch::Reject => return,
@@ -1045,16 +1065,36 @@ fn main() {
         probe_home();
         return;
     }
+    #[cfg(target_os = "linux")]
+    let instance = match linux::instance::Instance::acquire() {
+        Ok(Some(instance)) => instance,
+        Ok(None) => return,
+        Err(e) => {
+            eprintln!("Flowy: {e}");
+            return;
+        }
+    };
+    #[cfg(target_os = "linux")]
+    flowy_app::linux_secrets::install();
     // Dosya günlüğü, panik kancası ve stderr yönlendirmesi her şeyden önce: açılıştaki
     // hatalar da `logs/` altına düşer. Panik iletisi ve yığın maskelenerek yalnız yerel rapora
     // yazılır; gönderim kullanıcının onayıyla olur (Ayarlar > Gizlilik).
     let dirs = resolve_dirs();
+    #[cfg(target_os = "linux")]
+    if let Err(e) = flowy_app::linux_desktop::prepare_dirs(&dirs) {
+        eprintln!("Flowy: {e}");
+        return;
+    }
     flowy_app::diag::init(&dirs.logs, env!("CARGO_PKG_VERSION"));
     #[cfg(windows)]
     flowy_app::diag::capture_stderr();
     flowy_app::diag::install_panic_hook(None);
     // `--apply-update` ile başlatıldıysa güncellemeyi uygular ve çıkar; yoksa hemen döner.
+    #[cfg(target_os = "linux")]
+    let update_dir = PathBuf::new();
+    #[cfg(not(target_os = "linux"))]
     let update_dir = resolve_update_dir();
+    #[cfg(not(target_os = "linux"))]
     flowy_update::apply_pending_update_and_exit(
         std::env::args_os(),
         env!("CARGO_PKG_VERSION"),
@@ -1105,11 +1145,14 @@ fn main() {
     let light = light_pref || gl_failed || fallback_run;
     let language = store.get::<String>(keys::LANGUAGE).unwrap_or_default();
     let language_index = flowy_app::i18n::option_index(&language);
+    #[cfg(target_os = "linux")]
+    let backdrop = Backdrop::None;
+    #[cfg(not(target_os = "linux"))]
     let backdrop = if light {
         // Yazılım çizicisi saydam pencereyi düzgün çizmiyor (Faz 0).
         Backdrop::None
     } else {
-        Backdrop::parse(&stored_backdrop(&store))
+        Backdrop::parse(&flowy_app::pages::settings::stored_backdrop(&store))
     };
     let volume: f32 = store
         .get::<f32>(keys::VOLUME)
@@ -1155,8 +1198,12 @@ fn main() {
     settings.set_light_mode(light);
     // Pencere (hafif mod dışında) saydam oluşturulur: Mica/Acrylic sonradan, yeniden
     // başlatmadan açılıp kapanabilir. Gerçek değer pencere hazır olunca yazılır.
-    settings.set_backdrop_active(!light && !switched);
+    #[cfg(target_os = "linux")]
+    settings.set_linux(true);
+    settings.set_backdrop_active(!cfg!(target_os = "linux") && !light && !switched);
     apply_ui_prefs(&ui, &prefs);
+    #[cfg(target_os = "linux")]
+    flowy_app::linux_desktop::watch_settings();
     let _display_watch = flowy_app::display_prefs::watch(&ui);
     ui.global::<AppState>().set_volume(volume);
 
@@ -1236,6 +1283,7 @@ fn main() {
     if let Some(dir) = dirs.db.parent() {
         let dir = dir.to_path_buf();
         // Yapay zekâ ajanları için isteğe bağlı yerel bağlantı (varsayılan kapalı).
+        #[cfg(not(target_os = "linux"))]
         flowy_app::mcp::install(&ui, &store, &store_tx, dir.clone());
         with_pages(|p| p.set_data_dir(dir));
     }
@@ -1264,10 +1312,16 @@ fn main() {
                 }
             });
     }
-    flowy_app::game::init_config(flowy_app::game::Config::load(&store));
-    with_pages(|p| p.show_game_config(&flowy_app::game::config()));
+    #[cfg(not(target_os = "linux"))]
+    {
+        flowy_app::game::init_config(flowy_app::game::Config::load(&store));
+        with_pages(|p| p.show_game_config(&flowy_app::game::config()));
+    }
     flowy_app::update::start(&ui, store.clone(), update_dir);
     apply_demo_route(&ui);
+    #[cfg(target_os = "linux")]
+    instance.open_initial();
+    #[cfg(not(target_os = "linux"))]
     if let Some(link) = deep_link {
         open_deep_link(link);
     }
@@ -1305,6 +1359,8 @@ fn main() {
             }))
         });
     }
+    #[cfg(target_os = "linux")]
+    linux::install(&ui, &store, dirs.images.clone());
     start_core(
         store.clone(),
         volume,
@@ -1361,10 +1417,13 @@ fn main() {
         }
     });
 
+    #[cfg(not(target_os = "linux"))]
     let bar_style =
         titlebar::BarStyle::from_setting(store.get::<String>(keys::TITLEBAR).as_deref());
+    #[cfg(not(target_os = "linux"))]
     ui.global::<flowy_app::SettingsState>()
         .set_titlebar(titlebar::BarStyle::index_of(bar_style));
+    #[cfg(not(target_os = "linux"))]
     if let Some(style) = bar_style {
         ui.global::<Settings>().set_tb_style(style.slint_index());
         ui.global::<Settings>().set_titlebar(true);
@@ -1381,6 +1440,10 @@ fn main() {
     {
         let store = store.clone();
         ui.window().on_close_requested(move || {
+            #[cfg(target_os = "linux")]
+            if linux::close_to_tray() {
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
             save_queue(&store);
             // Ana pencere kapanınca mini oynatıcı arkada uygulamayı canlı tutmasın.
             flowy_app::mini_player::close();

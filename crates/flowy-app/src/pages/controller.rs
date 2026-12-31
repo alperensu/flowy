@@ -842,7 +842,7 @@ fn shelves_model(v: Vec<ShelfVm>) -> ModelRc<Shelf> {
     vec_model(
         v.into_iter()
             .map(|s| Shelf {
-                title: t(&s.title).into(),
+                title: super::home::shelf_title(&s.title).into(),
                 items: vec_model(s.items),
             })
             .collect(),
@@ -857,7 +857,7 @@ fn same_shelves(shown: &ModelRc<Shelf>, new: &[ShelfVm]) -> bool {
     };
     shown.row_count() == new.len()
         && shown.iter().zip(new).all(|(a, b)| {
-            a.title.as_str() == t(&b.title)
+            a.title.as_str() == super::home::shelf_title(&b.title)
                 && a.items.row_count() == b.items.len()
                 && a.items
                     .iter()
@@ -1039,7 +1039,21 @@ pub async fn build_home_raw(
 }
 
 /// Bugünün tarihi (gün, ay, yıl). Windows dışında saat dilimi bilgisi olmadan UTC kullanılır.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) fn today() -> (u32, u32, i32) {
+    // SAFETY: localtime_r yalnız bu çağrının yerel zaman ve tm alanlarını kullanır.
+    unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut result = std::mem::MaybeUninit::uninit();
+        if libc::localtime_r(&now, result.as_mut_ptr()).is_null() {
+            return (1, 1, 1970);
+        }
+        let tm = result.assume_init();
+        (tm.tm_mday as u32, (tm.tm_mon + 1) as u32, tm.tm_year + 1900)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 pub(super) fn today() -> (u32, u32, i32) {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -7896,6 +7910,9 @@ impl PagesCtl {
 
     /// Pencere zemini çalışırken değişir (yeniden başlatma yok).
     fn set_backdrop_live(&mut self, ui: &AppWindow, index: i32) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
         ui.global::<SettingsState>().set_backdrop(index);
         let kind = Backdrop::parse(backdrop_value(index));
         let light = ui.global::<Settings>().get_light_mode()
@@ -7921,6 +7938,9 @@ impl PagesCtl {
 
     /// Üst bar stili çalışırken değişir: 0 Flowy, 1 Windows başlık çubuğu, 2 Minimal, 3 macOS tarzı.
     fn set_titlebar_live(&mut self, ui: &AppWindow, index: i32) {
+        if cfg!(target_os = "linux") {
+            return;
+        }
         ui.global::<SettingsState>().set_titlebar(index);
         crate::titlebar::apply_live(ui, crate::titlebar::BarStyle::from_index(index));
     }

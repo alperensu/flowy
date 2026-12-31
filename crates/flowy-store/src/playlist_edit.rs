@@ -736,7 +736,16 @@ mod tests {
             .unwrap();
         assert_eq!(ids(&s.playlist_entries(id).unwrap()), ids(&moved));
         // Measured in a debug build: about 2.5 s here, 18 s with the old nested scans.
+        // GitHub's shared runners are about four times slower (10.2 s measured there).
+        let limit = if std::env::var_os("CI").is_some() {
+            40
+        } else {
+            10
+        };
         let took = started.elapsed();
-        assert!(took < std::time::Duration::from_secs(10), "took {took:?}");
+        assert!(
+            took < std::time::Duration::from_secs(limit),
+            "took {took:?}"
+        );
     }
 }

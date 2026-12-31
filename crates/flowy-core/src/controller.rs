@@ -2266,6 +2266,8 @@ impl Controller {
             // Nothing is loaded that could answer: the next Play starts here.
             self.failed_at_ms = Some(ms);
             self.position_ms = ms;
+            #[cfg(target_os = "linux")]
+            self.emit(CoreEvent::Seeked { ms });
         }
         if self.near_end_seen {
             self.near_end_seen = false;
@@ -4926,6 +4928,10 @@ impl Controller {
                     self.pending_seek = None;
                 }
                 self.on_position(ms, duration_ms, seek_gen);
+                #[cfg(target_os = "linux")]
+                if load == self.cur_load {
+                    self.emit(CoreEvent::Seeked { ms });
+                }
             }
             PlayerEvent::NearEnd { .. } => {
                 self.near_end_seen = true;

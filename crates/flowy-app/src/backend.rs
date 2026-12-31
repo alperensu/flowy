@@ -96,6 +96,14 @@ fn creation_backdrop(
     attrs: slint::winit_030::winit::window::WindowAttributes,
     _backdrop: Backdrop,
 ) -> slint::winit_030::winit::window::WindowAttributes {
+    #[cfg(target_os = "linux")]
+    let attrs = {
+        use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
+        attrs
+            .with_decorations(true)
+            .with_transparent(false)
+            .with_name("flowy", "flowy")
+    };
     attrs
 }
 

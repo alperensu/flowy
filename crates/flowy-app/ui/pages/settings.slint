@@ -618,7 +618,7 @@ export component SettingsPage inherits Rectangle {
         @tr("Geçmiş, istatistik ve kişiselleştirme."),
         @tr("Yeni sürümler."),
         @tr("Çizim, veri klasörü ve sıfırlama."),
-        @tr("Windows başlangıcı, tepsi davranışı ve medya denetimleri."),
+        Settings.linux ? @tr("Oturum açılışı, tepsi ve medya denetimleri.") : @tr("Windows başlangıcı, tepsi davranışı ve medya denetimleri."),
         @tr("Discord etkinliği, ListenBrainz ve Last.fm."),
         @tr("Oyun modu: bir oyun açıkken Flowy en az kaynağı kullanır, müzik çalmaya devam eder."),
         @tr("Söz paneli ve akor gösterimi."),
@@ -927,6 +927,7 @@ export component SettingsPage inherits Rectangle {
                         alignment: start;
                         spacing: 2px;
                         for c[i] in root.cats: NavItem {
+                            visible: !Settings.linux || i != 11;
                             text: c;
                             selected: !root.searching && SettingsState.category == i;
                             glide: nav-pill.stage;
@@ -1314,7 +1315,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "animations-style";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Animasyon stili");
-                        hint: @tr("Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir.");
+                        hint: Settings.linux ? @tr("Geçişlerin süresi ve canlılığı.") : @tr("Jöle, sade veya kapalı. Windows ve performans ayarları hareketi sınırlayabilir.");
                         for item[i] in [@tr("Jöle (varsayılan)"), @tr("Sade"), @tr("Kapalı")]: Chip {
                             text: item;
                             selected: Animations.style == i;
@@ -1546,7 +1547,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "motion-level";
                         eyebrow: root.eyebrow(1);
                         label: @tr("Hareket düzeyi");
-                        hint: Settings.motion-capped ? @tr("Hafif modda geçişler Sade düzeyi aşmaz.") : !Phone.active && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : Phone.active && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 0 ? @tr("Telefonda animasyonlar kapalı olduğu için şu an hareket yok.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
+                        hint: Settings.motion-capped ? @tr("Hafif modda geçişler Sade düzeyi aşmaz.") : !Phone.active && !Settings.linux && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 1 ? @tr("Windows animasyonları kapalı olduğu için şu an Sade düzeyde gösteriliyor.") : Phone.active && SettingsState.motion-system && !SettingsState.system-animations && SettingsState.motion-level > 0 ? @tr("Telefonda animasyonlar kapalı olduğu için şu an hareket yok.") : SettingsState.motion-level == 0 ? @tr("Geçişler anında olur; en az işlemci kullanımı.") : @tr("Geçişlerin süresi ve canlılığı.");
                         for p[i] in [@tr("Kapalı"), @tr("Sade"), @tr("Dengeli"), @tr("Gösterişli")]: Chip {
                             text: p;
                             selected: SettingsState.motion-level == i;
@@ -1556,10 +1557,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("motion-system", 1): Row {
                         sid: "motion-system";
                         eyebrow: root.eyebrow(1);
-                        label: Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
-                        hint: Phone.active ? (SettingsState.system-animations ? @tr("Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur.") : @tr("Telefonda animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.")) : SettingsState.system-animations ? @tr("Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez.") : @tr("Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.");
+                        label: Settings.linux ? @tr("Sistem animasyon ayarını izle") : Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
+                        hint: Settings.linux ? @tr("Sistem animasyonları kapalıysa Flowy’de de hareket durur.") : Phone.active ? (SettingsState.system-animations ? @tr("Telefonda animasyonlar kaldırılırsa Flowy'deki hareket de durur.") : @tr("Telefonda animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.")) : SettingsState.system-animations ? @tr("Windows'ta “Animasyonları göster” kapatılırsa hareket Sade düzeyi geçmez.") : @tr("Windows'ta animasyonlar şu an kapalı. Bunu kapatırsan seçtiğin düzey yine de kullanılır.");
                         Toggle {
-                            label: Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
+                            label: Settings.linux ? @tr("Sistem animasyon ayarını izle") : Phone.active ? @tr("Telefonun animasyon ayarını izle") : @tr("Windows animasyon ayarını izle");
                             on: SettingsState.motion-system;
                             toggled(v) => { SettingsState.set-motion-system(v); }
                         }
@@ -1587,13 +1588,13 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.set-global-hotkeys(v); }
                         }
                     }
-                    if SettingsState.shown("startup", 9): Row {
+                    if SettingsState.shown("startup", 9) && (!Settings.linux || SettingsState.startup-supported): Row {
                         sid: "startup";
                         eyebrow: root.eyebrow(9);
-                        label: @tr("Windows ile başlat");
+                        label: Settings.linux ? @tr("Oturum açılınca başlat") : @tr("Windows ile başlat");
                         hint: SettingsState.startup-supported ? @tr("Oturum açıldığında Flowy’yi çalıştır.") : @tr("Yalnız kurulu Windows sürümünde kullanılabilir.");
                         if SettingsState.startup-supported: Toggle {
-                            label: @tr("Windows ile başlat");
+                            label: Settings.linux ? @tr("Oturum açılınca başlat") : @tr("Windows ile başlat");
                             on: SettingsState.startup;
                             toggled(v) => { SettingsState.set-startup(v); }
                         }
@@ -1601,10 +1602,10 @@ export component SettingsPage inherits Rectangle {
                     if SettingsState.shown("media-controls", 9): Row {
                         sid: "media-controls";
                         eyebrow: root.eyebrow(9);
-                        label: @tr("Windows medya denetimleri");
-                        hint: SettingsState.media-controls-supported ? @tr("Windows’un medya panelinde Flowy’yi göster.") : @tr("Bu cihazda kullanılamıyor.");
+                        label: Settings.linux ? @tr("Medya denetimleri") : @tr("Windows medya denetimleri");
+                        hint: Settings.linux && SettingsState.media-controls-supported ? @tr("Flowy’yi sistemin medya panelinde göster.") : SettingsState.media-controls-supported ? @tr("Windows’un medya panelinde Flowy’yi göster.") : @tr("Bu cihazda kullanılamıyor.");
                         if SettingsState.media-controls-supported: Toggle {
-                            label: @tr("Windows medya denetimleri");
+                            label: Settings.linux ? @tr("Medya denetimleri") : @tr("Windows medya denetimleri");
                             on: SettingsState.media-controls;
                             toggled(v) => { SettingsState.set-media-controls(v); }
                         }
@@ -1794,7 +1795,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "output-device";
                         eyebrow: root.eyebrow(3);
                         label: @tr("Çıkış aygıtı");
-                        hint: @tr("Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer.");
+                        hint: Settings.linux ? @tr("Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir.") : @tr("Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer.");
                         if Phone.active && SettingsState.output-options.length > 0: Chip {
                             text: SettingsState.output-options[clamp(SettingsState.output-index, 0, SettingsState.output-options.length - 1)];
                             clicked => { OptionSheet.show("output", @tr("Çıkış aygıtı"), SettingsState.output-options, SettingsState.output-index); }
@@ -2337,7 +2338,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "crash-reports";
                         eyebrow: root.eyebrow(6);
                         label: @tr("Çökme raporlarını gönder");
-                        hint: @tr("Flowy çöker ya da donarsa sürüm, Windows sürümü, hata iletisi ve son günlük satırları geliştiriciye gider. Kullanıcı klasörün ve hesap bilgilerin gönderilmez; bellek dökümleri yalnız bu bilgisayarda kalır.");
+                        hint: Settings.linux ? @tr("Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır.") : @tr("Flowy çöker ya da donarsa sürüm, Windows sürümü, hata iletisi ve son günlük satırları geliştiriciye gider. Kullanıcı klasörün ve hesap bilgilerin gönderilmez; bellek dökümleri yalnız bu bilgisayarda kalır.");
                         Chip {
                             text: @tr("Sor");
                             selected: SettingsState.crash-reports == 0;
@@ -2430,11 +2431,11 @@ export component SettingsPage inherits Rectangle {
                         spacing: Theme.sp-8;
                         alignment: start;
                         PillButton {
-                            text: @tr("Şimdi kur ve yeniden başlat");
+                            text: UpdateState.appimage ? @tr("Sürüm sayfasını aç") : @tr("Şimdi kur ve yeniden başlat");
                             primary: true;
-                            clicked => { UpdateState.install-now(); }
+                            clicked => { if UpdateState.appimage { UpdateState.open-release(); } else { UpdateState.install-now(); } }
                         }
-                        if !UpdateState.on-exit: PillButton {
+                        if !UpdateState.on-exit && !UpdateState.appimage: PillButton {
                             text: @tr("Kapatınca kur");
                             clicked => { UpdateState.install-on-exit(); }
                         }
@@ -2445,7 +2446,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "transfer-settings";
                         eyebrow: root.eyebrow(8);
                         label: @tr("Ayarları taşı");
-                        hint: @tr("Görünüm, hareket, ses, gizlilik, oyun modu, önbellek ve tepsi tercihlerini JSON dosyasına kaydet veya yükle. Yüklerken dosyada olmayan tercihler varsayılana döner; otomatik güncelleme ayarı değişmez.");
+                        hint: Settings.linux ? @tr("Tercihlerini JSON dosyasına kaydet veya yükle.") : @tr("Görünüm, hareket, ses, gizlilik, oyun modu, önbellek ve tepsi tercihlerini JSON dosyasına kaydet veya yükle. Yüklerken dosyada olmayan tercihler varsayılana döner; otomatik güncelleme ayarı değişmez.");
                         PillButton {
                             text: @tr("Dışa aktar");
                             clicked => { SettingsState.transfer-settings(true); }

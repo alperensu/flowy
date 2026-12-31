@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{media_card, track_card};
 use crate::CardItem;
-use crate::i18n::mark;
+use crate::i18n::{mark, t};
 
 /// Raf başına en çok bu kadar kart (yatay kaydırma, bellek sınırı).
 pub const SHELF_LIMIT: usize = 20;
@@ -49,6 +49,32 @@ pub const SHELF_MIXES: &str = mark("Sana özel karışımlar");
 /// Hesap raflarının sağlayıcıdan (`YtMusic::personal_home`) gelen adları; çeviri için burada.
 pub const SHELF_ACCOUNT_LIKED: &str = mark("Beğendiğin şarkılar");
 pub const SHELF_ACCOUNT_LISTS: &str = mark("Kütüphanendeki listeler");
+
+/// Ülke rafları: ülke adının hâl eki yalnız Türkçede kurulur, öteki diller ülke adı geçmeyen
+/// karşılığı kullanır.
+const SHELF_POPULAR: &str = mark("Ülkende popüler");
+const SHELF_TOP: &str = mark("Ülkende en çok dinlenenler");
+const SHELF_TRENDING: &str = mark("Ülkende yükselenler");
+/// Ülke listelerinin sağlayıcıdan gelen öteki adları; çeviri için burada.
+const _: [&str; 2] = [mark("Popüler listeler"), mark("Popüler sanatçılar")];
+
+/// Rafın seçili dildeki başlığı. Türkçede ülkenin adı korunur.
+pub fn shelf_title(title: &str) -> &str {
+    if crate::i18n::active() == "tr" {
+        return title;
+    }
+    t(shelf_source(title))
+}
+
+/// Ülke adı geçen başlığın çevrilebilir karşılığı; öteki başlıklar aynen kalır.
+fn shelf_source(title: &str) -> &str {
+    match flowy_ytmusic::region::without_place(title) {
+        Some("popüler") => SHELF_POPULAR,
+        Some("en çok dinlenenler") => SHELF_TOP,
+        Some("yükselenler") => SHELF_TRENDING,
+        _ => title,
+    }
+}
 
 /// İlk açılış seçicisindeki türler (arama sorgusu olarak da kullanılır).
 pub const GENRES: [&str; 12] = [
@@ -1042,6 +1068,16 @@ mod tests {
         SeedArtist {
             id: id.into(),
             name: name.into(),
+        }
+    }
+
+    #[test]
+    fn ulke_raflari_cevrilebilir_basliga_doner() {
+        assert_eq!(shelf_source("Almanya'da popüler"), SHELF_POPULAR);
+        assert_eq!(shelf_source("ABD'de en çok dinlenenler"), SHELF_TOP);
+        assert_eq!(shelf_source("Ülkende yükselenler"), SHELF_TRENDING);
+        for title in ["Popüler listeler", SHELF_NEW, "Benim popüler"] {
+            assert_eq!(shelf_source(title), title);
         }
     }
 

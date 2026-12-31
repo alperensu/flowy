@@ -105,7 +105,8 @@ component Line inherits Text {
 export component MiniPlayer inherits Window {
     title: @tr("Flowy · Mini oynatıcı");
     // İlk gösterimden itibaren üstte (winit çağrısı pencere kurulmadan önce işe yaramıyordu).
-    always-on-top: true;
+    in property <bool> desktop-top: true;
+    always-on-top: root.desktop-top;
     no-frame: true;
     background: root.colors.ground;
     default-font-family: Theme.font-text;

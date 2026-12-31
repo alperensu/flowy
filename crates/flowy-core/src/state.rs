@@ -477,6 +477,11 @@ pub enum CoreEvent {
         added: bool,
     },
     NowPlaying(NowPlaying),
+    /// The engine acknowledged an explicit seek on the current stream.
+    #[cfg(target_os = "linux")]
+    Seeked {
+        ms: u64,
+    },
     Position {
         ms: u64,
         duration_ms: Option<u64>,

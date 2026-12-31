@@ -1649,6 +1649,21 @@ fn meta() -> Option<Meta> {
     m
 }
 
+#[cfg(target_os = "linux")]
+pub fn open_file(path: &std::path::Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    if !matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "csv" | "tsv" | "txt" | "xml" | "m3u" | "m3u8" | "zip" | "json" | "flowy-share"
+    ) {
+        return false;
+    }
+    with_ctl(|ctl| ctl.open_external(path.to_path_buf()));
+    true
+}
+
 /// Bağlantıyı (varsa) doldurup aktarma penceresini açar.
 pub fn show(url: &str) {
     show_input(ImportInput::from_text(url));

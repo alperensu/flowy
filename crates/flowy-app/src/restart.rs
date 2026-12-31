@@ -36,6 +36,11 @@ where
 {
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
+        #[cfg(target_os = "linux")]
+        if a.as_ref() == "--open" {
+            it.next();
+            continue;
+        }
         if a.as_ref() == RESTART_FLAG {
             return it.next().and_then(|v| v.as_ref().parse().ok());
         }
@@ -53,6 +58,15 @@ where
     let mut out = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
+        #[cfg(target_os = "linux")]
+        if a.as_ref() == "--open" {
+            it.next();
+            continue;
+        }
+        #[cfg(target_os = "linux")]
+        if !a.as_ref().starts_with('-') && !a.as_ref().chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
         if a.as_ref() == RESTART_FLAG {
             it.next();
             continue;
@@ -155,6 +169,12 @@ impl RestartGate {
 /// Yeni süreci çalıştırılabilir dosyanın klasörü çalışma klasörü olacak biçimde açar
 /// (NSIS kurulumunda `%LOCALAPPDATA%\Flowy`).
 pub fn spawn(exe: &std::path::Path, args: Vec<String>) -> std::io::Result<std::process::Child> {
+    #[cfg(target_os = "linux")]
+    let appimage = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute());
+    #[cfg(target_os = "linux")]
+    let exe = appimage.as_deref().unwrap_or(exe);
     let mut cmd = std::process::Command::new(exe);
     cmd.args(args);
     if let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) {

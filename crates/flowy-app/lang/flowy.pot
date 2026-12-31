@@ -823,7 +823,7 @@ msgstr ""
 msgid "Bağlantı"
 msgstr ""
 
-#: crates/flowy-app/src/headphones.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/update.rs
 msgid "Bağlantı açılamadı."
 msgstr ""
 
@@ -953,6 +953,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Başka kayıtlar aranıyor…"
+msgstr ""
+
+#: crates/flowy-app/src/linux/startup.rs
+msgid "Başlangıç ayarı değiştirilemedi"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
@@ -2329,7 +2333,7 @@ msgstr ""
 msgid "Dosya izin verilen boyutu aşıyor (en fazla {limit} bayt)"
 msgstr ""
 
-#: crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
+#: crates/flowy-app/src/linux/instance.rs crates/flowy-app/src/pages/import_files.rs crates/flowy-app/src/pages/share_file.rs
 msgid "Dosya okunamadı."
 msgstr ""
 
@@ -2957,6 +2961,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/setup/frame.slint
 msgid "Flowy’yi aç"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Flowy’yi sistemin medya panelinde göster."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -4941,6 +4949,10 @@ msgstr ""
 msgid "M3U çalma listesi"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Medya denetimleri"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Menüler ve pencereler"
 msgstr ""
@@ -5289,6 +5301,14 @@ msgstr ""
 msgid "Oturum açıldığında Flowy’yi çalıştır."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılınca başlat"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Oturum açılışı, tepsi ve medya denetimleri."
+msgstr ""
+
 #: crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapandı, ancak Google hesabındaki erişim kaldırılamadı."
 msgstr ""
@@ -5301,7 +5321,7 @@ msgstr ""
 msgid "Oturum kapandı. Önbellek temizlenemedi."
 msgstr ""
 
-#: crates/flowy-app/src/pages/account_library.rs
+#: crates/flowy-app/src/connections.rs crates/flowy-app/src/pages/account_library.rs
 msgid "Oturum kapatılamadı. Tekrar dene."
 msgstr ""
 
@@ -5535,6 +5555,14 @@ msgstr ""
 
 #: crates/flowy-app/ui/setup/frame.slint crates/flowy-app/ui/setup/options.slint crates/flowy-app/ui/setup/state.slint
 msgid "Plakçı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/artist.slint
@@ -6035,6 +6063,10 @@ msgstr ""
 msgid "Seçili aygıt kullanılamadığında Windows varsayılan çıkışa geçer."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçili aygıt kullanılamadığında varsayılan çıkışa geçilir."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Seçili etiketlerin hepsine sahip şarkı yok."
 msgstr ""
@@ -6145,6 +6177,14 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sistem"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyon ayarını izle"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sistem animasyonları kapalıysa Flowy’de de hareket durur."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
@@ -6549,6 +6589,10 @@ msgstr ""
 msgid "Sürüm notları"
 msgstr ""
 
+#: crates/flowy-app/ui/components/update_banner.slint crates/flowy-app/ui/pages/settings.slint
+msgid "Sürüm sayfasını aç"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Sürüm ve lisans."
 msgstr ""
@@ -6921,6 +6965,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/pages/search.slint crates/flowy-app/ui/pages/settings.slint
 msgid "Temizle"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Tercihlerini JSON dosyasına kaydet veya yükle."
 msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
@@ -7365,6 +7413,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/components/update_banner.slint
 msgid "Yeni sürüm hazır"
+msgstr ""
+
+#: crates/flowy-app/ui/components/update_banner.slint
+msgid "Yeni sürüm var"
 msgstr ""
 
 #: crates/flowy-app/src/android_update.rs
@@ -8781,6 +8833,10 @@ msgstr ""
 msgid "Çökme raporlarını gönder"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Çökme ve donma raporlarında sürüm, hata iletisi ve son günlük satırları yer alır."
+msgstr ""
+
 #: crates/flowy-app/ui/setup/options.slint
 msgid "Çıkan QR kodunu bu telefonla okut."
 msgstr ""
@@ -8963,6 +9019,18 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

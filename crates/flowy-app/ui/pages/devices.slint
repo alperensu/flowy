@@ -1,4 +1,4 @@
-import { Theme, Motion, Phone, Animations } from "../theme.slint";
+import { Theme, Motion, Phone, Animations, Settings } from "../theme.slint";
 import { Pages, SettingsState } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
 import { TypingGuard, KeyFocus } from "../components/focus.slint";
@@ -1118,7 +1118,7 @@ export component DevicesSection inherits VerticalLayout {
         color: DevicesState.share-notice-error ? Theme.danger : Theme.text-2;
         wrap: word-wrap;
     }
-    if DevicesState.share-on && SettingsState.shown("lan-share", 14): Text {
+    if !Settings.linux && DevicesState.share-on && SettingsState.shown("lan-share", 14): Text {
         text: @tr("Windows ilk açılışta ağ erişimi için izin isteyebilir; “Özel ağlar”a izin vermen yeterli. Flowy güvenlik duvarı kuralı eklemez.");
         font-size: Theme.fs-12;
         color: Theme.text-2;

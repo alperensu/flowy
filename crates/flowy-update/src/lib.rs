@@ -127,6 +127,24 @@ impl Updater {
         )
     }
 
+    /// AppImage yalnız sürüm bilgisini okur. Kurulum durumu ve imza anahtarı gerekmez.
+    #[cfg(target_os = "linux")]
+    pub fn appimage(current_version: &str) -> Result<Self> {
+        Self::with_config_kind(
+            current_version,
+            PathBuf::new(),
+            Endpoints::github(),
+            Vec::new(),
+            InstallKind::Portable,
+        )
+    }
+
+    /// AppImage için yeni sürüm var mı diye bakar; hiçbir şey indirmez, diske yazmaz.
+    #[cfg(target_os = "linux")]
+    pub fn check_appimage(&self) -> Result<CheckOutcome> {
+        self.check_remote()
+    }
+
     /// How the running app was deployed. For [`InstallKind::Portable`] the UI
     /// shows new versions as plain text and offers no download/install.
     ///
@@ -317,6 +335,23 @@ impl Updater {
         })
     }
 
+    fn evaluate_release(&self, release: &GithubRelease) -> Result<CheckOutcome> {
+        #[cfg(target_os = "linux")]
+        if self.public_keys.is_empty() && self.install_kind == InstallKind::Portable {
+            if release.draft || release.prerelease {
+                return Ok(CheckOutcome::UpToDate { latest: None });
+            }
+            let version = release::parse_tag(&release.tag_name)?;
+            if version.pre.is_empty() && version > self.current {
+                return Ok(CheckOutcome::NotYetAvailable { version });
+            }
+            return Ok(CheckOutcome::UpToDate {
+                latest: Some(version),
+            });
+        }
+        evaluate(release, &self.current)
+    }
+
     fn check_remote(&self) -> Result<CheckOutcome> {
         let url = self.endpoints.parse_checked(&self.endpoints.api_url)?;
         let cached_etag = self
@@ -340,7 +375,7 @@ impl Updater {
         if status == StatusCode::NOT_MODIFIED {
             let guard = self.cache.lock().unwrap_or_else(|p| p.into_inner());
             return match guard.as_ref() {
-                Some(c) => evaluate(&c.release, &self.current),
+                Some(c) => self.evaluate_release(&c.release),
                 None => Err(UpdateError::InvalidMetadata(
                     "önbellek olmadan 304 yanıtı".to_owned(),
                 )),
@@ -384,7 +419,7 @@ impl Updater {
         }
         let release: GithubRelease = serde_json::from_slice(&body)
             .map_err(|e| UpdateError::InvalidMetadata(short(e.to_string())))?;
-        let outcome = evaluate(&release, &self.current)?;
+        let outcome = self.evaluate_release(&release)?;
         *self.cache.lock().unwrap_or_else(|p| p.into_inner()) =
             etag.map(|etag| ReleaseCache { etag, release });
         Ok(outcome)

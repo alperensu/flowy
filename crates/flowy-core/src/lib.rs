@@ -11,6 +11,8 @@ mod downloads;
 mod listen;
 mod lists;
 mod local;
+#[cfg(target_os = "linux")]
+pub use local::external_track;
 pub mod lyrics_cache;
 mod media;
 pub mod network;
