@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Kurulum
         run: |
-          sudo apt-get update
+          sudo timeout 300 apt-get update || sudo timeout 300 apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends xvfb x11-utils x11-xserver-utils xdotool wmctrl imagemagick dbus-x11 at-spi2-core playerctl gnome-keyring libsecret-tools libfuse2 libgl1-mesa-dri libegl1 fonts-noto-core fonts-noto-cjk pulseaudio ffmpeg
           if [ "$MASA" = kde ]; then sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends plasma-desktop plasma-workspace kwin-x11 breeze breeze-icon-theme
           else sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gnome-shell gnome-session gnome-shell-extension-appindicator yaru-theme-icon yaru-theme-gnome-shell adwaita-icon-theme; fi

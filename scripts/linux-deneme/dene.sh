@@ -37,10 +37,27 @@ playerctl -l; playerctl metadata; playerctl status; playerctl position
 playerctl pause; sleep 1; sonuc calarken-islemci "$(top -b -n 2 -d 6 -p $P | tail -1)"; sonuc duraklat "$(playerctl status)"; playerctl position 30; sleep 1; sonuc konum "$(playerctl position)"; playerctl play; sleep 2; sonuc cal "$(playerctl status) $(playerctl position)"
 xdotool windowactivate --sync "$W" key ctrl+f; sleep 2; xdotool type "tarkan"; sleep 6; kare arama
 xdotool windowsize "$W" 700 700; sleep 2; kare dar; xdotool windowsize "$W" 1280 800; sleep 1
-xdotool windowquit "$W"; sleep 4; kare kapat
-kill -0 $P 2>/dev/null && sonuc kapaninca "tepside çalışıyor" || sonuc kapaninca cikti
+# Pencerenin X düğmesi: yöneticiye kapatma isteği (öldürme değil). Ölü süreç "Z" sayılmaz.
+yasiyor() { s=$(ps -o stat= -p $P 2>/dev/null); [ -n "$s" ] && [ "${s#Z}" = "$s" ]; }
+gorunen() { xprop -id "$W" WM_STATE 2>/dev/null | grep -oE "Normal|Iconic|Withdrawn" | head -1; }
+kapat() { xdotool windowactivate --sync "$W"; wmctrl -i -c "$W" || echo "wmctrl kapatamadı"; }
+ac() { "$F" >> "$C/flowy.txt" 2>&1 & P=$!; W=; for i in $(seq 40); do W=$(xdotool search --onlyvisible --name Flowy 2>/dev/null | tail -1); [ -n "$W" ] && break; sleep 1; done; sleep 6; }
+kapat; for i in $(seq 15); do yasiyor || break; sleep 1; done; kare kapat
+yasiyor && sonuc kapat-ayarsiz "HÂLÂ ÇALIŞIYOR" || sonuc kapat-ayarsiz "çıktı (${i}s)"
+python3 - "$HOME/.local/share/flowy" <<'PY'
+import glob, sqlite3, sys
+for f in glob.glob(sys.argv[1] + "/**/*.db", recursive=True) + glob.glob(sys.argv[1] + "/**/*.sqlite*", recursive=True):
+    try:
+        c = sqlite3.connect(f)
+        c.execute("insert or replace into settings(key,value) values('ui.close_to_tray','true')")
+        c.commit(); print("ayar yazıldı", f)
+    except sqlite3.Error as e: print("atlandı", f, e)
+PY
+ac; sonuc yeniden-pencere "${W:-YOK}"; kare tepsi-once
+kapat; sleep 4; kare tepside
+yasiyor && sonuc kapat-tepsi "çalışıyor, pencere: $(gorunen)" || sonuc kapat-tepsi "ÇIKTI"
 timeout 20 "$F"; sonuc ikinci-acilis $?; sleep 4; kare yeniden
-sonuc geri-geldi "$(xdotool search --onlyvisible --name Flowy | wc -l) pencere"
+sonuc geri-geldi "pencere: $(gorunen)"
 ls -la "$HOME/.local/share/flowy" "$HOME/.config/autostart" 2>/dev/null; stat -c '%a %n' "$HOME/.local/share/flowy"
 ps -o pid,rss,pcpu,cmd -C flowy-app; ps aux | grep -i flowy | grep -v grep | head -5
 echo "--- flowy çıktısı"; tail -40 "$C/flowy.txt"; pkill -f Flowy.AppImage; sleep 1; exit 0
