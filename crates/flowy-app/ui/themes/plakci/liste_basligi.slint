@@ -9,7 +9,7 @@ import { Plak, Tus } from "parcalar.slint";
 import { Plakci } from "durum.slint";
 
 // İndir: iniyorsa simgenin yerinde ilerleme halkası vardır.
-component IndirDugme inherits IconButton {
+export component IndirDugme inherits IconButton {
     property <bool> iniyor: DetailState.dl-state == 1;
     size: Phone.active ? 48px : 44px;
     icon-size: 22px;
@@ -32,7 +32,7 @@ component IndirDugme inherits IconButton {
     }
 }
 
-component SabitleDugme inherits IconButton {
+export component SabitleDugme inherits IconButton {
     size: Phone.active ? 48px : 44px;
     icon-size: 22px;
     icon: DetailState.pinned ? @image-url("../../icons/pin-fill.svg") : @image-url("../../icons/pin.svg");
@@ -41,7 +41,7 @@ component SabitleDugme inherits IconButton {
     clicked => { DetailState.toggle-pin(); }
 }
 
-component ZevkNotu inherits HorizontalLayout {
+export component ZevkNotu inherits HorizontalLayout {
     spacing: 6px;
     alignment: start;
     accessible-role: text;

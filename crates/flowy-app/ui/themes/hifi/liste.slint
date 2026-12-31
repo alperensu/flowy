@@ -1,0 +1,126 @@
+import { Theme, Phone } from "../../theme.slint";
+import { DetailState, AppState, Page } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { IndirDugme, SabitleDugme, ZevkNotu } from "../plakci/liste_basligi.slint";
+import { Tus, Simge, Hifi } from "parcalar.slint";
+
+export component Baslik inherits Rectangle {
+    in property <bool> compact;
+    in property <length> page-w: root.width;
+    in property <length> page-h;
+    in property <bool> has-actions: DetailState.kind != "locallib" || DetailState.tracks.length > 0;
+    in property <bool> has-chips;
+    in property <bool> playing: DetailState.source-active && AppState.now.playing;
+    in property <bool> can-play: DetailState.tracks.length > 0 || DetailState.source-active;
+    in property <length> chips-h;
+    out property <length> title-end: bilgi.y + bilgi.height;
+    out property <length> play-end: eylemler.y + eylemler.height;
+    out property <length> play-edge: root.absolute-position.y + root.play-end;
+    out property <length> chips-y: root.play-end + 8px;
+    property <bool> tel: Phone.active;
+    property <bool> yatay: root.tel && root.page-w > root.page-h;
+    property <length> kenar: root.tel ? 14px : 0px;
+    property <length> ust: root.tel ? 62px : 8px;
+    property <length> kare: root.tel ? (root.yatay ? 82px : 116px) : 0px;
+    property <bool> ihrac: AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost" && !root.tel;
+    property <bool> fazla: DetailState.local || DetailState.account-edit || DetailState.kind == "automatic";
+    property <bool> dar: root.width < 780px || root.tel;
+    height: root.chips-y + (root.has-chips ? root.chips-h : 0px);
+    if root.tel: Rectangle {
+        x: root.kenar;
+        y: root.ust;
+        width: root.kare;
+        height: self.width;
+        background: Theme.screen-bg;
+        border-radius: Theme.r-cover-l;
+        if DetailState.has-art: Image { width: 100%; height: 100%; source: DetailState.art; image-fit: cover; }
+        if !DetailState.has-art: Image {
+            width: 38px;
+            height: 38px;
+            source: @image-url("../../icons/music-2.svg");
+            colorize: Theme.screen-text;
+        }
+    }
+    bilgi := VerticalLayout {
+        x: root.kenar + (root.tel ? root.kare + 14px : 0px);
+        y: root.ust;
+        width: root.width - self.x - root.kenar - (root.dar ? 0px : min(root.width * 0.58, 530px));
+        height: max(root.kare, self.preferred-height);
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: DetailState.title;
+            font-size: root.tel ? Theme.fs-28 : Theme.fs-24;
+            font-weight: Theme.w-strong;
+            color: Theme.text;
+            overflow: elide;
+        }
+        if DetailState.subtitle != "": Text {
+            property <bool> link: DetailState.artist-id != "" && DetailState.kind == "album";
+            text: DetailState.subtitle;
+            font-size: Theme.fs-15;
+            color: self.link ? Theme.accent-text : Theme.text-2;
+            overflow: elide;
+            accessible-role: button;
+            accessible-enabled: self.link;
+            accessible-label: self.text;
+            accessible-action-default => { if self.link { AppState.navigate(Page.artist, DetailState.artist-id); } }
+            TouchArea { enabled: parent.link; mouse-cursor: pointer; clicked => { AppState.navigate(Page.artist, DetailState.artist-id); } }
+            KeyFocus { enabled: parent.link; activate => { AppState.navigate(Page.artist, DetailState.artist-id); } }
+        }
+        Text {
+            text: DetailState.eyebrow + (DetailState.eyebrow != "" && DetailState.meta != "" ? " · " : "") + DetailState.meta;
+            font-size: Theme.fs-13;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if DetailState.automatic-status != "": Text { text: DetailState.automatic-status; font-size: Theme.fs-13; color: Theme.text-2; wrap: word-wrap; }
+        if DetailState.taste-off: ZevkNotu { }
+    }
+    eylemler := Flickable {
+        x: root.dar ? root.kenar : bilgi.x + bilgi.width + 8px;
+        y: root.dar ? root.title-end + 8px : root.ust;
+        width: root.width - self.x - root.kenar;
+        height: root.has-actions ? Hifi.tus + 4px : 0px;
+        visible: root.has-actions;
+        content-width: max(self.width, tuslar.preferred-width);
+        content-height: self.height;
+        tuslar := HorizontalLayout {
+            x: 0;
+            width: max(parent.width, self.preferred-width);
+            spacing: 5px;
+            alignment: end;
+            if DetailState.resume-label != "": Tus { text: DetailState.resume-label; clicked => { DetailState.resume(); } }
+            Tus {
+                text: root.playing ? @tr("Duraklat") : DetailState.source-active ? @tr("Devam et") : @tr("Çal");
+                strong: true;
+                icon: root.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                enabled: root.can-play;
+                clicked => { DetailState.play-all(); }
+            }
+            Simge {
+                icon: @image-url("../../icons/shuffle.svg");
+                label: @tr("Karıştırarak çal");
+                enabled: DetailState.tracks.length > 1;
+                clicked => { DetailState.shuffle-all(); }
+            }
+            if DetailState.dl-visible: IndirDugme { }
+            if DetailState.can-radio: Simge {
+                icon: @image-url("../../icons/radio.svg");
+                label: @tr("Sanatçı radyosu");
+                clicked => { DetailState.radio(); }
+            }
+            if DetailState.can-pin: SabitleDugme { tip: self.label; }
+            if root.ihrac: Simge {
+                icon: @image-url("../../icons/share-2.svg");
+                label: @tr("Çalma listesini dışa aktar");
+                clicked => { DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+            }
+            if !root.tel && root.fazla: Simge {
+                icon: @image-url("../../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+            }
+        }
+    }
+}

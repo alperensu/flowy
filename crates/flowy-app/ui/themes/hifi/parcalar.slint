@@ -8,6 +8,9 @@ export global Hifi {
     in-out property <bool> logo;
     in-out property <bool> araclar;
     in-out property <bool> secici;
+    in-out property <bool> kapak;
+    in-out property <int> sekme;
+    in-out property <bool> detay;
     in-out property <int> raf;
     in-out property <int> ilk;
     out property <length> tus: Phone.active ? 48px : Settings.text-scale >= 1.2 ? 46px : 42px;
@@ -23,6 +26,9 @@ export global Hifi {
     }
     public function sifirla() {
         self.kapat();
+        self.kapak = false;
+        self.sekme = 0;
+        self.detay = false;
         self.raf = 0;
         self.ilk = 0;
         self.bantlar = [];
