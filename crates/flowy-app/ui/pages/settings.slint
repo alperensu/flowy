@@ -676,14 +676,16 @@ export component SettingsPage inherits Rectangle {
     }
     init => { SettingsState.phone-section = -1; }
 
-    // Arama sonucu görünür alanın dışında kaldıysa sonuçların başına kaydırılır.
+    // Arama sonucu görünür alanın dışında kaldıysa arama kutusu üste gelecek kadar kaydırılır:
+    // kutu ekrandan çıkarsa odak düşer ve ilk harften sonrası yazılmaz.
     property <string> first-hit: SettingsState.first-hit;
     changed first-hit => {
         if root.searching && root.first-hit != "" {
             // Sonuç başlığı + ilk satırın kabaca yüksekliği.
             let top = content.absolute-position.y - col.absolute-position.y;
-            if top < -fl.content-y || top + 120px > fl.height - fl.content-y {
-                fl.content-y = -max(0px, min(top - Theme.sp-16, col.preferred-height - fl.height));
+            let field = top - Theme.sp-16 - (Phone.active ? 48px : 40px);
+            if field < -fl.content-y || top + 120px > fl.height - fl.content-y {
+                fl.content-y = -max(0px, min(field - Theme.sp-16, col.preferred-height - fl.height));
             }
         }
     }
@@ -1035,7 +1037,7 @@ export component SettingsPage inherits Rectangle {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
-                        hint: @tr("Koyu, açık veya Windows uygulama temasını izle.");
+                        hint: @tr("Koyu, açık veya sistemin temasını izle.");
                         for item[i] in [@tr("Koyu"), @tr("Açık"), @tr("Sistem")]: Chip {
                             text: item;
                             selected: SettingsState.theme-mode == i;

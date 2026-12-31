@@ -657,19 +657,42 @@ export component YatikRaf inherits Rectangle {
                     y: 0;
                     width: parent.width - self.x - (satir.caliyor ? 0px : 8px + s.pay * (ta.has-hover ? 0.4 : 1));
                     height: 44px;
-                    border-radius: Theme.r-cover-s;
-                    background: s.tur == 1 ? #0b6e70 : s.zemin;
-                    border-width: satir.acik ? 2px : 0px;
+                    border-radius: Theme.kind == 2 ? Theme.r-row : Theme.r-cover-s;
+                    background: Theme.kind == 2 ? (ta.has-hover || satir.acik ? Theme.hover : transparent) : s.tur == 1 ? #0b6e70 : s.zemin;
+                    border-width: satir.acik && Theme.kind != 2 ? 2px : 0px;
                     border-color: Theme.accent;
                     opacity: satir.tasinan ? 0.4
                         : Drag.active && !satir.kabul && !(satir.sirali && Drag.kind == "sidebar") ? 0.3
                         : s.soluk ? 0.45 : 1;
                     animate width { duration: Motion.hover-in; easing: Motion.ease; }
-                    property <color> murekkep: s.tur == 1 ? #ffffff : s.murekkep;
+                    property <color> murekkep: Theme.kind == 2 ? (satir.caliyor ? Theme.accent-label : Theme.text) : s.tur == 1 ? #ffffff : s.murekkep;
                     HorizontalLayout {
-                        padding-left: 12px;
+                        padding-left: Theme.kind == 2 ? 4px : 12px;
                         padding-right: satir.caliyor ? 16px : 10px;
-                        spacing: 8px;
+                        spacing: Theme.kind == 2 ? 12px : 8px;
+                        // Sinema'da sırt rengi yok: satırı kapağı tanıtır.
+                        if Theme.kind == 2: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 36px;
+                                height: 36px;
+                                border-radius: satir.it.kind == "artist" ? 18px : Theme.r-cover-s;
+                                clip: true;
+                                background: Theme.glass-fill;
+                                if satir.art.width == 0 || s.tur == 1: Image {
+                                    width: 18px;
+                                    height: 18px;
+                                    source: s.tur == 1 ? @image-url("../../icons/folder.svg") : satir.it.kind == "liked" ? @image-url("../../icons/heart-fill.svg") : satir.it.kind == "artist" ? @image-url("../../icons/user-round.svg") : @image-url("../../icons/music-2.svg");
+                                    colorize: Theme.text-2;
+                                }
+                                if s.tur != 1: Image {
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: cover;
+                                    source: satir.art;
+                                }
+                            }
+                        }
                         Text {
                             horizontal-stretch: 1;
                             text: s.ad;
@@ -690,7 +713,7 @@ export component YatikRaf inherits Rectangle {
                             }
                         }
                     }
-                    if satir.caliyor: Rectangle {
+                    if satir.caliyor && Theme.kind != 2: Rectangle {
                         x: parent.width - 8px;
                         width: 8px;
                         background: Theme.accent;

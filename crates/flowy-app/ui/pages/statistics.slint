@@ -142,7 +142,8 @@ export component StatisticsPage inherits Rectangle {
     changed pick-seq => {
         if OptionSheet.pick-owner == "stats-range" { StatisticsState.range-selected(OptionSheet.pick-index); }
     }
-    background: Theme.glass-fill;
+    // Sinema'da kartı kabuk çizer.
+    background: Theme.kind == 2 && !Phone.active ? transparent : Theme.glass-fill;
     border-radius: Theme.r-panel;
     clip: true;
     VerticalLayout {

@@ -4370,8 +4370,8 @@ msgid "Koyu"
 msgstr "Тёмная"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Koyu, açık veya Windows uygulama temasını izle."
-msgstr "Следовать тёмной, светлой теме или теме приложений Windows."
+msgid "Koyu, açık veya sistemin temasını izle."
+msgstr "Тёмная, светлая или как в системе."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kulaklık crossfeed"

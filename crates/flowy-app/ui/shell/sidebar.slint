@@ -145,7 +145,7 @@ component LibraryRowBody inherits Rectangle {
     art := Rectangle {
         // Dar rayda kapak sağa yaslanır: soldaki etkin çubuğa yer kalır.
         // Klasik: kapaklar gezinme simgeleriyle aynı sol çizgide (kenardan 24 px).
-        x: root.compact ? (Theme.kind == 0 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
+        x: root.compact ? (Theme.kind == 0 || Theme.kind == 2 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
         animate x { duration: Motion.sidebar; easing: Motion.spring; }
         width: root.thumb;
         height: root.thumb;

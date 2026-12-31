@@ -23,10 +23,13 @@ export component Ray inherits Rectangle {
     if !root.acik: VerticalLayout {
         padding: 10px;
         spacing: 8px;
-        Simge {
-            icon: @image-url("../../icons/panel-right.svg");
-            label: @tr("Kitaplığı aç");
-            clicked => { Sinema.ray = true; AppState.restore-focus(); }
+        HorizontalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/panel-right.svg");
+                label: @tr("Kitaplığı aç");
+                clicked => { Sinema.ray = true; AppState.restore-focus(); }
+            }
         }
         lv := ListView {
             vertical-stretch: 1;

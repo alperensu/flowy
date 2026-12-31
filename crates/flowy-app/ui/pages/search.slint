@@ -460,7 +460,7 @@ export component SearchPage inherits Rectangle {
                             spacing: 8px;
                             SectionTitle { text: @tr("En iyi sonuç"); }
                             Rectangle {
-                                height: 196px;
+                                height: Theme.kind == 0 ? 196px : 206px;
                                 border-radius: Theme.r-card;
                                 background: Theme.hover;
                                 if root.top-card: VerticalLayout {
@@ -473,6 +473,7 @@ export component SearchPage inherits Rectangle {
                                     }
                                     Text { text: root.top-item.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: root.top-item.kind == "artist" ? @tr("Sanatçı") : root.top-item.subtitle; color: Theme.text-2; overflow: elide; }
+                                    if Theme.kind != 0: Rectangle { height: 6px; }
                                     PillButton {
                                         text: @tr("Aç");
                                         changed pressed => { if self.pressed { SearchState.touched = true; } }
@@ -485,6 +486,7 @@ export component SearchPage inherits Rectangle {
                                     Image { source: SearchState.tracks[0].art; width: 90px; height: 90px; image-fit: cover; }
                                     Text { text: SearchState.tracks[0].title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: SearchState.tracks[0].artist; color: Theme.text-2; overflow: elide; }
+                                    if Theme.kind != 0: Rectangle { height: 6px; }
                                     PillButton {
                                         text: @tr("Çal");
                                         changed pressed => { if self.pressed { SearchState.touched = true; } }

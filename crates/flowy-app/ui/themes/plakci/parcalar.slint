@@ -194,7 +194,7 @@ export component PlakCip inherits Rectangle {
     callback clicked;
     height: Phone.active ? 36px : 32px;
     min-width: ic.preferred-width;
-    border-radius: Theme.r-chip;
+    border-radius: Theme.chip-radius(self.height);
     background: root.selected ? Theme.accent : ta.pressed ? root.yazi.with-alpha(0.14) : ta.has-hover ? root.yazi.with-alpha(0.08) : transparent;
     border-width: root.cerceve && !root.selected ? (root.vurgulu ? 2px : 1px) : 0px;
     border-color: root.vurgulu ? Theme.accent : root.cizgi;

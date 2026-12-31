@@ -4352,7 +4352,7 @@ msgid "Koyu"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Koyu, açık veya Windows uygulama temasını izle."
+msgid "Koyu, açık veya sistemin temasını izle."
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

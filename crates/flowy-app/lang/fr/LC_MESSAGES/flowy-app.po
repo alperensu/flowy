@@ -4354,8 +4354,8 @@ msgid "Koyu"
 msgstr "Sombre"
 
 #: crates/flowy-app/ui/pages/settings.slint
-msgid "Koyu, açık veya Windows uygulama temasını izle."
-msgstr "Suivre le thème sombre, clair ou celui de Windows."
+msgid "Koyu, açık veya sistemin temasını izle."
+msgstr "Sombre, clair ou selon le thème du système."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Kulaklık crossfeed"

@@ -6,15 +6,17 @@ import { Page, AppState } from "../state.slint";
 // başlangıç konumuna döner.
 export component PageSlot inherits Rectangle {
     in property <bool> active;
+    // Yuvanın dinlenme yeri (Sinema: sayfa kartın içinde durur).
+    in property <length> ust: 0px;
 
     opacity: 0;
-    y: Settings.transition-style != 0 ? 0px : AppState.nav-back ? 12px : -12px;
+    y: root.ust + (Settings.transition-style != 0 ? 0px : AppState.nav-back ? 12px : -12px);
     visible: self.opacity > 0.001;
 
     states [
         shown when root.active: {
             opacity: 1;
-            y: 0px;
+            y: root.ust;
             in {
                 animate opacity { duration: Motion.pages; easing: Motion.enter; }
                 animate y { duration: Motion.pages; easing: Motion.spring; }

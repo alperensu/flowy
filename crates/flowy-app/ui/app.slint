@@ -198,6 +198,8 @@ export component AppWindow inherits Window {
     property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2;
     changed plakci-temasi => { if !self.plakci-temasi { Plakci.seritleri-temizle(); } }
     property <bool> sinema-theme: Theme.kind == 2;
+    // Sinema'da sayfalar yuvarlak bir kartın içinde durur; ana sayfa, liste ve çalma ekranı perdeye yayılır.
+    property <bool> sinema-kart: root.sinema && !root.rafsiz;
     changed sinema-theme => {
         if !self.sinema-theme {
             Sinema.kapat();
@@ -845,6 +847,11 @@ export component AppWindow inherits Window {
             }
             slot-search := PageSlot {
                 active: router.page == Page.search;
+                x: root.sinema-kart ? 16px : 0px;
+                ust: root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.sinema-kart ? 24px : 0px);
+                clip: root.sinema-kart;
                 if slot-search.visible: SearchPage {
                     width: 100%;
                     height: 100%;
@@ -852,6 +859,11 @@ export component AppWindow inherits Window {
             }
             slot-library := PageSlot {
                 active: router.page == Page.library;
+                x: root.sinema-kart ? 16px : 0px;
+                ust: root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.sinema-kart ? 24px : 0px);
+                clip: root.sinema-kart;
                 if slot-library.visible: LibraryPage {
                     width: 100%;
                     height: 100%;
@@ -859,6 +871,11 @@ export component AppWindow inherits Window {
             }
             slot-artist := PageSlot {
                 active: router.page == Page.artist;
+                x: root.sinema-kart ? 16px : 0px;
+                ust: root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.sinema-kart ? 24px : 0px);
+                clip: root.sinema-kart;
                 if slot-artist.visible: ArtistPage {
                     width: 100%;
                     height: 100%;
@@ -895,6 +912,11 @@ export component AppWindow inherits Window {
             }
             slot-statistics := PageSlot {
                 active: router.page == Page.statistics;
+                x: root.sinema-kart ? 16px : 0px;
+                ust: root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.sinema-kart ? 24px : 0px);
+                clip: root.sinema-kart;
                 if slot-statistics.visible: StatisticsPage {
                     width: 100%;
                     height: 100%;
@@ -902,6 +924,11 @@ export component AppWindow inherits Window {
             }
             slot-settings := PageSlot {
                 active: router.page == Page.settings;
+                x: root.sinema-kart ? 16px : 0px;
+                ust: root.sinema-kart ? 8px : 0px;
+                width: parent.width - (root.sinema-kart ? 40px : 0px);
+                height: parent.height - (root.sinema-kart ? 24px : 0px);
+                clip: root.sinema-kart;
                 if slot-settings.visible: SettingsPage {
                     width: 100%;
                     height: 100%;
