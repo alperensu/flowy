@@ -544,6 +544,7 @@ export component SmartBadge inherits Rectangle {
         triggered => { root.tip-ready = true; }
     }
     Image {
+        x: 0px;
         source: @image-url("../icons/sparkles.svg");
         width: root.font-size;
         height: root.font-size;
@@ -563,6 +564,7 @@ export component SmartBadge inherits Rectangle {
         min-width: self.preferred-width;
     }
     badge-hover := TouchArea {
+        x: 0px;
         enabled: root.width > 0;
         width: root.font-size;
         height: root.height;
