@@ -2371,7 +2371,7 @@ msgstr "Die Datei konnte nicht gelesen werden. Wähle eine UTF-8-Textdatei."
 msgid "Dosya seçici açılamadı"
 msgstr "Dateiauswahl konnte nicht geöffnet werden"
 
-#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr "Die Dateiauswahl konnte nicht geöffnet werden."
 
@@ -5752,8 +5752,8 @@ msgid "Renkler aylardan geliyor."
 msgstr "Die Farben stehen für die Monate."
 
 #: crates/flowy-app/src/sinema_background.rs
-msgid "Resim 20 megapiksel sınırını aşıyor."
-msgstr "Das Bild überschreitet die Grenze von 20 Megapixeln."
+msgid "Resim 50 megapiksel sınırını aşıyor."
+msgstr "Das Bild überschreitet die Grenze von 50 Megapixeln."
 
 #: crates/flowy-app/src/sinema_background.rs
 msgid "Resim dosyası okunamadı."
@@ -6191,7 +6191,7 @@ msgstr "Die Titel, die du im gewählten Zeitraum gehört hast, kommen in eine ne
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Seçtiğin görsel Sinema zemininde kullanılır."
-msgstr "Das ausgewählte Bild wird als Hintergrund im Kinomodus verwendet."
+msgstr "Das ausgewählte Bild wird als Hintergrund des Designs Kino verwendet."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır."

@@ -2369,7 +2369,7 @@ msgstr ""
 msgid "Dosya seçici açılamadı"
 msgstr ""
 
-#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr ""
 
@@ -5750,7 +5750,7 @@ msgid "Renkler aylardan geliyor."
 msgstr ""
 
 #: crates/flowy-app/src/sinema_background.rs
-msgid "Resim 20 megapiksel sınırını aşıyor."
+msgid "Resim 50 megapiksel sınırını aşıyor."
 msgstr ""
 
 #: crates/flowy-app/src/sinema_background.rs

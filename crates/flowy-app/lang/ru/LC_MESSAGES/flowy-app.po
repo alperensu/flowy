@@ -2382,7 +2382,7 @@ msgstr "Не удалось прочитать файл. Выберите тек
 msgid "Dosya seçici açılamadı"
 msgstr "Не удалось открыть окно выбора файла"
 
-#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr "Не удалось открыть окно выбора файла."
 
@@ -5769,8 +5769,8 @@ msgid "Renkler aylardan geliyor."
 msgstr "Цвета — это месяцы."
 
 #: crates/flowy-app/src/sinema_background.rs
-msgid "Resim 20 megapiksel sınırını aşıyor."
-msgstr "Изображение превышает ограничение в 20 мегапикселей."
+msgid "Resim 50 megapiksel sınırını aşıyor."
+msgstr "Изображение превышает ограничение в 50 мегапикселей."
 
 #: crates/flowy-app/src/sinema_background.rs
 msgid "Resim dosyası okunamadı."

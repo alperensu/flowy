@@ -4,14 +4,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use image::{ImageFormat, ImageReader, RgbaImage, imageops};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, RgbaImage};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 use crate::i18n::t;
 
 const FILE_NAME: &str = "sinema-background.png";
 const MAX_FILE_BYTES: u64 = 24 * 1024 * 1024;
-const MAX_PIXELS: u64 = 20_000_000;
+/// Phone cameras go up to 50 megapixels.
+const MAX_PIXELS: u64 = 52_000_000;
 const MAX_EDGE: u32 = 32_768;
 const OUTPUT_EDGE: u32 = 1_920;
 
@@ -27,7 +28,7 @@ impl BackgroundError {
     pub fn message(self) -> &'static str {
         match self {
             Self::FileTooLarge => t("Dosya 24 MB sınırını aşıyor."),
-            Self::ImageTooLarge => t("Resim 20 megapiksel sınırını aşıyor."),
+            Self::ImageTooLarge => t("Resim 50 megapiksel sınırını aşıyor."),
             Self::InvalidImage => t("Resim dosyası okunamadı."),
             Self::Io => t("Arka plan görseli işlenemedi."),
         }
@@ -55,12 +56,7 @@ fn stored_path(data_dir: &Path) -> PathBuf {
 
 fn read_bounded(path: &Path) -> Result<Vec<u8>, BackgroundError> {
     let file = File::open(path).map_err(|_| BackgroundError::Io)?;
-    if file
-        .metadata()
-        .map_err(|_| BackgroundError::Io)?
-        .len()
-        > MAX_FILE_BYTES
-    {
+    if file.metadata().map_err(|_| BackgroundError::Io)?.len() > MAX_FILE_BYTES {
         return Err(BackgroundError::FileTooLarge);
     }
     let mut bytes = Vec::new();
@@ -73,6 +69,7 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>, BackgroundError> {
     Ok(bytes)
 }
 
+/// Decodes, turns the picture upright (camera orientation tag) and scales it down.
 fn decode(bytes: &[u8]) -> Result<RgbaImage, BackgroundError> {
     let format = image::guess_format(bytes).map_err(|_| BackgroundError::InvalidImage)?;
     let dimensions = ImageReader::with_format(Cursor::new(bytes), format)
@@ -90,27 +87,30 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, BackgroundError> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_EDGE);
     limits.max_image_height = Some(MAX_EDGE);
-    limits.max_alloc = Some(MAX_PIXELS * 8);
+    limits.max_alloc = Some(MAX_PIXELS * 6);
     let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
     reader.limits(limits);
-    reader
-        .decode()
-        .map(|image| image.into_rgba8())
-        .map_err(|_| BackgroundError::InvalidImage)
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|_| BackgroundError::InvalidImage)?;
+    let orientation = decoder.orientation().ok();
+    let mut image =
+        DynamicImage::from_decoder(decoder).map_err(|_| BackgroundError::InvalidImage)?;
+    if image.width().max(image.height()) > OUTPUT_EDGE {
+        image = image.thumbnail(OUTPUT_EDGE, OUTPUT_EDGE);
+    }
+    if let Some(orientation) = orientation {
+        image.apply_orientation(orientation);
+    }
+    Ok(image.into_rgba8())
 }
 
-fn encode_scaled(image: RgbaImage) -> Result<(RgbaImage, Vec<u8>), BackgroundError> {
-    let (width, height) = image.dimensions();
-    let scaled = if width.max(height) > OUTPUT_EDGE {
-        imageops::thumbnail(&image, OUTPUT_EDGE, OUTPUT_EDGE)
-    } else {
-        image
-    };
+fn encode(image: &RgbaImage) -> Result<Vec<u8>, BackgroundError> {
     let mut bytes = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(scaled.clone())
+    image
         .write_to(&mut bytes, ImageFormat::Png)
         .map_err(|_| BackgroundError::Io)?;
-    Ok((scaled, bytes.into_inner()))
+    Ok(bytes.into_inner())
 }
 
 fn to_pixels(image: RgbaImage) -> SharedPixelBuffer<Rgba8Pixel> {
@@ -172,7 +172,8 @@ pub fn store_selected(
         return Ok(None);
     }
     let bytes = read_bounded(source)?;
-    let (image, encoded) = encode_scaled(decode(&bytes)?)?;
+    let image = decode(&bytes)?;
+    let encoded = encode(&image)?;
     if encoded.len() as u64 > MAX_FILE_BYTES {
         return Err(BackgroundError::FileTooLarge);
     }
@@ -217,7 +218,18 @@ pub fn remove(data_dir: &Path, generation: u64) -> Result<bool, BackgroundError>
 mod tests {
     use super::*;
 
-    static TEST_LOCK: Mutex<()> = Mutex::new(());
+    /// Other tests in this process start operations of their own, so a call can be superseded
+    /// (`Ok(None)`) at any moment: ask again.
+    fn store(
+        source: &Path,
+        data_dir: &Path,
+    ) -> Result<SharedPixelBuffer<Rgba8Pixel>, BackgroundError> {
+        loop {
+            if let Some(pixels) = store_selected(source, data_dir, begin_operation())? {
+                return Ok(pixels);
+            }
+        }
+    }
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let image = RgbaImage::from_pixel(width, height, image::Rgba([120, 80, 40, 255]));
@@ -228,77 +240,90 @@ mod tests {
         bytes.into_inner()
     }
 
-    fn bmp_header(width: i32, height: i32) -> Vec<u8> {
-        let mut bytes = vec![0; 54];
-        bytes[0..2].copy_from_slice(b"BM");
-        bytes[2..6].copy_from_slice(&54u32.to_le_bytes());
-        bytes[10..14].copy_from_slice(&54u32.to_le_bytes());
-        bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
-        bytes[18..22].copy_from_slice(&width.to_le_bytes());
-        bytes[22..26].copy_from_slice(&height.to_le_bytes());
-        bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
-        bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
-        bytes
+    fn blank_png(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = Cursor::new(Vec::new());
+        image::GrayImage::new(width, height)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
     }
 
     #[test]
     fn stored_image_restores_scaled_and_bad_selections_leave_it_unchanged() {
-        let _guard = TEST_LOCK.lock().unwrap();
         let source_dir = tempfile::tempdir().unwrap();
         let data_dir = tempfile::tempdir().unwrap();
         let source = source_dir.path().join("picked.png");
         fs::write(&source, png(2_400, 1_200)).unwrap();
 
-        let generation = begin_operation();
-        let selected = store_selected(&source, data_dir.path(), generation)
-            .unwrap()
-            .unwrap();
+        let selected = store(&source, data_dir.path()).unwrap();
         assert_eq!((selected.width(), selected.height()), (1_920, 960));
         let stored_before = fs::read(stored_path(data_dir.path())).unwrap();
 
         let broken = source_dir.path().join("broken.png");
         fs::write(&broken, b"not an image").unwrap();
-        let generation = begin_operation();
         assert!(matches!(
-            store_selected(&broken, data_dir.path(), generation),
+            store(&broken, data_dir.path()),
             Err(BackgroundError::InvalidImage)
         ));
-        assert_eq!(fs::read(stored_path(data_dir.path())).unwrap(), stored_before);
+        assert_eq!(
+            fs::read(stored_path(data_dir.path())).unwrap(),
+            stored_before
+        );
 
         let oversized = source_dir.path().join("oversized.png");
         File::create(&oversized)
             .unwrap()
             .set_len(MAX_FILE_BYTES + 1)
             .unwrap();
-        let generation = begin_operation();
         assert!(matches!(
-            store_selected(&oversized, data_dir.path(), generation),
+            store(&oversized, data_dir.path()),
             Err(BackgroundError::FileTooLarge)
         ));
-        assert_eq!(fs::read(stored_path(data_dir.path())).unwrap(), stored_before);
+        assert_eq!(
+            fs::read(stored_path(data_dir.path())).unwrap(),
+            stored_before
+        );
 
-        let generation = begin_operation();
-        let restored = restore(data_dir.path(), generation).unwrap().unwrap();
+        let restored = loop {
+            if let Some(pixels) = restore(data_dir.path(), begin_operation()).unwrap() {
+                break pixels;
+            }
+        };
         assert_eq!((restored.width(), restored.height()), (1_920, 960));
 
-        let generation = begin_operation();
-        assert!(remove(data_dir.path(), generation).unwrap());
+        while !remove(data_dir.path(), begin_operation()).unwrap() {}
         let generation = begin_operation();
         assert!(restore(data_dir.path(), generation).unwrap().is_none());
     }
 
     #[test]
+    fn camera_orientation_is_applied() {
+        let mut jpeg = Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(80, 40, image::Rgb([120, 80, 40]))
+            .write_to(&mut jpeg, ImageFormat::Jpeg)
+            .unwrap();
+        let jpeg = jpeg.into_inner();
+        // APP1 with one EXIF tag: orientation 6 (turn 90 degrees clockwise).
+        let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+        exif.extend_from_slice(b"\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0");
+        let mut turned = jpeg[..2].to_vec();
+        turned.extend_from_slice(&[0xff, 0xe1]);
+        turned.extend_from_slice(&(exif.len() as u16 + 2).to_be_bytes());
+        turned.extend_from_slice(&exif);
+        turned.extend_from_slice(&jpeg[2..]);
+        assert_eq!(decode(&jpeg).unwrap().dimensions(), (80, 40));
+        assert_eq!(decode(&turned).unwrap().dimensions(), (40, 80));
+    }
+
+    #[test]
     fn oversized_pixel_dimensions_are_rejected_before_decode() {
-        let _guard = TEST_LOCK.lock().unwrap();
-        let data_dir = tempfile::tempdir().unwrap();
-        let source_dir = tempfile::tempdir().unwrap();
-        let source = source_dir.path().join("oversized-dimensions.bmp");
-        fs::write(&source, bmp_header(5_000, 5_000)).unwrap();
-        let generation = begin_operation();
-        assert!(matches!(
-            store_selected(&source, data_dir.path(), generation),
-            Err(BackgroundError::ImageTooLarge)
-        ));
-        assert!(!stored_path(data_dir.path()).exists());
+        assert_eq!(
+            decode(&blank_png(8_000, 7_000)).unwrap_err(),
+            BackgroundError::ImageTooLarge
+        );
+        assert_eq!(
+            decode(&blank_png(40_000, 1)).unwrap_err(),
+            BackgroundError::ImageTooLarge
+        );
     }
 }

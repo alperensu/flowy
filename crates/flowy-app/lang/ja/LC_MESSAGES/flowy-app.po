@@ -2360,7 +2360,7 @@ msgstr "ファイルを読み込めませんでした。UTF-8のテキストフ�
 msgid "Dosya seçici açılamadı"
 msgstr "ファイル選択画面を開けませんでした"
 
-#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr "ファイル選択画面を開けませんでした。"
 
@@ -5735,8 +5735,8 @@ msgid "Renkler aylardan geliyor."
 msgstr "色は月ごとです。"
 
 #: crates/flowy-app/src/sinema_background.rs
-msgid "Resim 20 megapiksel sınırını aşıyor."
-msgstr "画像は2000万画素の上限を超えています。"
+msgid "Resim 50 megapiksel sınırını aşıyor."
+msgstr "画像は5000万画素の上限を超えています。"
 
 #: crates/flowy-app/src/sinema_background.rs
 msgid "Resim dosyası okunamadı."

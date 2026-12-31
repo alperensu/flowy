@@ -2360,7 +2360,7 @@ msgstr "Dosya okunamadı. UTF-8 biçiminde bir metin dosyası seç."
 msgid "Dosya seçici açılamadı"
 msgstr "Dosya seçici açılamadı"
 
-#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
+#: crates/flowy-app/src/headphones.rs crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/controller.rs crates/flowy-app/src/pages/import.rs crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya seçici açılamadı."
 msgstr "Dosya seçici açılamadı."
 
@@ -5735,8 +5735,8 @@ msgid "Renkler aylardan geliyor."
 msgstr "Renkler aylardan geliyor."
 
 #: crates/flowy-app/src/sinema_background.rs
-msgid "Resim 20 megapiksel sınırını aşıyor."
-msgstr "Resim 20 megapiksel sınırını aşıyor."
+msgid "Resim 50 megapiksel sınırını aşıyor."
+msgstr "Resim 50 megapiksel sınırını aşıyor."
 
 #: crates/flowy-app/src/sinema_background.rs
 msgid "Resim dosyası okunamadı."

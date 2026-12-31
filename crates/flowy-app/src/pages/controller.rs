@@ -1745,7 +1745,7 @@ impl PagesCtl {
             ui.window(),
             t("Arka plan görseli seç"),
             t("Görseller"),
-            "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif",
+            "*.png;*.jpg;*.jpeg;*.webp;*.gif",
             {
                 let picker_weak = weak.clone();
                 move |selected| {
@@ -1756,9 +1756,7 @@ impl PagesCtl {
                         .name("flowy-sinema-background".into())
                         .spawn(move || {
                             let result = crate::sinema_background::store_selected(
-                                &source,
-                                &data_dir,
-                                generation,
+                                &source, &data_dir, generation,
                             );
                             let _ = worker_weak.upgrade_in_event_loop(move |ui| {
                                 if !crate::sinema_background::is_current(generation) {
