@@ -165,15 +165,15 @@ export component Ust inherits Rectangle {
         accessible-role: button;
         accessible-label: @tr("Ana sayfa");
         accessible-checked: self.acik;
-        accessible-action-default => { AppState.navigate(Page.home, ""); }
+        accessible-action-default => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); }
         Image {
             width: 24px;
             height: 24px;
             source: ev.acik ? @image-url("../../icons/ev-dolu.svg") : @image-url("../../icons/house.svg");
             colorize: ev.acik || ev-ta.has-hover ? Theme.text : Theme.text-2;
         }
-        ev-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.home, ""); } }
-        ev-kf := KeyFocus { radius: 24px; activate => { AppState.navigate(Page.home, ""); } }
+        ev-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); } }
+        ev-kf := KeyFocus { radius: 24px; activate => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); } }
         TipBubble { alta: true; text: @tr("Ana sayfa"); uzerinde: ev-ta.has-hover; odakta: ev-kf.has-focus; }
     }
     Arama {

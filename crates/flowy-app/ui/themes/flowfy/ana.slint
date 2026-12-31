@@ -1,0 +1,325 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, Page, Pages, HomeState, LibraryState, SearchState, SidebarItem, CardItem } from "../../state.slint";
+import { ListView, AutoScrollView } from "../../components/autoscroll.slint";
+import { ShelfView, CardGrid, SkeletonCard, SkeletonBar } from "../../components/page_parts.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { MenuState } from "../../state.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Flowfy, Cip, Cal } from "parcalar.slint";
+import { Kapak } from "kitaplik.slint";
+
+// Kitaplıktaki bir listenin kısayolu: kapak kenara dayalı, üstüne gelince çal düğmesi.
+export component Kisayol inherits Rectangle {
+    in property <SidebarItem> it;
+    in property <bool> telefon;
+    in property <int> sira;
+    property <bool> caliyor: Plakci.caliyor(root.it);
+    property <string> kim: root.it.id + "|" + root.it.art-url;
+    property <bool> uzerinde: ta.has-hover || cal.has-hover;
+    function iste() {
+        if root.it.art-url != "" && root.it.art.width == 0 { Pages.want-art-sticky(root.it.art-url, root.telefon ? 160 : 96); }
+    }
+    init => { root.iste(); }
+    changed kim => { root.iste(); }
+    height: root.telefon ? 52px : 48px;
+    border-radius: 4px;
+    background: root.telefon ? (ta.pressed ? #3a3a3a : Flowfy.el2) : root.uzerinde ? #ffffff33 : Theme.hover;
+    animate background { duration: root.uzerinde ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.it.title + (root.caliyor && AppState.now.playing ? ", " + @tr("Çalıyor") : "");
+    accessible-action-default => { Plakci.ac(root.it); }
+
+    // Telefon: uzun basınca satırın menüsü açılır; parmak kayarsa iptal olur.
+    property <bool> kurulu;
+    property <bool> acildi;
+    Timer {
+        interval: 500ms;
+        running: root.telefon && ta.pressed && root.kurulu;
+        triggered => {
+            root.kurulu = false;
+            root.acildi = true;
+            Plakci.menu(root.it, ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y, false);
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        moved => {
+            if abs(self.mouse-x - self.pressed-x) > 12px || abs(self.mouse-y - self.pressed-y) > 12px { root.kurulu = false; }
+        }
+        clicked => {
+            if root.acildi { root.acildi = false; } else { Plakci.ac(root.it); }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.kurulu = true; root.acildi = false; }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                Plakci.menu(root.it, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+        }
+    }
+    kf := KeyFocus {
+        radius: 4px;
+        has-menu: true;
+        activate => { Plakci.ac(root.it); }
+        menu => { Plakci.menu(root.it, self.absolute-position.x + 16px, self.absolute-position.y + 16px, true); }
+    }
+    kapak := Rectangle {
+        x: 0;
+        width: root.height;
+        border-top-left-radius: 4px;
+        border-bottom-left-radius: 4px;
+        clip: true;
+        Kapak { width: 100%; height: 100%; it: root.it; kare: true; kose: 0px; }
+    }
+    Text {
+        x: kapak.width + (root.telefon ? 8px : 10px);
+        width: root.width - self.x - 8px - (cal.visible ? 40px : root.caliyor ? 26px : 0px);
+        text: root.it.title;
+        font-size: Flowfy.yazi(root.telefon ? 13px : 14px);
+        font-weight: 700;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if root.caliyor && !cal.visible: Image {
+        x: root.width - self.width - 8px;
+        width: root.telefon ? 16px : 18px;
+        height: self.width;
+        source: @image-url("../../icons/audio-lines.svg");
+        colorize: Theme.accent;
+    }
+    cal := Cal {
+        x: root.width - 40px;
+        cap: 32px;
+        visible: !root.telefon && (root.uzerinde || kf.has-focus);
+        tab-stop: false;
+        caliyor: root.caliyor && AppState.now.playing;
+        clicked => { Flowfy.cal(root.it); }
+    }
+}
+
+// Kısayol ızgarası: beğenilenler, sabitlenenler ve son çalınan listeler.
+export component Kisayollar inherits Rectangle {
+    in property <bool> telefon;
+    in property <int> sutun: 2;
+    property <length> h: root.telefon ? 52px : 48px;
+    property <int> adet: min(root.sutun == 2 ? 8 : 9, AppState.library.length);
+    property <length> w: (root.width - (root.sutun - 1) * 8px) / root.sutun;
+    height: root.adet == 0 ? 0px : ceil(root.adet / root.sutun) * (root.h + 8px) - 8px;
+    for i in root.adet: Kisayol {
+        x: mod(i, root.sutun) * (root.w + 8px);
+        y: floor(i / root.sutun) * (root.h + 8px);
+        width: root.w;
+        telefon: root.telefon;
+        it: AppState.library[i];
+    }
+}
+
+// Boş ve hata durumu: koyu kart, başlık, tek cümle, beyaz düğme.
+export component Durum inherits Rectangle {
+    in property <string> baslik;
+    in property <string> metin;
+    in property <string> eylem;
+    in property <string> ikinci;
+    callback secildi;
+    callback ikinci-secildi;
+    background: Flowfy.el;
+    border-radius: Theme.r-panel;
+    height: ic.preferred-height;
+    ic := VerticalLayout {
+        padding: 24px;
+        spacing: 8px;
+        Text { text: root.baslik; font-family: Theme.font-display; font-size: Flowfy.yazi(24px); font-weight: 700; color: Theme.text; wrap: word-wrap; }
+        if root.metin != "": Text { text: root.metin; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+        if root.eylem != "" || root.ikinci != "": HorizontalLayout {
+            padding-top: 12px;
+            spacing: 8px;
+            alignment: start;
+            if root.eylem != "": Cip {
+                text: root.eylem;
+                kalin: true;
+                secilir: false;
+                sol: 16px;
+                zemin: #ffffff;
+                murekkep: #000000;
+                clicked => { root.secildi(); }
+            }
+            if root.ikinci != "": Cip {
+                text: root.ikinci;
+                kalin: true;
+                secilir: false;
+                sol: 16px;
+                clicked => { root.ikinci-secildi(); }
+            }
+        }
+    }
+}
+
+// Ana sayfanın raf dışındaki halleri: iskelet, hata, boş, ilk açılış.
+export component AnaDurum inherits VerticalLayout {
+    in property <length> kenar: 24px;
+    in property <length> kart: 208px;
+    spacing: 24px;
+    if HomeState.status == 0: VerticalLayout {
+        spacing: 24px;
+        accessible-role: text;
+        accessible-label: @tr("Yükleniyor");
+        for s in 2: Rectangle {
+            height: root.kart + 100px;
+            clip: true;
+            SkeletonBar { x: root.kenar; y: 12px; width: 180px; height: 16px; }
+            HorizontalLayout {
+                x: root.kenar == 24px ? 12px : root.kenar;
+                y: 42px;
+                width: self.preferred-width;
+                height: root.kart + 52px;
+                spacing: root.kenar == 24px ? 0px : 14px;
+                for c in 9: SkeletonCard { width: root.kart; }
+            }
+        }
+    }
+    if HomeState.status == 2 || HomeState.status == 3: HorizontalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        Durum {
+            horizontal-stretch: 1;
+            baslik: HomeState.status == 2 ? @tr("Bağlanılamadı") : @tr("Henüz öneri yok");
+            metin: HomeState.message;
+            eylem: @tr("Yeniden dene");
+            ikinci: HomeState.status == 2 ? @tr("İndirilenler") : @tr("Liste aktar");
+            secildi => { HomeState.retry(); }
+            ikinci-secildi => {
+                if HomeState.status == 2 { LibraryState.set-filter(4); AppState.navigate(Page.library, ""); } else { ImportState.show(""); }
+            }
+        }
+    }
+    if HomeState.status == 4: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        Onboarding { }
+    }
+}
+
+// Sayfa çipleri: "Tümü" ve raflar. Bir raf seçilince kartları ızgara olur.
+export component AnaCipler inherits Rectangle {
+    in property <length> sol: 24px;
+    in property <color> zemin: Theme.hover;
+    height: Flowfy.boy(32px);
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: max(self.width, ic.preferred-width);
+        content-height: self.height;
+        ic := HorizontalLayout {
+            width: self.preferred-width;
+            height: 100%;
+            padding-left: root.sol;
+            padding-right: 16px;
+            spacing: 8px;
+            Cip {
+                text: @tr("Tümü");
+                selected: !Flowfy.raf-acik;
+                zemin: root.zemin;
+                clicked => { Flowfy.raf = -1; }
+            }
+            if HomeState.status == 1: HorizontalLayout {
+                spacing: 8px;
+                for raf[i] in HomeState.shelves: Cip {
+                    text: raf.title;
+                    zemin: root.zemin;
+                    selected: Flowfy.raf-acik && Flowfy.raf == i;
+                    clicked => { if self.selected { Flowfy.raf = -1; } else { Flowfy.raf-ac(i, raf.title); } }
+                }
+            }
+        }
+    }
+}
+
+export component FlowfyAna inherits Rectangle {
+    property <bool> izgara: Flowfy.raf-acik;
+    property <int> sutun: root.width >= 780px ? 3 : 2;
+    property <length> cip-h: 64px + Flowfy.boy(32px) - 32px;
+    property <length> kayma;
+    property <color> ton: Theme.cover-tone(Theme.cover-color, 0.35);
+    animate ton { duration: Motion.medium; easing: Motion.ease; }
+    clip: true;
+    Rectangle {
+        y: min(0px, root.kayma);
+        height: 300px;
+        border-top-left-radius: Theme.r-panel;
+        border-top-right-radius: Theme.r-panel;
+        background: @linear-gradient(180deg, root.ton 0%, Theme.surface 100%);
+    }
+    AnaCipler { x: 0; y: 16px; width: root.width; }
+
+    if !root.izgara && HomeState.status == 1: ListView {
+        y: root.cip-h;
+        height: root.height - self.y;
+        width: root.width;
+        changed content-y => { root.kayma = self.content-y; }
+        init => { root.kayma = 0px; }
+        for raf[i] in HomeState.shelves: VerticalLayout {
+            if i == 0: VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-bottom: 22px;
+                Kisayollar { sutun: root.sutun; }
+            }
+            if raf.items.length > 0: ShelfView {
+                title: raf.title;
+                items: raf.items;
+                kenar: 12px;
+                eylem: @tr("Tümünü göster");
+                eylem-secildi => { Flowfy.raf-ac(i, raf.title); AppState.restore-focus(); }
+            }
+            if raf.items.length == 0: VerticalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                padding-bottom: 24px;
+                spacing: 8px;
+                Text { text: raf.title; font-family: Theme.font-display; font-size: Flowfy.yazi(24px); font-weight: 700; color: Theme.text; overflow: elide; }
+                Text { text: HomeState.automatic-hint; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+            }
+        }
+    }
+    if !root.izgara && HomeState.status != 1: AutoScrollView {
+        y: root.cip-h;
+        width: root.width;
+        height: root.height - self.y;
+        changed content-y => { root.kayma = self.content-y; }
+        init => { root.kayma = 0px; }
+        VerticalLayout {
+            alignment: start;
+            padding-bottom: 24px;
+            spacing: 22px;
+            HorizontalLayout {
+                padding-left: 24px;
+                padding-right: 24px;
+                Kisayollar { sutun: root.sutun; }
+            }
+            AnaDurum { }
+            // İlk açılışta seçim beklerken ülkede popüler şarkılar.
+            if HomeState.status == 4: VerticalLayout {
+                for raf in HomeState.shelves: ShelfView { title: raf.title; items: raf.items; kenar: 12px; }
+            }
+        }
+    }
+    if root.izgara: VerticalLayout {
+        property <[CardItem]> kartlar: HomeState.shelves[Flowfy.raf].items;
+        y: root.cip-h;
+        width: root.width;
+        height: root.height - self.y;
+        padding-left: 12px;
+        padding-right: 12px;
+        init => { root.kayma = 0px; }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-bottom: 2px;
+            height: Flowfy.boy(40px);
+            Text { text: Flowfy.raf-adi; font-family: Theme.font-display; font-size: Flowfy.yazi(24px); font-weight: 700; color: Theme.text; overflow: elide; vertical-alignment: center; }
+        }
+        if self.kartlar.length == 0: Text { text: HomeState.automatic-hint; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+        CardGrid { vertical-stretch: 1; items: parent.kartlar; }
+    }
+}

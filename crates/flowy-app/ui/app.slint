@@ -94,6 +94,7 @@ import { Etiketler } from "themes/hifi/etiket.slint";
 import { Kabin, Katman } from "themes/hifi/kabin.slint";
 import { Flowfy, Panel as FlowfyPanel } from "themes/flowfy/parcalar.slint";
 import { Ust as FlowfyUst } from "themes/flowfy/ust.slint";
+import { FlowfyAna } from "themes/flowfy/ana.slint";
 import { Kitaplik, KitaplikTutamak } from "themes/flowfy/kitaplik.slint";
 import { Cubuk as FlowfyCubuk } from "themes/flowfy/cubuk.slint";
 export { Hifi, Flowfy }
@@ -238,6 +239,7 @@ export component AppWindow inherits Window {
     changed flowfy-temasi => {
         if !self.flowfy-temasi {
             if Plakci.suzgec > 4 { Plakci.suzgec = 0; }
+            Flowfy.raf = -1;
             AppState.sidebar-tip = "";
             AppState.sidebar-filter-open = false;
             AppState.sidebar-query = "";
@@ -681,6 +683,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if root.plakci && Plakci.panel-acik { Plakci.panel-acik = false; return accept; }
+                if root.flowfy-temasi && router.page == Page.home && !Phone.now-open && Flowfy.raf-acik { Flowfy.raf = -1; return accept; }
                 if root.plakci && router.page == Page.home && (Plakci.hepsi || Plakci.secici) {
                     Plakci.hepsi = false;
                     Plakci.secici = false;
@@ -966,6 +969,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                     pencere-h: root.height;
+                }
+                if slot-home.visible && !root.phone && LayoutSlots.ana-govde == 7: FlowfyAna {
+                    width: 100%;
+                    height: 100%;
                 }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 3: HifiTelAna {
                     width: 100%;

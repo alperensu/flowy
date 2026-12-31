@@ -16,7 +16,9 @@ export component Kapak inherits Rectangle {
     in property <SidebarItem> it;
     in property <bool> klasor;
     in property <length> kose: Theme.r-cover-s;
-    property <bool> yuvarlak: root.it.kind == "artist" && !root.klasor;
+    // Kısayolda sanatçı da kare durur.
+    in property <bool> kare;
+    property <bool> yuvarlak: root.it.kind == "artist" && !root.klasor && !root.kare;
     border-radius: root.yuvarlak ? self.width / 2 : root.kose;
     clip: !Theme.lite || root.yuvarlak;
     background: Theme.popup;

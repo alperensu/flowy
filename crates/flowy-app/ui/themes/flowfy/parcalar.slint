@@ -1,5 +1,5 @@
 import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState } from "../../state.slint";
+import { AppState, HomeState, Pages, SidebarItem } from "../../state.slint";
 import { IconButton } from "../../components/buttons.slint";
 import { KeyFocus } from "../../components/focus.slint";
 
@@ -10,8 +10,29 @@ export global Flowfy {
     in-out property <bool> logo;
     in-out property <bool> ses;
     in-out property <bool> araclar;
-    // Kitaplık yerinde açık klasör dışında tek bir satırın odağı (klavye).
-    in-out property <int> satir-odak;
+    // Ana sayfada ızgara olarak açılan raf (-1: yok). Raflar yenilenince sıra kayarsa ad tutmaz,
+    // sayfa kendiliğinden bütün raflara döner.
+    in-out property <int> raf: -1;
+    in-out property <string> raf-adi;
+    out property <bool> raf-acik: root.raf >= 0 && HomeState.status == 1
+        && root.raf < HomeState.shelves.length && HomeState.shelves[root.raf].title == root.raf-adi;
+    public function raf-ac(i: int, ad: string) {
+        self.raf-adi = ad;
+        self.raf = i;
+    }
+    // Kitaplıktaki listeyi çal; çalan listeyse duraklat ya da sürdür.
+    public function cal(it: SidebarItem) {
+        Pages.play-card({
+            kind: it.kind == "playlist" ? "local" : it.kind == "rplaylist" ? "playlist" : it.kind,
+            id: it.kind == "liked" ? it.id : it.menu-id,
+            title: it.title,
+            subtitle: it.subtitle,
+            round: it.kind == "artist",
+            art: it.art,
+            art-url: it.art-url,
+            pinned: it.pinned,
+        });
+    }
 
     // Yükseltilmiş yüzeyler: düğme zemini, üstüne gelinen ya da seçili yüzey.
     out property <color> el: #1f1f1f;

@@ -1048,7 +1048,7 @@ pub(crate) mod tests {
             }
             assert_eq!(
                 slots.get_ana_govde(),
-                if matches!(kind, 1..=3) { kind } else { 0 }
+                if matches!(kind, 1..=3 | 7) { kind } else { 0 }
             );
             assert_eq!(
                 slots.get_zemin(),
