@@ -7,6 +7,7 @@ import { DetailCover } from "../components/detail_cover.slint";
 import { PlayButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { RoundButton } from "phone_list.slint";
+import { SanatciEylem } from "../themes/flowfy/liste.slint";
 import { DiscoState, DiscographyPage, ArtistLikedPage, ReleaseChips, ReleaseCover } from "discography.slint";
 
 global ArtistHead {
@@ -383,7 +384,9 @@ export component ArtistPage inherits Rectangle {
     property <bool> phone: Phone.active;
     property <bool> wide: root.width > root.height;
     property <bool> narrow: root.width < 760px;
-    property <length> edge: root.phone ? 20px : Theme.sp-32;
+    property <bool> flowfy: Theme.kind == 7;
+    property <color> zemin: root.flowfy ? Theme.surface : Theme.bg;
+    property <length> edge: root.phone ? (root.flowfy ? 16px : 20px) : root.flowfy ? 24px : Theme.sp-32;
     property <length> inner: root.width - 2 * root.edge;
     property <length> hero-h: root.phone
         ? (root.wide ? root.height * 0.72 : min(root.width * 1.02, root.height * 0.52))
@@ -392,9 +395,9 @@ export component ArtistPage inherits Rectangle {
     property <bool> bar-solid: root.phone && DetailState.status == 1 && root.scrolled > root.hero-h - 96px;
 
     // Durum çubuğunun arkası sayfanın üst kenarıyla aynı renktedir.
-    property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
+    property <color> tint: DetailState.tint.alpha == 0 ? Theme.bg.mix(Theme.text, 0.88) : root.flowfy ? Theme.cover-tone(DetailState.tint, 0.55) : Theme.light ? DetailState.tint.mix(Theme.bg, 0.55) : DetailState.tint.darker(0.6);
     // Geniş görselin üstünde renk şeridi durmasın: görsel sayfa zeminine doğru erir.
-    property <color> hue: !Theme.cover-tint ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
+    property <color> hue: root.flowfy ? (DiscoState.hero ? Theme.surface.mix(root.tint, 0.85) : root.tint) : !Theme.cover-tint ? Theme.bg : DiscoState.hero ? Theme.bg.mix(root.tint, 0.85) : root.tint;
     property <color> edge-color: DiscoState.view != 0 || DetailState.status != 1 ? transparent
         : root.bar-solid ? Theme.bg.mix(root.hue, 0.7)
         : Theme.lite && !DiscoState.hero ? DetailState.tint.with-alpha(0.14 * max(0, 1 - root.scrolled / root.hero-h))
@@ -478,7 +481,7 @@ export component ArtistPage inherits Rectangle {
                 background: @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
             }
             if DiscoState.hero: Rectangle {
-                background: @linear-gradient(180deg, Theme.bg.with-alpha(0) 30%, Theme.bg.with-alpha(0.55) 62%, Theme.bg.with-alpha(0.88) 84%, Theme.bg 98%);
+                background: @linear-gradient(180deg, root.zemin.with-alpha(0) 30%, root.zemin.with-alpha(0.55) 62%, root.zemin.with-alpha(0.88) 84%, root.zemin 98%);
             }
             TouchArea {
                 pointer-event(e) => {
@@ -494,7 +497,7 @@ export component ArtistPage inherits Rectangle {
             y: root.hero-h - 2px;
             width: root.width;
             height: 160px;
-            background: @linear-gradient(180deg, Theme.bg 0%, Theme.bg.with-alpha(0) 100%);
+            background: @linear-gradient(180deg, root.zemin 0%, root.zemin.with-alpha(0) 100%);
         }
         // Geniş görseli olmayan sanatçı: yuvarlak resim ya da yer tutucu.
         if !DiscoState.hero: DetailCover {
@@ -555,7 +558,8 @@ export component ArtistPage inherits Rectangle {
             VerticalLayout {
                 spacing: 16px;
                 if root.phone: PhoneActions { }
-                if !root.phone: ArtistActions { }
+                if !root.phone && !root.flowfy: ArtistActions { }
+                if !root.phone && root.flowfy: SanatciEylem { menu(x, y, k) => { ArtistHead.menu(x, y, k); } }
                 // Güncellenemeyen sayfa: bilginin ne zamandan kaldığı.
                 if DiscoState.note != "": Rectangle {
                     height: root.phone ? 64px : 44px;
@@ -638,7 +642,8 @@ export component ArtistPage inherits Rectangle {
 
             if DiscoState.status != 3 && (DiscoState.total > 0 || DiscoState.status == 0): disco := VerticalLayout {
                 property <int> cols: clamp(floor((root.inner + 8px) / 188px), 2, 9);
-                property <length> cell-w: (root.inner + 16px) / self.cols;
+                property <length> tasma: root.flowfy ? 12px : 8px;
+                property <length> cell-w: (root.inner + 2 * self.tasma) / self.cols;
                 // Masaüstünde iki sıra, telefonda beş satır.
                 property <int> cells: min(DiscoState.preview-reserve, root.phone ? 5 : 2 * self.cols);
                 spacing: 12px;
@@ -687,7 +692,7 @@ export component ArtistPage inherits Rectangle {
                 if !root.phone: Rectangle {
                     height: ceil(disco.cells / disco.cols) * (disco.cell-w + 60px);
                     for i in disco.cells: Rectangle {
-                        x: mod(i, disco.cols) * disco.cell-w - 8px;
+                        x: mod(i, disco.cols) * disco.cell-w - disco.tasma;
                         y: floor(i / disco.cols) * (disco.cell-w + 60px);
                         width: disco.cell-w;
                         height: disco.cell-w + 52px;
@@ -706,10 +711,15 @@ export component ArtistPage inherits Rectangle {
                 }
             }
 
-            for shelf in DetailState.shelves: ShelfView {
+            for shelf in root.flowfy && !root.phone ? [] : DetailState.shelves: ShelfView {
                 title: shelf.title;
                 items: shelf.items;
                 arrows: !root.phone;
+            }
+            // Flowfy: kartların iç payı sayfa kenarına taşar, kapaklar başlıklarla aynı çizgide durur.
+            for shelf in root.flowfy && !root.phone ? DetailState.shelves : []: Rectangle {
+                height: raf.preferred-height;
+                raf := ShelfView { x: -12px; width: parent.width + 24px; title: shelf.title; items: shelf.items; }
             }
 
             // Senin dinlemen ve herkesin sayıları.

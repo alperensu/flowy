@@ -46,6 +46,12 @@ export global Flowfy {
     public pure function boy(px: length) -> length {
         return px * max(1, Settings.text-scale);
     }
+    // Şarkı tablosunda bir oran biriminin genişliği: 32 px numara, 6 ad, 4 albüm, 3 eklenme
+    // tarihi, 88 px işlem alanı; sütun arası ve kenar 16 px (dinlenme sayısı 64 px).
+    public pure function oran(w: length, album: bool, eklenme: bool, dinlenme: bool) -> length {
+        return max(0px, w - 32px - 32px - 88px - 32px - (album ? 16px : 0px) - (eklenme ? 16px : 0px) - (dinlenme ? 80px : 0px))
+            / (6 + (album ? 4 : 0) + (eklenme ? 3 : 0));
+    }
     public function kapat() -> bool {
         if self.logo || self.ses || self.araclar {
             self.logo = false;
@@ -61,6 +67,38 @@ export global Flowfy {
         normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.accent,
         hover: transparent, pressed: transparent
     };
+}
+
+component SutunAdi inherits Text {
+    font-size: Flowfy.yazi(14px);
+    color: Theme.text-2;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Şarkı tablosunun başlık satırı (`TrackRowBody` ile aynı sütunlar).
+export component SutunAdlari inherits Rectangle {
+    in property <bool> numara: true;
+    in property <bool> album;
+    in property <bool> eklenme;
+    in property <bool> dinlenme;
+    property <length> fr: Flowfy.oran(root.width, root.album, root.eklenme, root.dinlenme);
+    property <length> x-album: 64px + 6 * root.fr + 16px;
+    property <length> x-tarih: root.x-album + (root.album ? 4 * root.fr + 16px : 0px);
+    property <length> x-dinlenme: root.x-tarih + (root.eklenme ? 3 * root.fr + 16px : 0px);
+    if root.numara: SutunAdi { x: 16px; width: 32px; text: "#"; horizontal-alignment: right; }
+    SutunAdi { x: 64px; width: 6 * root.fr; text: @tr("Başlık"); }
+    if root.album: SutunAdi { x: root.x-album; width: 4 * root.fr; text: @tr("Albüm"); }
+    if root.eklenme: SutunAdi { x: root.x-tarih; width: 3 * root.fr; text: @tr("Eklenme tarihi"); }
+    if root.dinlenme: SutunAdi { x: root.x-dinlenme; width: 64px; text: @tr("Dinlenme"); horizontal-alignment: right; }
+    Image {
+        x: root.width - 32px;
+        width: 16px;
+        height: 16px;
+        source: @image-url("../../icons/clock-3.svg");
+        colorize: Theme.text-2;
+    }
+    Rectangle { y: root.height - 1px; height: 1px; background: #ffffff1a; }
 }
 
 export component Simge inherits IconButton {

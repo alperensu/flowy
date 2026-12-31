@@ -537,6 +537,8 @@ pub struct PagesCtl {
     detail_source: Option<QueueSource>,
     /// Ekli sayfanın eklenme yeniliği sıraları (karıştırma yeni eklenenlere hafifçe yönelir).
     detail_recency: HashMap<String, f32>,
+    /// Sıradaki `show_detail` satırlarının "Eklenme tarihi" metinleri (yerel liste).
+    detail_added: Vec<String>,
     /// Çalan kuyruğun kaynağı ve çalma durumu (detay sayfasındaki "Çal" düğmesi için).
     now_source: Option<QueueSource>,
     now_state: PlaybackState,
@@ -1218,6 +1220,7 @@ impl PagesCtl {
             home_smart: Vec::new(),
             detail_source: None,
             detail_recency: HashMap::new(),
+            detail_added: Vec::new(),
             now_source: None,
             now_state: PlaybackState::Stopped,
             batch: std::cell::RefCell::new(None),
@@ -4527,6 +4530,9 @@ impl PagesCtl {
             .collect();
         self.decorate_rows(&mut rows);
         self.mark_unavailable(&mut rows, &vm.tracks);
+        for (row, added) in rows.iter_mut().zip(std::mem::take(&mut self.detail_added)) {
+            row.added = added.into();
+        }
         // Yerel liste için `show_local_playlist` eklenme zamanlarından kendisi doldurur.
         self.detail_recency = match (page, &route) {
             (Page::Playlist, Some(PlaylistRoute::Liked)) => {
@@ -4621,6 +4627,7 @@ impl PagesCtl {
         d.set_meta(vm.meta.into());
         d.set_artist_id(vm.artist_id.into());
         d.set_has_album(vm.tracks.iter().any(|t| t.album.is_some()));
+        d.set_has_added(rows.iter().any(|r| !r.added.is_empty()));
         d.set_has_plays(vm.tracks.iter().any(|t| t.view_count.is_some()));
         if page == Page::Artist {
             self.artist_shown(
@@ -5128,6 +5135,16 @@ impl PagesCtl {
                     position: entry.position,
                     entry_uid: String::new(),
                 })
+            })
+            .collect();
+        let (now, offset) = (now_ms() / 1000, flowy_store::local_utc_offset_min());
+        self.detail_added = sorted
+            .iter()
+            .map(|entry| {
+                entry
+                    .added_at
+                    .map(|at| crate::cards::when::added(at, now, offset))
+                    .unwrap_or_default()
             })
             .collect();
         let tracks = sorted.iter().map(|entry| entry.track.clone()).collect();

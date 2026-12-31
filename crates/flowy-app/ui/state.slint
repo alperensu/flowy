@@ -110,6 +110,8 @@ export struct TrackRow {
     rating: int,
     // Kişisel notun ilk satırı (kısaltılmış); boşsa nottan söz edilmez, doluysa satırda not simgesi çıkar.
     note: string,
+    // Yerel listeye eklenme zamanı ("3 gün önce", "12 Ara 2026"); bilinmiyorsa boş.
+    added: string,
 }
 
 // Etiket çipi / ayar satırı: ad, kaç şarkıda olduğu, süzgeçte seçili mi.
@@ -597,6 +599,8 @@ export global DetailState {
     in-out property <bool> has-album;
     // Şarkılardan en az birinin dinlenme sayısı biliniyor ("Dinlenme" sütunu).
     in-out property <bool> has-plays;
+    // Satırların eklenme zamanı biliniyor (yalnız yerel liste).
+    in-out property <bool> has-added;
     in-out property <[Shelf]> shelves;
     // Sanatçı sayfası: herkesin sayıları (YouTube, Spotify, Flowy) ve kullanıcının kendi sayıları.
     in-out property <[StatChip]> audience;

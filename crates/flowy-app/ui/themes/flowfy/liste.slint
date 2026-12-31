@@ -1,0 +1,429 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, DetailState, MenuState, Page, Pages } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { ProgressRing } from "../../components/download.slint";
+import { DetailCover } from "../../components/detail_cover.slint";
+import { EnrichState } from "../../components/enrich.slint";
+import { PhoneList } from "../../pages/phone_list.slint";
+import { ZevkNotu } from "../plakci/liste_basligi.slint";
+import { Flowfy, Simge, Cip, Cal } from "parcalar.slint";
+
+// Sayfanın kapağından türeyen tonlar; geçiş 300 ms.
+export global SayfaTonu {
+    out property <color> acik: Theme.cover-tone(DetailState.tint, 0.80);
+    out property <color> orta: Theme.cover-tone(DetailState.tint, 0.45);
+    out property <color> koyu: Theme.cover-tone(DetailState.tint, 0.30);
+}
+
+// İndirme düğmesi: halka, onay ve hata aynı yerde.
+export component Indir inherits Simge {
+    property <bool> iniyor: DetailState.dl-state == 1;
+    size: 32px;
+    icon-size: 30px;
+    show-dot: false;
+    icon: root.iniyor ? @image-url("") : DetailState.dl-state == 2 ? @image-url("../../icons/circle-check-fill.svg")
+        : DetailState.dl-state == 3 ? @image-url("../../icons/pause.svg")
+        : DetailState.dl-state == 4 ? @image-url("../../icons/circle-alert.svg")
+        : @image-url("../../icons/asagi-daire.svg");
+    active: DetailState.dl-state == 2;
+    label: DetailState.dl-label;
+    clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+    if root.iniyor: ProgressRing {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        progress: DetailState.dl-progress;
+        indeterminate: DetailState.dl-progress <= 0.001;
+        tint: Theme.accent;
+    }
+}
+
+component Ad inherits Text {
+    text: DetailState.title;
+    font-family: Theme.font-display;
+    font-weight: 800;
+    visible: false;
+    accessible-role: none;
+}
+
+// Sıralama: seçili sıranın adı ve liste simgesi.
+export component Sirala inherits Rectangle {
+    property <string> ad: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
+    property <color> renk: ta.has-hover ? Theme.text : Theme.text-2;
+    width: ic.preferred-width;
+    accessible-role: button;
+    accessible-label: @tr("Sırala") + ": " + root.ad + (DetailState.sort-descending ? " ↓" : " ↑");
+    accessible-action-default => { PhoneList.sort-sheet(); }
+    ic := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Text { text: root.ad; font-size: Flowfy.yazi(14px); color: root.renk; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Image { width: 18px; height: 18px; source: @image-url("../../icons/list.svg"); colorize: root.renk; }
+        }
+    }
+    ta := TouchArea {
+        y: (parent.height - self.height) / 2;
+        height: min(parent.height, 40px);
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { PhoneList.sort-sheet(); }
+    }
+    KeyFocus { y: ta.y; height: ta.height; radius: 4px; activate => { PhoneList.sort-sheet(); } }
+}
+
+// Liste ve albüm başlığı: renkli üst bölüm (kapak, büyük ad, bilgi) ve altında eylem sırası.
+export component FlowfyBaslik inherits Rectangle {
+    in property <bool> compact;
+    out property <length> play-edge: cal.absolute-position.y + cal.height;
+    property <length> kare: root.compact ? 140px : root.width >= 1100px ? 232px : 192px;
+    property <length> ust-h: max(root.kare, bilgi.preferred-height) + 48px;
+    property <length> ad-w: root.width - 24px - root.kare - 24px - 24px;
+    property <float> olcek: Settings.text-scale;
+    // Uzun ad küçülür: 88, 64, 48, 32.
+    property <length> ad-boy: root.compact ? (a48.preferred-width <= root.ad-w ? a48.font-size : a32.font-size)
+        : a88.preferred-width <= root.ad-w ? a88.font-size : a64.preferred-width <= root.ad-w ? a64.font-size
+        : a48.preferred-width <= root.ad-w ? a48.font-size : a32.font-size;
+    property <bool> kendi: DetailState.local;
+    property <bool> liste: AppState.page == Page.playlist;
+    property <bool> disa: root.liste && DetailState.kind != "locallib" && DetailState.kind != "lanhost";
+    property <bool> bos-yerel: DetailState.kind == "locallib" && DetailState.tracks.length == 0;
+    property <color> acik: SayfaTonu.acik;
+    property <color> orta: SayfaTonu.orta;
+    property <color> koyu: SayfaTonu.koyu;
+    animate acik, orta, koyu { duration: Motion.medium; easing: Motion.ease; }
+    height: root.ust-h + (root.bos-yerel ? 16px : 104px);
+
+    a88 := Ad { font-size: 88px * root.olcek; letter-spacing: -3px; }
+    a64 := Ad { font-size: 64px * root.olcek; letter-spacing: -2.2px; }
+    a48 := Ad { font-size: 48px * root.olcek; letter-spacing: -1.6px; }
+    a32 := Ad { font-size: 32px * root.olcek; letter-spacing: -1px; }
+
+    Rectangle {
+        y: 0;
+        height: root.ust-h;
+        border-top-left-radius: Theme.r-panel;
+        border-top-right-radius: Theme.r-panel;
+        background: @linear-gradient(180deg, root.acik 0%, root.orta 100%);
+    }
+    // Eylem bölgesinin koyu tonu 232 px içinde panel rengine iner; satırlar bunun üstündedir.
+    Rectangle {
+        y: root.ust-h;
+        height: 232px;
+        background: @linear-gradient(180deg, root.koyu 0%, Theme.surface 100%);
+    }
+
+    Rectangle {
+        x: 24px;
+        y: root.ust-h - 24px - self.height;
+        width: root.kare;
+        height: root.kare;
+        border-radius: 4px;
+        drop-shadow-blur: Theme.lite ? 0px : 60px;
+        drop-shadow-offset-y: Theme.lite ? 0px : 4px;
+        drop-shadow-color: #00000080;
+        background: root.orta;
+        DetailCover { size: root.kare; border-radius: 4px; }
+    }
+    bilgi := VerticalLayout {
+        x: 24px + root.kare + 24px;
+        y: root.ust-h - 24px - self.height;
+        width: root.ad-w;
+        height: self.preferred-height;
+        Text {
+            text: root.kendi ? @tr("Çalma listesi") : DetailState.eyebrow;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text;
+            overflow: elide;
+        }
+        Rectangle {
+            height: root.ad-boy * 1.205;
+            Text {
+                x: -root.ad-boy * 0.045;
+                width: parent.width - self.x;
+                text: DetailState.title;
+                font-family: Theme.font-display;
+                font-size: root.ad-boy;
+                font-weight: 800;
+                letter-spacing: root.ad-boy * -0.034;
+                color: Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            // Kendi listende ada çift tık: yeniden adlandır.
+            TouchArea { enabled: root.kendi; double-clicked => { DetailState.rename(); } }
+        }
+        if DetailState.automatic-status != "": Text {
+            text: DetailState.automatic-status;
+            font-size: Flowfy.yazi(14px);
+            color: #ffffffb3;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            padding-top: 8px;
+            spacing: 6px;
+            alignment: start;
+            if root.kendi: VerticalLayout {
+                alignment: center;
+                Image { width: 22px; height: 22px; source: @image-url("../../brand/flowy-mark-small-color.svg"); }
+            }
+            if root.kendi || DetailState.subtitle != "": Text {
+                property <bool> bag: DetailState.artist-id != "" && DetailState.kind == "album";
+                max-width: root.ad-w * 0.6;
+                text: DetailState.subtitle != "" ? DetailState.subtitle : @tr("Senin listen");
+                font-size: Flowfy.yazi(14px);
+                font-weight: 700;
+                color: Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+                accessible-role: button;
+                accessible-label: self.text;
+                accessible-enabled: self.bag;
+                accessible-action-default => { if self.bag { AppState.navigate(Page.artist, DetailState.artist-id); } }
+                if bag-ta.has-hover: Rectangle { y: parent.height - 3px; height: 1px; background: Theme.text; }
+                bag-ta := TouchArea {
+                    enabled: parent.bag;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                }
+                KeyFocus { enabled: parent.bag; radius: 4px; activate => { AppState.navigate(Page.artist, DetailState.artist-id); } }
+            }
+            if DetailState.meta != "": Text {
+                text: (root.kendi || DetailState.subtitle != "" ? "• " : "") + DetailState.meta;
+                font-size: Flowfy.yazi(14px);
+                color: #ffffffb3;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            if DetailState.taste-off: ZevkNotu { }
+        }
+    }
+
+    sira := HorizontalLayout {
+        visible: !root.bos-yerel;
+        y: root.ust-h;
+        height: root.bos-yerel ? 0px : 104px;
+        x: 0;
+        width: root.width;
+        padding-left: 24px;
+        padding-right: 16px;
+        spacing: 23px;
+        VerticalLayout {
+            alignment: center;
+            cal := Cal {
+                cap: 56px;
+                caliyor: DetailState.source-active && AppState.now.playing;
+                enabled: DetailState.tracks.length > 0 || DetailState.source-active;
+                clicked => { DetailState.play-all(); }
+            }
+        }
+        // Çerçeveli küçük kapak: listeye öneri getirir (yalnız kendi listende).
+        if root.kendi && DetailState.tracks.length > 0: VerticalLayout {
+            alignment: center;
+            oneri := Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 6px;
+                border-width: 2px;
+                border-color: oneri-ta.has-hover ? Theme.text : Theme.text-2;
+                accessible-role: button;
+                accessible-label: @tr("Listeyi zenginleştir");
+                accessible-action-default => { EnrichState.start(); }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 3px;
+                    clip: true;
+                    background: root.orta;
+                    Image { width: 100%; height: 100%; source: DetailState.art; image-fit: cover; }
+                    if !DetailState.has-art: Image { width: 16px; height: 16px; source: @image-url("../../icons/sparkles.svg"); colorize: Theme.text; }
+                }
+                oneri-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { EnrichState.start(); } }
+                KeyFocus { radius: 6px; activate => { EnrichState.start(); } }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/shuffle.svg");
+                icon-size: 30px;
+                show-dot: AppState.now.shuffle && DetailState.source-active;
+                active: AppState.now.shuffle && DetailState.source-active;
+                label: @tr("Karıştırarak çal");
+                enabled: DetailState.tracks.length > 1;
+                clicked => { DetailState.shuffle-all(); }
+            }
+        }
+        if DetailState.dl-visible: VerticalLayout { alignment: center; Indir { } }
+        if root.disa: VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/user-plus.svg");
+                icon-size: 28px;
+                show-dot: false;
+                label: @tr("Çalma listesini dışa aktar");
+                clicked => {
+                    MenuState.keyboard = false;
+                    DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                }
+            }
+        }
+        if !root.disa && DetailState.can-pin: VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: DetailState.pinned ? @image-url("../../icons/circle-check-fill.svg") : @image-url("../../icons/circle-plus.svg");
+                icon-size: 28px;
+                show-dot: false;
+                active: DetailState.pinned;
+                label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle");
+                clicked => { DetailState.toggle-pin(); }
+            }
+        }
+        if PhoneList.has-menu: VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/ellipsis.svg");
+                icon-size: 28px;
+                show-dot: false;
+                label: @tr("Diğer seçenekler");
+                clicked => { MenuState.keyboard = false; PhoneList.more(self.absolute-position.x, self.absolute-position.y + self.height + 4px); }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            if DetailState.resume-label != "" && self.width >= 120px: Cip {
+                x: 0;
+                width: min(parent.width, self.dogal);
+                secilir: false;
+                zemin: Theme.hover;
+                text: DetailState.resume-label;
+                clicked => { DetailState.resume(); }
+            }
+        }
+        if DetailState.selected-count == 0: HorizontalLayout {
+            spacing: 6px;
+            if DetailState.tracks.length > 0: VerticalLayout {
+                alignment: center;
+                Simge {
+                    icon: @image-url("../../icons/search.svg");
+                    active: DetailState.filter-open;
+                    label: @tr("Listede ara");
+                    clicked => {
+                        DetailState.filter-open = !DetailState.filter-open;
+                        if !DetailState.filter-open { DetailState.filter-query = ""; }
+                    }
+                }
+            }
+            if PhoneList.can-sort: Sirala { }
+        }
+        if DetailState.selected-count > 0: HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: @tr("{n} şarkı seçili" | "{n} şarkı seçili" % DetailState.selected-count);
+                font-size: Flowfy.yazi(14px);
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: center;
+                Cip { text: @tr("Vazgeç"); secilir: false; zemin: Theme.hover; clicked => { DetailState.clear-selection(); } }
+            }
+        }
+    }
+}
+
+// Kaydırınca tepede kalan şerit: yeşil çal düğmesi ve liste adı.
+export component YapisikBaslik inherits Rectangle {
+    background: SayfaTonu.koyu;
+    border-top-left-radius: Theme.r-panel;
+    border-top-right-radius: Theme.r-panel;
+    TouchArea { }
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Cal {
+                caliyor: DetailState.source-active && AppState.now.playing;
+                clicked => { DetailState.play-all(); }
+            }
+        }
+        Text {
+            text: DetailState.title;
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(24px);
+            font-weight: 700;
+            color: Theme.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Sanatçı sayfasının eylem sırası.
+export component SanatciEylem inherits Rectangle {
+    callback menu(length, length, bool);
+    height: 72px;
+    HorizontalLayout {
+        alignment: start;
+        spacing: 22px;
+        VerticalLayout {
+            alignment: center;
+            Cal {
+                cap: 56px;
+                caliyor: DetailState.source-active && AppState.now.playing;
+                enabled: DetailState.tracks.length > 0 || DetailState.source-active;
+                clicked => { DetailState.play-all(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/shuffle.svg");
+                icon-size: 30px;
+                show-dot: false;
+                label: @tr("Karıştırarak çal");
+                enabled: DetailState.tracks.length > 1;
+                clicked => { DetailState.shuffle-all(); }
+            }
+        }
+        if DetailState.can-pin: VerticalLayout {
+            alignment: center;
+            Cip {
+                text: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Sabitle");
+                label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle");
+                kalin: true;
+                secilir: false;
+                sol: 16px;
+                zemin: Theme.hover;
+                clicked => { DetailState.toggle-pin(); }
+            }
+        }
+        if DetailState.can-radio: VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/radio.svg");
+                icon-size: 28px;
+                show-dot: false;
+                label: @tr("Sanatçı radyosu");
+                clicked => { DetailState.radio(); }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/ellipsis.svg");
+                icon-size: 28px;
+                show-dot: false;
+                label: @tr("Diğer seçenekler");
+                clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px, false); }
+            }
+        }
+    }
+}

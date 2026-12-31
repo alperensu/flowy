@@ -101,6 +101,47 @@ pub fn month_year(m: usize, year: i32) -> String {
     tf("{month} {year}", &[("month", &month(m)), ("year", &year)])
 }
 
+/// Unix gününün takvimi: yıl, ay (0 ocak), ayın günü.
+fn civil(days: i64) -> (i64, usize, i64) {
+    // Howard Hinnant'ın civil_from_days algoritması.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 2 } else { mp - 10 };
+    (
+        yoe + era * 400 + i64::from(month < 2),
+        month as usize,
+        doy - (153 * mp + 2) / 5 + 1,
+    )
+}
+
+/// Listeye eklenme zamanı: yakın günler sözle, dört haftadan eskisi tarihle ("12 Ara 2026").
+/// Zamanlar unix saniyesi; `offset_min` yerel saatin UTC farkı.
+pub fn added(at: i64, now: i64, offset_min: i32) -> String {
+    let day = |secs: i64| (secs + i64::from(offset_min) * 60).div_euclid(86_400);
+    match day(now) - day(at) {
+        // Saati ileri alınmış cihazdan kalan kayıt da bugün sayılır.
+        i64::MIN..=0 => t("Bugün").to_string(),
+        1 => t("Dün").to_string(),
+        n @ 2..=6 => tn("{n} gün önce", n as usize),
+        n @ 7..=27 => tn("{n} hafta önce", (n / 7) as usize),
+        _ => {
+            let (year, month, day) = civil(day(at));
+            tf(
+                "{day} {month} {year}",
+                &[
+                    ("day", &day),
+                    ("month", &month_short(month)),
+                    ("year", &year),
+                ],
+            )
+        }
+    }
+}
+
 /// Binlik ayraçlı sayı.
 pub fn number(n: u64) -> String {
     let sep = match active() {
@@ -228,5 +269,22 @@ mod tests {
             "Dinlemenin %18\u{a0}kadarı onunla"
         );
         assert_eq!((month_days(2028, 1), month_days(2100, 1)), (29, 28));
+    }
+
+    #[test]
+    fn added_dates_are_words_for_four_weeks_then_a_date() {
+        // 1 Ocak 2027 00.30, UTC+3.
+        let now = 1_798_752_600;
+        let ago = |days: i64| added(now - days * 86_400, now, 180);
+        assert_eq!(added(now + 9_999, now, 180), "Bugün");
+        assert_eq!((ago(0), ago(1)), ("Bugün".into(), "Dün".into()));
+        // Bir saat önce ama yerel saatle dün.
+        assert_eq!(added(now - 3_600, now, 180), "Dün");
+        assert_eq!((ago(3), ago(6)), ("3 gün önce".into(), "6 gün önce".into()));
+        assert_eq!((ago(7), ago(27)), ("1 hafta önce".into(), "3 hafta önce".into()));
+        assert_eq!(ago(28), "4 Ara 2026");
+        assert_eq!(ago(366), "31 Ara 2025");
+        assert_eq!(civil(0), (1970, 0, 1));
+        assert_eq!(civil(11_016), (2000, 1, 29));
     }
 }

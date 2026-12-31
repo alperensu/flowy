@@ -1070,9 +1070,14 @@ pub(crate) mod tests {
             ] {
                 assert_eq!(slot, if matches!(kind, 1..=3 | 7) { kind } else { 0 });
             }
-            for slot in [slots.get_liste_basligi(), slots.get_calan_govde()] {
-                assert_eq!(slot, if matches!(kind, 1..=3) { kind } else { 0 });
-            }
+            assert_eq!(
+                slots.get_liste_basligi(),
+                if matches!(kind, 1..=3 | 7) { kind } else { 0 }
+            );
+            assert_eq!(
+                slots.get_calan_govde(),
+                if matches!(kind, 1..=3) { kind } else { 0 }
+            );
             for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {
                 assert_eq!(slot, if matches!(kind, 1 | 3) { kind } else { 0 });
             }

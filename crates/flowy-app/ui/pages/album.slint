@@ -11,6 +11,7 @@ import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { Kunye, KunyeSutun } from "../themes/sinema/liste.slint";
 import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
+import { FlowfyBaslik, YapisikBaslik } from "../themes/flowfy/liste.slint";
 
 export component DetailHeader inherits Rectangle {
     in property <bool> compact;
@@ -588,12 +589,17 @@ export component TrackListPage inherits Rectangle {
     property <bool> sinema: LayoutSlots.liste-basligi == 2 && !Phone.active;
     property <bool> sutun: root.sinema && root.width >= 800px && root.height >= 400px;
     property <length> bilgi-w: !root.sutun ? 0px : root.width >= 1050px ? 304px : 232px;
-    property <bool> narrow: root.width - root.bilgi-w < 760px;
+    // Flowfy: Klasik gibi araçlar başlıktadır, satırlar panel kenarından 24 px içeridedir.
+    property <bool> flowfy: Theme.kind == 7;
+    property <bool> basta: Theme.kind == 0 || root.flowfy;
+    property <bool> narrow: root.width - root.bilgi-w < (root.flowfy ? 580px : 760px);
+    property <bool> eklenme: root.flowfy && DetailState.has-added && root.width >= 800px;
+    property <bool> dinlenme: !root.narrow && DetailState.has-plays && (!root.flowfy || root.width >= (root.eklenme ? 1000px : 700px));
     property <bool> compact: root.height < 600px || root.width < 700px;
     property <length> scroll-offset;
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
-        if Theme.kind == 0 && !Phone.active { PhoneList.pick(root.width - 48px, 240px); }
+        if root.basta && !Phone.active { PhoneList.pick(root.width - 48px, 240px); }
     }
     property <length> play-threshold: root.compact ? 200px : 252px;
 
@@ -640,9 +646,13 @@ export component TrackListPage inherits Rectangle {
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length == 0: VerticalLayout {
         x: root.bilgi-w;
         width: root.width - self.x;
-        padding-left: Theme.sp-32;
-        padding-right: Theme.sp-32;
-        padding-top: Theme.sp-16;
+        padding-left: root.flowfy ? 24px : Theme.sp-32;
+        padding-right: root.flowfy ? 24px : Theme.sp-32;
+        padding-top: root.flowfy ? 0px : Theme.sp-16;
+        if LayoutSlots.liste-basligi == 7: Rectangle {
+            height: bos-baslik.height;
+            bos-baslik := FlowfyBaslik { x: -24px; width: parent.width + 48px; compact: root.compact; }
+        }
         if root.sinema && !root.sutun: Kunye { yatay: true; compact: true; }
         if LayoutSlots.liste-basligi == 0: DetailHeader {
             compact: root.compact;
@@ -651,7 +661,7 @@ export component TrackListPage inherits Rectangle {
         if LayoutSlots.liste-basligi == 1: PlakciBaslik {
             compact: root.compact;
         }
-        if Theme.kind != 0 && DetailState.local: LocalPlaylistActions {}
+        if !root.basta && DetailState.local: LocalPlaylistActions {}
         // Boş/yeni liste: öneriler satır içinde (tek dokunuşla eklenir).
         if DetailState.local && EnrichState.status != 0: EnrichPanel {}
         if LayoutSlots.bos-durum == 0 && (!DetailState.local || EnrichState.status != 2): EmptyState {
@@ -667,7 +677,7 @@ export component TrackListPage inherits Rectangle {
     }
 
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
-        x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
+        x: root.sinema ? root.bilgi-w + 16px : root.basta ? 0px : Theme.sp-16;
         y: root.sinema ? 20px : 0px;
         height: root.sinema ? root.height - 40px : root.height;
         changed content-y => { root.scroll-offset = self.content-y; }
@@ -683,8 +693,17 @@ export component TrackListPage inherits Rectangle {
         }
         width: root.width - self.x - (root.sinema ? 40px : 0px);
         for t[i] in DetailState.tracks: VerticalLayout {
-            padding-left: Theme.kind == 0 ? 20px : Theme.sp-16;
-            padding-right: Theme.kind == 0 ? 20px : Theme.sp-16;
+            padding-left: root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
+            padding-right: root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
+            if i == 0 && LayoutSlots.liste-basligi == 7: Rectangle {
+                height: baslik.height;
+                baslik := FlowfyBaslik {
+                    x: -24px;
+                    width: parent.width + 48px;
+                    compact: root.compact;
+                    changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
+                }
+            }
             if i == 0 && root.sinema && !root.sutun: Kunye {
                 yatay: true;
                 compact: true;
@@ -703,8 +722,8 @@ export component TrackListPage inherits Rectangle {
                 compact: root.compact;
                 changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
-            if i == 0 && Theme.kind != 0 && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "lanhost"): LocalPlaylistActions {}
-            if i == 0 && Theme.kind != 0 && DetailState.kind == "locallib": LocalLibActions {}
+            if i == 0 && !root.basta && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "lanhost"): LocalPlaylistActions {}
+            if i == 0 && !root.basta && DetailState.kind == "locallib": LocalLibActions {}
             if i == 0 && DetailState.local && EnrichState.status != 0: EnrichPanel {}
             if i == 0 && Theme.kind == 0 && DetailState.resume-label != "": HorizontalLayout {
                 padding-left: 12px;
@@ -716,22 +735,24 @@ export component TrackListPage inherits Rectangle {
                 }
             }
             if i == 0 && DetailState.filter-open: TextField {
-                placeholder: Theme.kind == 0 ? @tr("Listede ara") : @tr("Kitaplığı filtrele");
+                placeholder: root.basta ? @tr("Listede ara") : @tr("Kitaplığı filtrele");
                 text <=> DetailState.filter-query;
                 init => { self.focus-input(); }
             }
             if i == 0 && Theme.kind != 0: TableHeader {
-                show-plays: !root.narrow && DetailState.has-plays;
+                show-plays: root.dinlenme;
+                show-added: root.eklenme;
                 show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
                 show-art: Theme.kind != 3 && DetailState.kind != "album";
             }
-            if i == 0: Rectangle { height: Theme.sp-8; }
+            if i == 0: Rectangle { height: root.flowfy ? 12px : Theme.sp-8; }
             if !DetailState.filter-open || LibraryState.sidebar-matches(t.title, t.artist + " " + t.album, DetailState.filter-query): TrackTableRow {
                 track: t;
                 list: "detail";
                 index: i;
                 count: DetailState.tracks.length;
-                show-plays: !root.narrow && DetailState.has-plays;
+                show-plays: root.dinlenme;
+                show-added: root.eklenme;
                 selectable: DetailState.selectable;
                 selected: DetailState.selectable && i < DetailState.selected.length && DetailState.selected[i];
                 reorderable: DetailState.reorderable && !DetailState.filter-open;
@@ -743,7 +764,12 @@ export component TrackListPage inherits Rectangle {
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
         }
     }
-    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px): Rectangle {
+    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px) && root.flowfy: YapisikBaslik {
+        y: 0px;
+        height: 64px;
+        width: root.width;
+    }
+    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px) && !root.flowfy: Rectangle {
         y: 0px;
         height: 64px;
         width: root.width;
