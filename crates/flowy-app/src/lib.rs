@@ -55,6 +55,7 @@ mod selection;
 pub mod session_cover;
 pub mod setup;
 pub mod sinema;
+pub mod sinema_background;
 mod theme_fonts;
 pub mod titlebar;
 mod transfer;

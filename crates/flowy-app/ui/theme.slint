@@ -157,6 +157,7 @@ export global Theme {
             || id == "game-list" || id == "game-exclude" || (id == "close-to-tray" && !Settings.tray-ready)) ? false
             : id == "theme-mode" ? kind != 2
             : id == "screen-light" ? kind == 3
+            : id == "sinema-background" ? kind == 2
             : id == "accent" ? kind == 0 || kind == 2 || kind == 4
             : id == "cover-bg" || id == "cover-round" ? kind == 0 || kind == 2
             : id == "transparency" || id == "backdrop" || id == "animations-background" ? kind == 0

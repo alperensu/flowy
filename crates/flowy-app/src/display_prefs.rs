@@ -692,6 +692,7 @@ pub(crate) mod tests {
             for (id, visible) in [
                 ("theme-mode", kind != 2),
                 ("screen-light", kind == 3),
+                ("sinema-background", kind == 2),
                 ("accent", matches!(kind, 0 | 2 | 4)),
                 ("cover-bg", matches!(kind, 0 | 2)),
                 ("cover-round", matches!(kind, 0 | 2)),

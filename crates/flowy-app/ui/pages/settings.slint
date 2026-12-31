@@ -15,6 +15,7 @@ import { ConnectionsSection } from "settings_connections.slint";
 import { LocalFilesSection } from "local_files.slint";
 import { DevicesSection } from "devices.slint";
 import { HeadphoneState } from "headphones.slint";
+import { Sinema } from "../themes/sinema/perde.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
@@ -1078,6 +1079,21 @@ export component SettingsPage inherits Rectangle {
                             text: item;
                             selected: Theme.screen-light == i;
                             clicked => { Theme.screen-light = i; SettingsState.display-changed(); }
+                        }
+                    }
+                    if Theme.kind == 2 && SettingsState.shown("sinema-background", 0): Row {
+                        sid: "sinema-background";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Arka plan görseli");
+                        hint: @tr("Seçtiğin görsel Sinema zemininde kullanılır.");
+                        PillButton {
+                            text: @tr("Resim seç");
+                            clicked => { Sinema.pick-background(); }
+                        }
+                        PillButton {
+                            text: @tr("Arka planı kaldır");
+                            enabled: Sinema.user-background.width > 0;
+                            clicked => { Sinema.remove-background(); }
                         }
                     }
                     if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {

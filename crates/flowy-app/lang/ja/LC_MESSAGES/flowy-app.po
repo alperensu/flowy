@@ -478,12 +478,28 @@ msgid "Arayüzdeki geçişlerin ne kadar canlı olacağı."
 msgstr "画面切り替えの動きを調整します。"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Arka plan görseli"
+msgstr "背景画像"
+
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Arka plan görseli işlenemedi."
+msgstr "背景画像を処理できませんでした。"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Arka plan görseli seç"
+msgstr "背景画像を選択"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Arka plan renk akışı"
 msgstr "背景の色の流れ"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Arka planda sürsün"
 msgstr "バックグラウンドで続行"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Arka planı kaldır"
+msgstr "背景を削除"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
 msgid "Arkadaşa gönder"
@@ -2304,6 +2320,10 @@ msgstr "他のタブも確認してください。"
 msgid "Diğer seçenekler"
 msgstr "その他のオプション"
 
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Dosya 24 MB sınırını aşıyor."
+msgstr "ファイルサイズが24 MBの上限を超えています。"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya biçimi tanınamadı. CSV (başlık satırlı), Apple Music kitaplık XML’i, M3U/M3U8, metin listesi ya da Spotify veri arşivi seç."
 msgstr "ファイル形式を認識できません。ヘッダー行付きの CSV、Apple Music ライブラリの XML、M3U/M3U8、テキストリスト、または Spotify のデータアーカイブを選んでください。"
@@ -3245,6 +3265,10 @@ msgstr "画像キャッシュの容量"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görsel önbelleğini temizle"
 msgstr "画像キャッシュを削除"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Görseller"
+msgstr "画像"
 
 #: crates/flowy-app/src/card_sheet.rs
 msgid "Görüntü kopyalanamadı"
@@ -5710,6 +5734,18 @@ msgstr "色、透明効果、文字サイズ、表示密度。"
 msgid "Renkler aylardan geliyor."
 msgstr "色は月ごとです。"
 
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Resim 20 megapiksel sınırını aşıyor."
+msgstr "画像は2000万画素の上限を超えています。"
+
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Resim dosyası okunamadı."
+msgstr "画像ファイルを読み込めませんでした。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Resim seç"
+msgstr "画像を選択"
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Reverb"
 msgstr "リバーブ"
@@ -6134,6 +6170,10 @@ msgstr "選択した曲は「{0}」に追加されます。既存の曲はスキ
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Seçtiğin aralıkta dinlediğin şarkılar, ilk dinlediğin sırayla ve her biri bir kez yeni bir listeye eklenir."
 msgstr "選んだ期間に聴いた曲が、最初に聴いた順に1曲ずつ新しいリストに追加されます。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçtiğin görsel Sinema zemininde kullanılır."
+msgstr "選択した画像をシネマの背景に使用します。"
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır."

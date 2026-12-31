@@ -518,6 +518,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "Ekran ışığı",
         "Hi-Fi ekranının ve listelerin rengi. yeşil kehribar buz mavisi kırmızı",
     ),
+    e(
+        "sinema-background",
+        0,
+        "Arka plan görseli",
+        "Seçtiğin görsel Sinema zemininde kullanılır.",
+    ),
     e("setup", 0, "Kurulumu yeniden aç", "ilk kurulum başlangıç"),
     e(
         "theme-mode",

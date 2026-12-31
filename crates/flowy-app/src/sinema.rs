@@ -347,4 +347,25 @@ mod tests {
         assert!(pixels.height() >= 1);
         assert_eq!(normalized_ratio(f32::NAN), 1.6);
     }
+
+    #[test]
+    fn removed_personal_background_falls_back_to_song_cover() {
+        use crate::display_prefs::tests::test_window;
+
+        let ui = test_window();
+        let global = ui.global::<Sinema>();
+        let mut cover = Pixels::new(8, 8);
+        cover
+            .make_mut_slice()
+            .fill(Rgba8Pixel::new(10, 20, 30, 255));
+        let cover = Image::from_rgba8(cover);
+        assert_eq!(global.invoke_background(cover.clone()).size(), cover.size());
+
+        let custom = Pixels::new(16, 16);
+        global.set_user_background(Image::from_rgba8(custom));
+        assert_eq!(global.invoke_background(cover.clone()).size().width, 16);
+
+        global.set_user_background(Image::default());
+        assert_eq!(global.invoke_background(cover.clone()).size(), cover.size());
+    }
 }

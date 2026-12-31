@@ -1705,8 +1705,123 @@ impl PagesCtl {
         if let Some(ui) = self.ui() {
             ui.global::<SettingsState>()
                 .set_data_dir(dir.display().to_string().into());
+            let generation = crate::sinema_background::begin_operation();
+            let weak = ui.as_weak();
+            let restore_dir = dir.clone();
+            if std::thread::Builder::new()
+                .name("flowy-sinema-background".into())
+                .spawn(move || {
+                    let result = crate::sinema_background::restore(&restore_dir, generation);
+                    let _ = weak.upgrade_in_event_loop(move |ui| {
+                        if !crate::sinema_background::is_current(generation) {
+                            return;
+                        }
+                        match result {
+                            Ok(Some(pixels)) => ui
+                                .global::<crate::Sinema>()
+                                .set_user_background(slint::Image::from_rgba8(pixels)),
+                            Ok(None) => {}
+                            Err(error) => {
+                                with_shell(|shell| shell.show_toast(error.message()));
+                            }
+                        }
+                    });
+                })
+                .is_err()
+            {
+                crate::warn("Sinema arka planı yükleme iş parçacığı başlatılamadı");
+            }
         }
         self.data_dir = Some(dir);
+    }
+
+    fn pick_sinema_background(&self) {
+        let (Some(ui), Some(data_dir)) = (self.ui(), self.data_dir.clone()) else {
+            toast(t("Dosya seçici açılamadı."));
+            return;
+        };
+        let weak = ui.as_weak();
+        let started = crate::window::pick_file(
+            ui.window(),
+            t("Arka plan görseli seç"),
+            t("Görseller"),
+            "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif",
+            {
+                let picker_weak = weak.clone();
+                move |selected| {
+                    let Some(source) = selected else { return };
+                    let generation = crate::sinema_background::begin_operation();
+                    let worker_weak = picker_weak.clone();
+                    if std::thread::Builder::new()
+                        .name("flowy-sinema-background".into())
+                        .spawn(move || {
+                            let result = crate::sinema_background::store_selected(
+                                &source,
+                                &data_dir,
+                                generation,
+                            );
+                            let _ = worker_weak.upgrade_in_event_loop(move |ui| {
+                                if !crate::sinema_background::is_current(generation) {
+                                    return;
+                                }
+                                match result {
+                                    Ok(Some(pixels)) => ui
+                                        .global::<crate::Sinema>()
+                                        .set_user_background(slint::Image::from_rgba8(pixels)),
+                                    Ok(None) => {}
+                                    Err(error) => {
+                                        with_shell(|shell| shell.show_toast(error.message()));
+                                    }
+                                }
+                            });
+                        })
+                        .is_err()
+                    {
+                        let _ = picker_weak.upgrade_in_event_loop(move |_| {
+                            with_shell(|shell| {
+                                shell.show_toast(
+                                    crate::sinema_background::BackgroundError::Io.message(),
+                                )
+                            });
+                        });
+                    }
+                }
+            },
+        );
+        if !started {
+            toast(t("Dosya seçici açılamadı."));
+        }
+    }
+
+    fn remove_sinema_background(&self) {
+        let (Some(ui), Some(data_dir)) = (self.ui(), self.data_dir.clone()) else {
+            return;
+        };
+        let generation = crate::sinema_background::begin_operation();
+        let weak = ui.as_weak();
+        if std::thread::Builder::new()
+            .name("flowy-sinema-background".into())
+            .spawn(move || {
+                let result = crate::sinema_background::remove(&data_dir, generation);
+                let _ = weak.upgrade_in_event_loop(move |ui| {
+                    if !crate::sinema_background::is_current(generation) {
+                        return;
+                    }
+                    match result {
+                        Ok(true) => ui
+                            .global::<crate::Sinema>()
+                            .set_user_background(slint::Image::default()),
+                        Ok(false) => {}
+                        Err(error) => {
+                            with_shell(|shell| shell.show_toast(error.message()));
+                        }
+                    }
+                });
+            })
+            .is_err()
+        {
+            toast(crate::sinema_background::BackgroundError::Io.message());
+        }
     }
 
     pub fn set_offline_cache(&mut self, cache: Option<Arc<flowy_core::MediaCache>>) {
@@ -8071,6 +8186,10 @@ fn wire(ui: &AppWindow) {
         });
     crate::plakci::wire(ui);
     crate::sinema::wire(ui);
+    ui.global::<crate::Sinema>()
+        .on_pick_background(|| with_pages(|p| p.pick_sinema_background()));
+    ui.global::<crate::Sinema>()
+        .on_remove_background(|| with_pages(|p| p.remove_sinema_background()));
     ui.global::<crate::Sinema>().on_radyo(|id, name| {
         with_pages(|p| p.sinema_radyo(id.as_str(), name.as_str()));
     });

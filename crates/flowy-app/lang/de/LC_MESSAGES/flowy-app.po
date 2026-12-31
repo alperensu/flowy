@@ -482,12 +482,28 @@ msgid "Arayüzdeki geçişlerin ne kadar canlı olacağı."
 msgstr "Bestimmt, wie stark die Übergänge animiert sind."
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Arka plan görseli"
+msgstr "Hintergrundbild"
+
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Arka plan görseli işlenemedi."
+msgstr "Das Hintergrundbild konnte nicht verarbeitet werden."
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Arka plan görseli seç"
+msgstr "Hintergrundbild auswählen"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Arka plan renk akışı"
 msgstr "Farbverlauf im Hintergrund"
 
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Arka planda sürsün"
 msgstr "Im Hintergrund weiterlaufen"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Arka planı kaldır"
+msgstr "Hintergrund entfernen"
 
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs crates/flowy-app/src/pages/mod.rs
 msgid "Arkadaşa gönder"
@@ -2315,6 +2331,10 @@ msgstr "Sieh dir die anderen Tabs an."
 msgid "Diğer seçenekler"
 msgstr "Weitere Optionen"
 
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Dosya 24 MB sınırını aşıyor."
+msgstr "Die Datei überschreitet das Limit von 24 MB."
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Dosya biçimi tanınamadı. CSV (başlık satırlı), Apple Music kitaplık XML’i, M3U/M3U8, metin listesi ya da Spotify veri arşivi seç."
 msgstr "Dateiformat nicht erkannt. Wähle eine CSV-Datei (mit Kopfzeile), eine Apple-Music-Mediathek-XML, M3U/M3U8, eine Textliste oder ein Spotify-Datenarchiv."
@@ -3258,6 +3278,10 @@ msgstr "Bildcache-Größe"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Görsel önbelleğini temizle"
 msgstr "Bildcache leeren"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Görseller"
+msgstr "Bilder"
 
 #: crates/flowy-app/src/card_sheet.rs
 msgid "Görüntü kopyalanamadı"
@@ -5727,6 +5751,18 @@ msgstr "Farbe, Transparenz, Schriftgröße und Anzeigedichte."
 msgid "Renkler aylardan geliyor."
 msgstr "Die Farben stehen für die Monate."
 
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Resim 20 megapiksel sınırını aşıyor."
+msgstr "Das Bild überschreitet die Grenze von 20 Megapixeln."
+
+#: crates/flowy-app/src/sinema_background.rs
+msgid "Resim dosyası okunamadı."
+msgstr "Die Bilddatei konnte nicht gelesen werden."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Resim seç"
+msgstr "Bild auswählen"
+
 #: crates/flowy-app/ui/shell/tune_panel.slint
 msgid "Reverb"
 msgstr "Hall"
@@ -6152,6 +6188,10 @@ msgstr "Deine Auswahl wird zur Playlist „{0}“ hinzugefügt; bereits vorhande
 #: crates/flowy-app/src/pages/controller/list_tools_ctl.rs
 msgid "Seçtiğin aralıkta dinlediğin şarkılar, ilk dinlediğin sırayla ve her biri bir kez yeni bir listeye eklenir."
 msgstr "Die Titel, die du im gewählten Zeitraum gehört hast, kommen in eine neue Liste – in der Reihenfolge des ersten Hörens und jeweils nur einmal."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Seçtiğin görsel Sinema zemininde kullanılır."
+msgstr "Das ausgewählte Bild wird als Hintergrund im Kinomodus verwendet."
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Seçtiğin kulaklığın sesini ölçümüne göre dengeler. Bu ses çıkışı için saklanır."
