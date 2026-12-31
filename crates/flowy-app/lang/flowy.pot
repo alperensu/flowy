@@ -9826,3 +9826,15 @@ msgstr ""
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr ""
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr ""
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr ""

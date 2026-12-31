@@ -9828,3 +9828,15 @@ msgstr "≈ {n} kbps (by format)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} kbps (from file size)"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Pitch Black"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Pitch Black: a pure black background, thin lines, a Coral accent."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "In this theme it starts as Coral."

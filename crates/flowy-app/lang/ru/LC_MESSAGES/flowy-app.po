@@ -9914,3 +9914,15 @@ msgstr "≈ {n} кбит/с (по формату)"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "≈ {n} кбит/с (по размеру файла)"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Чёрная"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Чёрная: чисто чёрный фон, тонкие линии, коралловый акцент."
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "В этой теме сначала используется коралловый."

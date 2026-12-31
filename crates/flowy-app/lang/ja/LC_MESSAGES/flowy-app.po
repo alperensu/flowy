@@ -9742,3 +9742,15 @@ msgstr "約 {n} kbps（形式から）"
 #: crates/flowy-app/src/pages/track_details.rs
 msgid "≈ {n} kb/sn (dosya boyundan)"
 msgstr "約 {n} kbps（ファイルサイズから）"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "漆黒"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "漆黒：真っ黒な背景、細い線、コーラルのアクセント。"
+
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "このテーマではコーラルから始まります。"
