@@ -92,11 +92,11 @@ component Modes inherits VerticalLayout {
     in property <bool> stacked;
     alignment: start;
     spacing: 16px;
-    if root.stacked && Theme.kind != 2: VerticalLayout {
+    if root.stacked && Theme.kind != 2 && !Theme.siyah: VerticalLayout {
         spacing: 6px;
         for i in 2: ModeButton { index: i; }
     }
-    if !root.stacked && Theme.kind != 2: HorizontalLayout {
+    if !root.stacked && Theme.kind != 2 && !Theme.siyah: HorizontalLayout {
         spacing: 8px;
         alignment: start;
         for i in 2: ModeButton { index: i; }
@@ -115,7 +115,7 @@ component Modes inherits VerticalLayout {
                 label: "";
                 description: @tr("Renk ") + (i + 1);
                 checkbox: true;
-                selected: SettingsState.accent == i + 1;
+                selected: SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0);
                 check: false;
                 paper: sw;
                 quiet: true;
@@ -136,7 +136,7 @@ export component ThemePicker inherits Rectangle {
     in property <bool> compact;
     in property <bool> landscape;
     in property <length> available;
-    property <int> selected: SetupState.theme-index(Theme.kind);
+    property <int> selected: SetupState.theme-index(Theme.chosen);
     property <SetupTheme> item: SetupState.themes[root.selected];
     property <bool> mobile: Phone.active;
     property <bool> wide: !root.narrow && !root.compact;
@@ -245,7 +245,7 @@ export component ThemePicker inherits Rectangle {
                 label: "";
                 description: item.name + ". " + item.detail;
                 radio: true;
-                selected: item.kind == Theme.kind;
+                selected: item.kind == Theme.chosen;
                 start: true;
                 check: false;
                 quiet: true;

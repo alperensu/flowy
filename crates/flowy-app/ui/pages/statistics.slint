@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { OptionSheet } from "../state.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -67,6 +68,7 @@ component CoverLine inherits HorizontalLayout {
             height: self.width;
             image-fit: cover;
         }
+        if Theme.siyah: CoverLine { border-radius: Theme.r-cover-s; }
     }
     VerticalLayout {
         horizontal-stretch: 1;

@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
@@ -89,6 +90,33 @@ component BrowseRow inherits HorizontalLayout {
     }
 }
 
+// Simsiyah telefonda tür satırı: kutu ve renk yok, altında çizgi.
+component GenreLine inherits Rectangle {
+    in property <string> text;
+    callback clicked;
+    height: 56px;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+    background: ta.pressed ? Theme.pressed : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+    Text {
+        x: 0px;
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        font-size: Theme.fs-15;
+        font-weight: Theme.w-strong;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; }
+    ta := TouchArea { clicked => { root.clicked(); } }
+}
+
 // Göz at: türler (`home::GENRES`, ilk açılış seçicisiyle aynı) ve ruh hâlleri. Masaüstünde sabit
 // satırlar, telefonda yatay kaydırılan şeritler.
 component BrowseSection inherits VerticalLayout {
@@ -125,7 +153,19 @@ component BrowseSection inherits VerticalLayout {
         BrowseRow { chips: [root.genres[0], root.genres[1], root.genres[2], root.genres[3], root.genres[4], root.genres[5]]; }
         BrowseRow { chips: [root.genres[6], root.genres[7], root.genres[8], root.genres[9], root.genres[10], root.genres[11]]; }
     }
-    if Phone.active: Rectangle {
+    if Phone.active && Theme.siyah: VerticalLayout {
+        for r in 6: HorizontalLayout {
+            spacing: Theme.sp-16;
+            for c in 2: GenreLine {
+                text: root.genres[2 * r + c].label;
+                clicked => {
+                    SearchState.text = root.genres[2 * r + c].query;
+                    SearchState.run(root.genres[2 * r + c].query);
+                }
+            }
+        }
+    }
+    if Phone.active && !Theme.siyah: Rectangle {
         height: 32px;
         vertical-stretch: 0;
         Flickable {
@@ -173,6 +213,7 @@ component TopCover inherits Rectangle {
         colorize: Theme.text-3;
     }
     Image { source: root.item.art; width: 100%; height: 100%; image-fit: cover; }
+    if Theme.siyah: CoverLine { border-radius: root.item.round ? self.width / 2 : Theme.r-cover-s; }
 }
 
 // Telefon: en iyi sonuç bir sanatçı ya da albümse şarkıların üstünde tek satır.

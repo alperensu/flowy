@@ -230,13 +230,21 @@ component NavItem inherits Rectangle {
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    background: root.selected ? (root.glide > 0 || Theme.siyah ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
 
+    if Theme.siyah && root.selected: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
     Text {
         x: 14px;
         width: parent.width - 20px;
@@ -332,7 +340,9 @@ component PresetGrid inherits Rectangle {
         height: root.tile-h;
         property <bool> on: AudioState.preset-index == i;
         border-radius: Theme.chip-radius(self.height);
-        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        background: Theme.siyah ? (tile-ta.has-hover && !self.on ? Theme.hover : transparent) : self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        border-width: Theme.siyah ? 1px : 0px;
+        border-color: self.on ? Theme.text : Theme.separator;
         animate background { duration: Motion.fast; easing: Motion.ease; }
         accessible-role: button;
         accessible-label: name;
@@ -344,7 +354,7 @@ component PresetGrid inherits Rectangle {
             text: name;
             font-size: Theme.fs-13;
             font-weight: parent.on ? Theme.w-strong : Theme.w-text;
-            color: parent.on ? Theme.bg : Theme.text;
+            color: parent.on && !Theme.siyah ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
@@ -962,7 +972,7 @@ export component SettingsPage inherits Rectangle {
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     nav-pill := LiquidPill {
-                        fill: Theme.text.with-alpha(0.078);
+                        fill: Theme.siyah ? transparent : Theme.text.with-alpha(0.078);
                         radius: Theme.corner(8px);
                         springy: true;
                     }
@@ -1065,7 +1075,7 @@ export component SettingsPage inherits Rectangle {
                         hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
                         for item in SetupState.themes: Chip {
                             text: item.name;
-                            selected: Theme.kind == item.kind;
+                            selected: Theme.chosen == item.kind;
                             clicked => { SettingsState.select-theme(item.kind); }
                         }
                     }
@@ -1106,7 +1116,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SetupState.reopen(); }
                         }
                     }
-                    if Theme.kind != 2 && SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && !Theme.siyah && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
@@ -1121,9 +1131,9 @@ export component SettingsPage inherits Rectangle {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Vurgu rengi");
-                        hint: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
-                        // Kapaktan: çok renkli halka.
-                        Rectangle {
+                        hint: Theme.siyah ? @tr("Bu temada Mercan ile başlar.") : (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
+                        // Kapaktan: çok renkli halka. Simsiyah'ta vurgu kapaktan alınmaz.
+                        if !Theme.siyah: Rectangle {
                             width: 28px;
                             height: 28px;
                             border-radius: Theme.corner(14px);
@@ -1169,7 +1179,7 @@ export component SettingsPage inherits Rectangle {
                             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
-                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1);
+                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0));
                             accessible-action-default => { root.choose-accent(i + 1); }
                             Rectangle {
                                 width: 28px;
@@ -1177,8 +1187,8 @@ export component SettingsPage inherits Rectangle {
                                 border-radius: Theme.corner(14px);
                                 border-width: 2px;
                                 border-color: Theme.text;
-                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1 : 0;
-                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1.0 : 0.7) : 1.0;
+                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1 : 0;
+                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1.0 : 0.7) : 1.0;
                                 animate opacity { duration: Motion.controls; easing: Motion.ease; }
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }

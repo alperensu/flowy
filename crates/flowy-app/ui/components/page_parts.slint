@@ -1,3 +1,4 @@
+import { CoverLine } from "cover_line.slint";
 import { AutoFlickable } from "autoscroll.slint";
 import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
@@ -89,9 +90,9 @@ export component ActionButton inherits Rectangle {
     height: 36px;
     min-width: row.preferred-width;
     border-radius: Theme.button-radius(self.height);
-    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare ? transparent : Theme.text.with-alpha(0.039)));
-    border-width: root.primary || Theme.kind == 0 ? 0px : Theme.border-w;
-    border-color: Theme.glass-border;
+    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.primary-hover : Theme.primary-fill) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare || Theme.siyah ? transparent : Theme.text.with-alpha(0.039)));
+    border-width: root.primary || (Theme.siyah ? root.bare : Theme.kind == 0) ? 0px : Theme.border-w;
+    border-color: Theme.siyah ? Theme.button-edge : Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
     animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.96 : 1.0;
@@ -115,7 +116,7 @@ export component ActionButton inherits Rectangle {
                 source: root.icon;
                 width: 18px;
                 height: 18px;
-                colorize: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : (root.active && Theme.kind != 0 ? Theme.accent-label : Theme.text);
+                colorize: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.primary-text) : (root.active && Theme.kind != 0 ? Theme.accent-label : Theme.text);
                 opacity: root.ring < 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate colorize, opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -123,7 +124,7 @@ export component ActionButton inherits Rectangle {
             ProgressRing {
                 progress: max(0, root.ring);
                 indeterminate: root.ring >= 0 && root.ring <= 0.001;
-                tint: root.primary ? Theme.bg : Theme.accent-label;
+                tint: root.primary ? Theme.primary-text : Theme.accent-label;
                 opacity: root.ring >= 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -133,7 +134,7 @@ export component ActionButton inherits Rectangle {
             text: root.text;
             font-size: Theme.fs-13;
             font-weight: Theme.w-strong;
-            color: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : Theme.text;
+            color: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.primary-text) : Theme.text;
             animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
             overflow: elide;
@@ -177,7 +178,9 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 28px;
     border-radius: Theme.chip-radius(self.height);
-    background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+    background: Theme.siyah ? (ta.has-hover && !root.selected ? Theme.hover : transparent) : root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+    border-width: Theme.siyah ? 1px : 0px;
+    border-color: root.selected ? Theme.text : Theme.separator;
     animate background { duration: Phone.active && !(root.liquid && (root.selected || root.glide > 0)) ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
@@ -191,7 +194,7 @@ export component Chip inherits Rectangle {
         overflow: elide;
         font-size: Theme.fs-13;
         font-weight: root.selected ? Theme.w-strong : Theme.w-text;
-        color: root.selected && root.glide == 0 ? Theme.bg : Theme.text;
+        color: root.selected && root.glide == 0 && !Theme.siyah ? Theme.bg : Theme.text;
         animate color { duration: root.liquid ? Motion.instant : Motion.fast; easing: Motion.ease; }
     }
     Rectangle {
@@ -212,7 +215,7 @@ export component Chip inherits Rectangle {
             overflow: elide;
             font-size: Theme.fs-13;
             font-weight: root.selected ? Theme.w-strong : Theme.w-text;
-            color: Theme.bg;
+            color: Theme.siyah ? Theme.text : Theme.bg;
             accessible-role: none;
         }
     }
@@ -1171,6 +1174,7 @@ component TrackRowBody inherits Rectangle {
                 transform-scale: root.hot && !Theme.lite ? 1.08 : 1.0;
                 animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
+            if Theme.siyah: CoverLine { border-radius: Theme.corner(6px); }
         }
 
         VerticalLayout {
@@ -1585,6 +1589,14 @@ component TrackRowBody inherits Rectangle {
             }
             reject
         }
+    }
+    // Simsiyah: siyahta satır sınırı boşlukla yetmez, araya 1 px çizgi.
+    if Theme.siyah: Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.row-line;
     }
 }
 

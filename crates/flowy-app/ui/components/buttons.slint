@@ -94,7 +94,7 @@ export component IconButton inherits Rectangle {
         width: Theme.kind == 0 ? 8px : 4px;
         height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
+        background: Theme.kind == 0 && !Theme.siyah ? root.colors.normal : root.colors.active;
         opacity: root.active ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
@@ -215,7 +215,7 @@ export component ModeButton inherits Rectangle {
         width: Theme.kind == 0 ? 8px : 4px;
         height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
+        background: Theme.kind == 0 && !Theme.siyah ? root.colors.normal : root.colors.active;
         opacity: root.state > 0 && root.enabled ? 1 : 0;
         transform-scale: root.state > 0 ? 1 : 0.2;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
@@ -349,7 +349,7 @@ export component ShuffleButton inherits Rectangle {
         width: Theme.kind == 0 ? 8px : 4px;
         height: Theme.kind == 0 ? 2px : 4px;
         border-radius: Theme.corner(2px);
-        background: Theme.kind == 0 ? root.colors.normal : root.colors.active;
+        background: Theme.kind == 0 && !Theme.siyah ? root.colors.normal : root.colors.active;
         opacity: root.mode > 0 ? 1 : 0;
         animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
@@ -476,7 +476,7 @@ export component PillButton inherits Rectangle {
     height: max(Phone.active ? 44px : 32px, root.multiline ? label.preferred-height + Theme.sp-16 : 0px);
     min-width: root.multiline ? 0px : label.preferred-width + 32px;
     border-radius: Theme.button-radius(self.height);
-    background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.button-pressed : (ta.has-hover ? Theme.button-hover : Theme.button-idle));
+    background: root.danger ? Theme.danger : root.primary ? (ta.has-hover ? Theme.primary-hover : Theme.primary-fill) : (ta.pressed ? Theme.button-pressed : (ta.has-hover ? Theme.button-hover : Theme.button-idle));
     border-width: root.primary ? 0px : Theme.border-w;
     border-color: Theme.edge-color;
     if !root.primary && !root.danger && Theme.edge-h > 0px: Rectangle {
@@ -503,7 +503,7 @@ export component PillButton inherits Rectangle {
         font-family: Theme.font-text;
         font-size: Theme.fs-13;
         font-weight: Theme.w-strong;
-        color: root.danger ? Theme.on-danger : root.primary ? Theme.bg : Theme.button-text;
+        color: root.danger ? Theme.on-danger : root.primary ? Theme.primary-text : Theme.button-text;
         animate color { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
     }
 

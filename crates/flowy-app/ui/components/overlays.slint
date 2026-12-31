@@ -211,7 +211,7 @@ component MenuPanel inherits JellyPopup {
     border-radius: Theme.r-card;
     background: Theme.popup;
     border-width: Theme.border-w;
-    border-color: Theme.glass-border;
+    border-color: Theme.siyah ? Theme.line-strong : Theme.glass-border;
     drop-shadow-blur: Theme.elevation(24px);
     drop-shadow-offset-y: Theme.offset-y(8px);
     drop-shadow-color: Theme.shadow-80;
@@ -722,7 +722,7 @@ export component Dialog inherits Rectangle {
                 ? root.height - self.height - Keyboard.height + root.sink + root.slide
                 : (root.height - self.height) / 2 + self.offset-y;
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);
@@ -1021,7 +1021,7 @@ export component FeedbackDialog inherits Rectangle {
             x: Phone.active ? 0px : (root.width - self.width) / 2;
             y: Phone.active ? root.height - self.height - Keyboard.height + root.sink + root.slide : (root.height - self.height) / 2;
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);

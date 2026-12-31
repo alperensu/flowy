@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { TextField } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
@@ -122,6 +123,7 @@ component DownloadRow inherits Rectangle {
                 opacity: self.source.width > 0 ? 1 : 0;
                 animate opacity { duration: Motion.base; easing: Motion.ease; }
             }
+            if Theme.siyah: CoverLine { border-radius: root.item.kind == "track" ? Theme.corner(6px) : Theme.r-cover-s; }
         }
         VerticalLayout {
             horizontal-stretch: 1;

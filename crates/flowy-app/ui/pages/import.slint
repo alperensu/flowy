@@ -1678,7 +1678,7 @@ export component ImportDialog inherits Rectangle {
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Theme.transparency ? @linear-gradient(180deg, Theme.import-top 0%, Theme.import-bottom 100%) : Theme.surface;
+            background: Theme.transparency ? @linear-gradient(180deg, Theme.import-top 0%, Theme.import-bottom 100%) : Theme.dialog;
             property <bool> entered: Animations.menus-ms == 0;
             init => { self.entered = true; }
             opacity: self.entered ? 1 : 0;

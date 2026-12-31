@@ -82,9 +82,9 @@ export component AccountButton inherits Rectangle {
     min-width: caption.preferred-width + 32px;
     border-radius: 16px;
     border-width: root.primary ? 0px : 1px;
-    border-color: Theme.glass-border;
-    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (hit.has-hover ? Theme.inverse-hover : Theme.text) :
-        hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : Theme.text.with-alpha(0.039);
+    border-color: Theme.siyah ? Theme.button-edge : Theme.glass-border;
+    background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (hit.has-hover ? Theme.primary-hover : Theme.primary-fill) :
+        hit.pressed ? Theme.pressed : hit.has-hover ? Theme.hover : Theme.siyah ? transparent : Theme.text.with-alpha(0.039);
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.enabled;
@@ -92,7 +92,7 @@ export component AccountButton inherits Rectangle {
 
     caption := Text {
         text: root.text;
-        color: !root.enabled ? Theme.text-3 : root.primary ? Theme.bg : Theme.text;
+        color: !root.enabled ? Theme.text-3 : root.primary ? Theme.primary-text : Theme.text;
         font-size: Theme.fs-13;
         font-weight: 600;
     }
@@ -207,7 +207,7 @@ export component AccountLibraryDialog inherits Rectangle {
     property <length> row-height: 56px;
     property <bool> shown: Animations.menus-ms == 0;
     init => { root.shown = true; }
-    background: root.shown ? #00000080 : #00000000;
+    background: root.shown ? (Theme.siyah ? Theme.scrim : #00000080) : #00000000;
     animate background { duration: Motion.menus; easing: Motion.ease; }
 
     changed phase => {
@@ -249,12 +249,12 @@ export component AccountLibraryDialog inherits Rectangle {
 
         JellyPopup {
             border-radius: Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: 1px;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.lite ? 0px : 32px;
             drop-shadow-offset-y: Theme.lite ? 0px : 12px;
-            drop-shadow-color: #00000099;
+            drop-shadow-color: Theme.siyah ? transparent : #00000099;
             width: min(620px, root.width - 48px);
             height: min(560px, root.height - 48px);
             x: (root.width - self.width) / 2;
