@@ -278,6 +278,7 @@ impl Tray {
                 .call::<_, _, ()>("RegisterStatusNotifierItem", &name.as_str())
                 .ok()?;
         }
+        drop(watcher);
         Some(owner)
     }
 
