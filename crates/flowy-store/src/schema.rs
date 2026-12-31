@@ -315,6 +315,11 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // 1 when the device may sync this account's records beyond likes (`sync`). Existing pairings
     // get 0.
     ("lan_devices", "allow_sync", "INTEGER NOT NULL DEFAULT 0"),
+    // 1 once the owner answered whether this device shares the listening history too.
+    ("lan_devices", "sync_asked", "INTEGER NOT NULL DEFAULT 0"),
+    // The same two on the phone, for its computer.
+    ("lan_hosts", "allow_sync", "INTEGER NOT NULL DEFAULT 0"),
+    ("lan_hosts", "sync_asked", "INTEGER NOT NULL DEFAULT 0"),
     (
         "lan_host_state",
         "library_seq",
@@ -658,7 +663,8 @@ const ENSURED_TABLES: &[&str] = &[
         allow_control INTEGER NOT NULL DEFAULT 0,
         allow_edit INTEGER NOT NULL DEFAULT 0,
         allow_sync INTEGER NOT NULL DEFAULT 0,
-        client_id TEXT
+        client_id TEXT,
+        sync_asked INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;",
     // LAN device sync, receiver side: paired hosts, the staged/active mirror of their published
     // library (keyed by host and snapshot) and explicit offline copies.
@@ -680,7 +686,9 @@ const ENSURED_TABLES: &[&str] = &[
         library_gen TEXT NOT NULL DEFAULT '',
         account_home INTEGER NOT NULL DEFAULT 0,
         mirror_scope TEXT NOT NULL DEFAULT 'published'
-            CHECK (mirror_scope IN ('published', 'account'))
+            CHECK (mirror_scope IN ('published', 'account')),
+        allow_sync INTEGER NOT NULL DEFAULT 0,
+        sync_asked INTEGER NOT NULL DEFAULT 0
     ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS lan_mirror_tracks (
         host_id TEXT NOT NULL REFERENCES lan_hosts(host_id) ON DELETE CASCADE,
@@ -856,12 +864,8 @@ fn versioned_triggers_sql() -> String {
 /// Counters of the sources of the search library (`search_library.rs`): every write that can
 /// change what a search finds or how it ranks raises one, whoever makes it (any connection, any
 /// process). New plays are not counted, they are read by their `seq`; trimming the oldest plays
-/// is not a change either.
+/// is not a change either (`history::prune_plays_in` puts the counter back).
 fn library_revision_sql() -> String {
-    let kept = format!(
-        "OLD.seq > COALESCE((SELECT MAX(seq) FROM plays), 0) - {}",
-        crate::history::MAX_PLAYS
-    );
     let done = "OLD.state = 'done' OR NEW.state = 'done'";
     // Source, table, event, condition.
     let triggers: &[(&str, &str, &str, &str)] = &[
@@ -915,7 +919,6 @@ fn library_revision_sql() -> String {
         ("muted", "home_hidden_artists", "INSERT", ""),
         ("muted", "home_hidden_artists", "DELETE", ""),
         ("muted", "home_hidden_artists", "UPDATE", ""),
-        ("plays", "plays", "DELETE", &kept),
         ("plays", "plays", "UPDATE", ""),
     ];
     let mut sql = String::from(
@@ -953,6 +956,12 @@ fn library_revision_sql() -> String {
              BEGIN UPDATE library_revision SET n = n + 1 WHERE source = '{source}'; END;"
         ));
     }
+    // Replaced: the first version told a trimmed play by its row number, which merged plays broke.
+    sql.push_str(
+        "DROP TRIGGER IF EXISTS library_rev1_plays_del;
+         CREATE TRIGGER IF NOT EXISTS library_rev2_plays_del AFTER DELETE ON plays
+         BEGIN UPDATE library_revision SET n = n + 1 WHERE source = 'plays'; END;",
+    );
     sql
 }
 

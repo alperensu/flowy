@@ -1,0 +1,431 @@
+import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, Pages, Page, NowState, HomeState, SearchState, CardItem, LibraryState } from "../../state.slint";
+import { ArtCard, ActionButton } from "../../components/page_parts.slint";
+import { KaraokeText, Karaoke } from "../../components/karaoke.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { AutoScrollView } from "../../components/autoscroll.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Sinema } from "perde.slint";
+import { Simge } from "dok.slint";
+
+component Olcu inherits Text {
+    x: 0;
+    width: 100%;
+    visible: false;
+    accessible-role: none;
+    font-family: Theme.font-display;
+    font-weight: 800;
+    wrap: word-wrap;
+    letter-spacing: -0.5px;
+    height: 0px;
+}
+
+export component Satir inherits Rectangle {
+    in property <string> text;
+    in property <bool> etkin;
+    in property <length> boy;
+    in property <length> sinir;
+    property <length> hedef: root.boy * Settings.text-scale * Settings.lyric-scale;
+    property <length> h: min(root.sinir, root.hedef * 3.8);
+    property <length> font: buyuk.preferred-height <= root.h ? root.hedef
+        : orta.preferred-height <= root.h ? orta.font-size
+        : kucuk.preferred-height <= root.h ? kucuk.font-size
+        : max(12px, kucuk.font-size * root.h / max(1px, kucuk.preferred-height));
+    height: min(root.sinir, olcu.preferred-height);
+    buyuk := Olcu { text: root.text; font-size: root.hedef; }
+    orta := Olcu { text: root.text; font-size: root.hedef * 0.85; }
+    kucuk := Olcu { text: root.text; font-size: root.hedef * 0.70; }
+    olcu := Olcu { text: root.text; font-size: root.font; }
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    KaraokeText {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-family: Theme.font-display;
+        font-size: root.font;
+        font-weight: 800;
+        letter-spacing: -0.5px;
+        base-color: !root.etkin || self.timed ? Theme.text-3 : Theme.text;
+        fill-color: Theme.text;
+        timed: root.etkin && NowState.word-timed && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
+        on-screen: !AppState.window-minimized && root.visible;
+        dots: false;
+    }
+}
+
+export component Soz inherits Rectangle {
+    in property <bool> kisa;
+    in property <length> boy;
+    in property <bool> telefon;
+    property <bool> duz: NowState.lyrics-kind == 2;
+    property <int> sira: root.duz ? 0 : max(0, NowState.current);
+    property <[string]> satirlar: root.duz ? NowState.plain-lines : NowState.lines;
+    property <bool> once: !root.kisa && !root.telefon && root.sira > 0;
+    property <bool> sonra: !root.kisa && root.sira + 1 < root.satirlar.length && Settings.text-scale < 1.2;
+    property <length> aralik: root.telefon ? 16px : 34px;
+    property <length> yer: root.height - (root.once ? onceki.height + root.aralik : 0px) - (root.sonra ? siradaki.height + root.aralik : 0px);
+    property <length> yan-boy: root.telefon ? 20px : 30px;
+    property <length> y0: root.duz ? 0px : max(0px, (root.height - (root.height - root.yer + simdi.height)) / 2 - (root.telefon ? 0px : 30px));
+    onceki := Satir {
+        x: 0;
+        y: root.y0;
+        visible: root.once;
+        text: root.once ? root.satirlar[root.sira - 1] : "";
+        boy: root.yan-boy;
+        sinir: root.height * 0.23;
+    }
+    simdi := Satir {
+        x: 0;
+        y: root.y0 + (root.once ? onceki.height + root.aralik : 0px);
+        text: root.sira < root.satirlar.length ? root.satirlar[root.sira] : "";
+        boy: root.boy;
+        sinir: root.yer;
+        etkin: true;
+    }
+    siradaki := Satir {
+        x: 0;
+        y: simdi.y + simdi.height + root.aralik;
+        visible: root.sonra;
+        text: root.sonra ? root.satirlar[root.sira + 1] : "";
+        boy: root.yan-boy;
+        sinir: root.height * 0.23;
+    }
+}
+
+export component Ad inherits Rectangle {
+    in property <string> text;
+    in property <length> boy: 66px;
+    in property <length> sinir;
+    property <length> hedef: root.boy * Settings.text-scale;
+    property <length> son: min(root.sinir, root.hedef * 2.5);
+    satir-olcu := Olcu { text: "Ağ"; font-size: root.font; wrap: no-wrap; }
+    property <length> font: buyuk.preferred-height <= root.son ? root.hedef
+        : orta.preferred-height <= root.son ? orta.font-size : kucuk.font-size;
+    height: min(root.son, olcu.preferred-height, satir-olcu.preferred-height * 2);
+    buyuk := Olcu { text: root.text; font-size: root.hedef; }
+    orta := Olcu { text: root.text; font-size: root.hedef * 56 / 66; }
+    kucuk := Olcu { text: root.text; font-size: min(root.hedef * 46 / 66, root.son / 2.5); }
+    olcu := Olcu { text: root.text; font-size: root.font; }
+    Text {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        vertical-alignment: top;
+        text: root.text;
+        color: Theme.text;
+        font-family: Theme.font-display;
+        font-weight: 800;
+        font-size: root.font;
+        letter-spacing: -0.5px;
+        wrap: word-wrap;
+        overflow: elide;
+        accessible-role: AccessibleRole.text;
+        accessible-label: root.text;
+    }
+    alan := TouchArea { }
+    if alan.has-hover && olcu.preferred-height > root.height: Rectangle {
+        y: root.height + 4px;
+        height: tam.preferred-height + 16px;
+        background: Theme.popup;
+        border-radius: Theme.r-card;
+        tam := Text { x: 10px; width: parent.width - 20px; color: Theme.text; text: root.text; font-size: Theme.fs-15; wrap: word-wrap; }
+    }
+}
+
+export component Kimlik inherits Rectangle {
+    in property <length> boy: 66px;
+    property <string> sanatci: AppState.now.artist-id != "" ? AppState.now.artist-id : NowState.about-id;
+    property <bool> islem: root.sanatci != "" && root.height >= 140px;
+    VerticalLayout {
+        alignment: center;
+        spacing: root.height < 210px ? 6px : 12px;
+        Ad {
+            text: AppState.now.title;
+            boy: root.boy;
+            sinir: max(44px, root.height - (root.islem ? 102px : 44px));
+        }
+        Text {
+            text: AppState.now.artist;
+            color: Theme.text;
+            font-size: root.boy >= 50px ? Theme.fs-24 : Theme.fs-17;
+            font-weight: 600;
+            overflow: elide;
+        }
+        if root.islem: HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+            ActionButton {
+                icon: @image-url("../../icons/radio.svg");
+                text: @tr("Sanatçı radyosu");
+                height: 46px;
+                background: Theme.button-bg;
+                clicked => { Sinema.radyo(root.sanatci, AppState.now.artist); }
+            }
+            ActionButton {
+                icon: @image-url("../../icons/user-round.svg");
+                text: @tr("Sanatçıya git");
+                height: 46px;
+                background: Theme.button-bg;
+                clicked => { AppState.navigate(Page.artist, root.sanatci); }
+            }
+        }
+    }
+}
+
+component Sekme inherits Rectangle {
+    in property <string> text;
+    in property <bool> etkin;
+    callback sec();
+    width: ad.preferred-width;
+    height: 38px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.etkin;
+    accessible-action-default => { root.sec(); }
+    ad := Text {
+        text: root.text;
+        font-size: Theme.fs-17;
+        font-weight: 600;
+        color: root.etkin || ta.has-hover ? Theme.text : Theme.text-3;
+    }
+    if root.etkin: Rectangle { y: parent.height - 3px; height: 3px; background: Theme.accent; }
+    ta := TouchArea { mouse-cursor: pointer; clicked => { root.sec(); } }
+    KeyFocus { activate => { root.sec(); } }
+}
+
+export component Film inherits Rectangle {
+    in property <length> kare;
+    in property <bool> telefon;
+    property <int> sira: clamp(Sinema.raf, 0, max(0, HomeState.shelves.length - 1));
+    property <bool> cevrimdisi: Pages.offline;
+    changed cevrimdisi => { Sinema.raf = 0; }
+    property <[CardItem]> kartlar: HomeState.shelves.length > 0 ? HomeState.shelves[root.sira].items : [];
+    property <length> adim: root.kare + 16px;
+    property <length> sayfa: max(root.adim, floor(serit.width / root.adim) * root.adim);
+    height: root.kare + 104px;
+    changed sira => { serit.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
+    Flickable {
+        x: 0px;
+        y: 0px;
+        width: root.width - (root.telefon ? 0px : 170px);
+        height: 40px;
+        content-width: max(self.width, sekmeler.preferred-width);
+        content-height: 40px;
+        mouse-drag-pan-enabled: false;
+        sekmeler := HorizontalLayout {
+            alignment: start;
+            spacing: 26px;
+            if root.cevrimdisi: Sekme {
+                text: @tr("İndirilenler");
+                sec => { LibraryState.set-filter(4); AppState.navigate(Page.library, ""); }
+            }
+            for raf[i] in HomeState.shelves: Sekme {
+                text: raf.title;
+                etkin: i == root.sira;
+                sec => { Sinema.raf = i; }
+            }
+        }
+    }
+    if !root.telefon: HorizontalLayout {
+        x: root.width - 162px;
+        y: 0;
+        width: 100px;
+        height: 40px;
+        alignment: space-between;
+        Simge {
+            icon: @image-url("../../icons/chevron-left.svg");
+            label: @tr("Rafı sola kaydır");
+            enabled: serit.content-x < 0px;
+            clicked => { serit.scroll-to({ x: max(0px, -serit.content-x - root.sayfa), y: 0px }, ScrollBehavior.smooth); }
+        }
+        Simge {
+            icon: @image-url("../../icons/chevron-right.svg");
+            label: @tr("Rafı sağa kaydır");
+            enabled: serit.content-x > serit.width - serit.content-width + 1px;
+            clicked => { serit.scroll-to({ x: min(serit.content-width - serit.width, -serit.content-x + root.sayfa), y: 0px }, ScrollBehavior.smooth); }
+        }
+    }
+    serit := Flickable {
+        y: 52px;
+        height: root.height - self.y;
+        content-width: max(self.width, root.kartlar.length * root.adim - 16px);
+        content-height: self.height;
+        mouse-drag-pan-enabled: false;
+        for kart[i] in root.kartlar: ArtCard {
+            x: i * root.adim;
+            y: 0px;
+            width: root.kare;
+            item: kart;
+            plain: true;
+            order: i;
+            near: self.x + serit.content-x < 2 * serit.width && self.x + serit.content-x > -serit.width;
+        }
+    }
+}
+
+export component Bos inherits Rectangle {
+    property <bool> ilk: HomeState.status == 4;
+    // Raflar yüklü, yalnız çalan şarkı yok: denenecek bir hata da yoktur, öne arama geçer.
+    property <bool> hazir: HomeState.status == 1;
+    property <bool> sikisik: root.height < 220px;
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        alignment: center;
+        spacing: root.sikisik ? 4px : 14px;
+        Text {
+            text: HomeState.status == 0 ? @tr("Yükleniyor") : @tr("Sahne senin");
+            color: Theme.text;
+            font-size: min(60px * Settings.text-scale, root.height * (root.sikisik ? 0.2 : 0.23));
+            font-weight: 800;
+            overflow: elide;
+        }
+        if !root.sikisik && (root.ilk || HomeState.message != ""): Text {
+            text: root.ilk ? @tr("Bir şarkı çaldığında kapağı bu ekranı doldurur, sözleri burada akar. Başlamak için birkaç tür ya da sanatçı seç.") : HomeState.message;
+            color: Theme.text-2;
+            font-size: Theme.fs-20;
+            wrap: word-wrap;
+        }
+        if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width >= 500px: HorizontalLayout {
+            alignment: start;
+            spacing: 12px;
+            if !root.hazir: ActionButton {
+                primary: true;
+                background: Theme.accent;
+                height: 46px;
+                text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+                clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
+            }
+            ActionButton {
+                primary: root.hazir;
+                icon: @image-url("../../icons/search.svg");
+                text: @tr("Şarkı ara");
+                height: 46px;
+                clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+            }
+            ActionButton {
+                icon: @image-url("../../icons/import.svg");
+                text: @tr("Liste aktar");
+                height: 46px;
+                clicked => { ImportState.show(""); }
+            }
+        }
+        if HomeState.status != 0 && HomeState.status != 2 && !root.sikisik && root.width < 500px: VerticalLayout {
+            spacing: 8px;
+            if !root.hazir: ActionButton {
+                primary: true;
+                text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+                clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
+            }
+            ActionButton {
+                primary: root.hazir;
+                text: @tr("Şarkı ara");
+                clicked => { AppState.navigate(Page.search, ""); SearchState.focus-seq += 1; }
+            }
+            ActionButton { text: @tr("Liste aktar"); clicked => { ImportState.show(""); } }
+        }
+        if HomeState.status != 0 && HomeState.status != 2 && root.sikisik && !root.hazir: ActionButton {
+            primary: true;
+            height: 40px;
+            text: root.ilk ? @tr("Tür ve sanatçı seç") : @tr("Yeniden dene");
+            clicked => { if root.ilk { Sinema.secici = true; } else { HomeState.retry(); } }
+        }
+    }
+}
+
+export component Ana inherits Rectangle {
+    in property <length> pencere-h;
+    property <bool> kisa: root.pencere-h < 720px;
+    property <length> kenar: root.width < 900px ? 30px : 72px;
+    property <length> kare: root.kisa ? 96px : root.width >= 1700px ? 152px : 120px;
+    property <length> alan: root.height - root.kare - 120px;
+    property <length> metin-w: min(1000px, root.width * 0.52);
+    property <bool> sozlu: (NowState.lyrics-kind == 1 && NowState.lines.length > 0) || (NowState.lyrics-kind == 2 && NowState.plain-lines.length > 0);
+    property <bool> secici: HomeState.status == 4 && Sinema.secici;
+    changed secici => { if !self.secici { Sinema.secici = false; } }
+    if root.secici: Rectangle {
+        x: root.kenar;
+        y: 0px;
+        width: root.width - 2 * root.kenar;
+        height: root.height;
+        background: Theme.glass-fill;
+        border-radius: Theme.r-panel;
+    }
+    if root.secici: AutoScrollView {
+        x: root.kenar + 8px;
+        y: 8px;
+        width: root.width - 2 * root.kenar - 16px;
+        height: root.height - 16px;
+        VerticalLayout {
+            spacing: 8px;
+            Simge { icon: @image-url("../../icons/x.svg"); label: @tr("Kapat"); clicked => { Sinema.secici = false; } }
+            Onboarding { }
+        }
+    }
+    if !root.secici: Rectangle {
+        x: root.kenar;
+        y: 0px;
+        width: root.width - root.kenar;
+        if AppState.now.has-track: Rectangle {
+            x: 0;
+            y: 0;
+            width: root.metin-w;
+            height: root.alan;
+            if root.sozlu: Soz {
+                boy: root.width >= 1700px ? 64px : root.width < 900px ? 34px : 46px;
+                kisa: root.kisa;
+            }
+            if !root.sozlu: Kimlik { boy: root.width < 900px ? 42px : 66px; }
+        }
+        if HomeState.status == 4 && AppState.now.has-track: ActionButton {
+            x: root.metin-w + 24px;
+            y: 8px;
+            text: @tr("Tür ve sanatçı seç");
+            clicked => { Sinema.secici = true; }
+        }
+        if !AppState.now.has-track && HomeState.status != 2: Bos {
+            x: 0;
+            y: 0;
+            width: min(690px, parent.width - root.kenar);
+            height: root.alan;
+        }
+        if HomeState.status == 2: HorizontalLayout {
+            x: 0;
+            y: root.alan + 32px;
+            width: parent.width - root.kenar;
+            height: 46px;
+            spacing: 12px;
+            Text {
+                text: HomeState.message != "" ? HomeState.message : @tr("Öneriler yüklenemedi");
+                color: Theme.text;
+                font-size: Theme.fs-17;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            ActionButton { text: @tr("Yeniden dene"); clicked => { HomeState.retry(); } }
+        }
+        if HomeState.shelves.length > 0 && HomeState.status != 2: Film {
+            x: 0;
+            y: root.alan;
+            width: parent.width;
+            kare: root.kare;
+        }
+        if HomeState.shelves.length == 0 && HomeState.status != 2: HorizontalLayout {
+            y: root.alan + 52px;
+            height: root.kare;
+            spacing: 16px;
+            alignment: start;
+            for i in floor((parent.width + 16px) / (root.kare + 16px)): Rectangle {
+                width: root.kare;
+                background: #ffffff0f;
+                border-radius: Theme.r-card;
+            }
+        }
+    }
+}

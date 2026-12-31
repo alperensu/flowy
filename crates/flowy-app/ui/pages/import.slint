@@ -5,7 +5,7 @@ import { BottomSheet } from "../components/sheet.slint";
 import { Pages } from "../state.slint";
 import { GlassPanel } from "../components/glass.slint";
 import { IconButton } from "../components/buttons.slint";
-import { KeyFocus } from "../components/focus.slint";
+import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { JellyPopup } from "../components/jelly_popup.slint";
 import { TextField, Chip, ActionButton } from "../components/page_parts.slint";
 
@@ -210,18 +210,20 @@ component ListTextBox inherits Rectangle {
         horizontal-scrollbar-policy: always-off;
         content-width: self.visible-width;
         content-height: max(self.visible-height, input.preferred-height);
-        input := TextInput {
-            x: 4px;
-            width: scroll.visible-width - 8px;
-            height: max(self.preferred-height, scroll.visible-height);
-            font-size: Theme.fs-13;
-            color: Theme.text;
-            selection-background-color: Theme.accent.with-alpha(0.40);
-            selection-foreground-color: Theme.text;
-            wrap: word-wrap;
-            single-line: false;
-            accessible-role: AccessibleRole.text-input;
-            accessible-label: root.placeholder;
+        TypingGuard {
+            input := TextInput {
+                x: 4px;
+                width: scroll.visible-width - 8px;
+                height: max(self.preferred-height, scroll.visible-height);
+                font-size: Theme.fs-13;
+                color: Theme.text;
+                selection-background-color: Theme.accent.with-alpha(0.40);
+                selection-foreground-color: Theme.text;
+                wrap: word-wrap;
+                single-line: false;
+                accessible-role: AccessibleRole.text-input;
+                accessible-label: root.placeholder;
+            }
         }
     }
 }

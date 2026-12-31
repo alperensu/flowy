@@ -1,3 +1,4 @@
+import { Drag } from "drag.slint";
 import { ControlColors, Theme, Motion, Animations, Phone, Settings } from "../theme.slint";
 import { AppState, NowPlayingView, Page } from "../state.slint";
 import { KeyFocus } from "focus.slint";
@@ -84,6 +85,8 @@ export component SongIdentity inherits Rectangle {
     // Verilirse sanatçının yanında virgülle albüm adı yazılır; kimliği varsa albüme götürür.
     in property <string> album;
     in property <string> album-id;
+    // Alt çubuk: ad ve sanatçı tutulup sürüklenebilir.
+    in property <bool> draggable;
     in property <string> empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
     property <string> key: AppState.now.track-key;
     property <NowPlayingView> a;
@@ -130,6 +133,12 @@ export component SongIdentity inherits Rectangle {
         wrap: no-wrap;
         accessible-role: none;
     }
+    // Katmanların altında: bağlantılar kendi basışını alır, gerisi buradan sürüklenir.
+    if root.draggable: TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+        }
+    }
     for i in 2: layer := Rectangle {
         property <bool> current: (i == 1) == root.show-b;
         property <NowPlayingView> data: self.current ? AppState.now : i == 0 ? root.a : root.b;
@@ -169,6 +178,7 @@ export component SongIdentity inherits Rectangle {
                     fallback: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
                     font-family: Theme.font-text;
                     font-size: root.artist-size;
+                    pressed => { if root.draggable { Drag.arm-now(); } }
                 }
                 if layer.current && root.album != "": HorizontalLayout {
                     spacing: 0px;
@@ -180,6 +190,7 @@ export component SongIdentity inherits Rectangle {
                         fallback: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
                         font-family: Theme.font-text;
                         font-size: root.artist-size;
+                        pressed => { if root.draggable { Drag.arm-now(); } }
                     }
                     Text {
                         text: ", " + root.album;

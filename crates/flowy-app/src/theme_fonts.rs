@@ -1,4 +1,4 @@
-//! Bitmiş temaların (Plakçı) yazı tipi her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
+//! Bitmiş temaların (Plakçı, Sinema) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -7,7 +7,6 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::{AppWindow, SettingsState};
 
-#[cfg(feature = "theme-preview")]
 const ONEST: &[&[u8]] = &[
     include_bytes!("../fonts/Onest-Regular.ttf"),
     include_bytes!("../fonts/Onest-SemiBold.ttf"),
@@ -16,7 +15,11 @@ const ONEST: &[&[u8]] = &[
 
 // Etkin tema ne olursa olsun gömülü yazı tiplerinin lisansları gösterilir.
 #[cfg(not(feature = "theme-preview"))]
-const NOTICES: &str = include_str!("../fonts/commissioner-OFL.txt");
+const NOTICES: &str = concat!(
+    include_str!("../fonts/commissioner-OFL.txt"),
+    "\n",
+    include_str!("../fonts/onest-OFL.txt")
+);
 #[cfg(feature = "theme-preview")]
 const NOTICES: &str = concat!(
     include_str!("../fonts/commissioner-OFL.txt"),
@@ -46,7 +49,6 @@ pub(crate) fn register(kind: i32) {
                 include_bytes!("../fonts/CommissionerFlair-ExtraBold.ttf"),
             ],
         )],
-        #[cfg(feature = "theme-preview")]
         2 => &[(2, ONEST)],
         #[cfg(feature = "theme-preview")]
         3 => &[

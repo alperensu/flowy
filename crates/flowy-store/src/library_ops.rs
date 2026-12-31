@@ -290,6 +290,10 @@ pub struct LibraryEditSummary {
     pub mass_deleted_lists: Option<i64>,
     /// Record sync: deletions of this device that wait for the owner's answer (`sync`).
     pub deletions_held: usize,
+    /// Record sync: the listening history or the statistics changed.
+    pub history_changed: bool,
+    /// Record sync: a clearing or removals of this device that wait for the owner's answer.
+    pub history_held: usize,
 }
 
 /// A playlist a phone deleted, with the backup that can bring it back.

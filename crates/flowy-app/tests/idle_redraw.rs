@@ -220,6 +220,41 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     g.set_motion_level(2);
     g.set_motion_capped(true);
     stopped("hareket kısıtlı");
+
+    // Sinema'da perde durağan. Ses ve ortam hareketi açıkken bile boşta saat gerekmez.
+    theme.set_kind(2);
+    let phone = ui.global::<flowy_app::Phone>();
+    phone.set_now_open(false);
+    phone.set_enabled(false);
+    window.set_size(PhysicalSize::new(1280, 800));
+    g.set_light_mode(false);
+    g.set_motion_capped(false);
+    g.set_motion_level(2);
+    g.set_rhythm_pulse(true);
+    g.set_ambient_background(true);
+    g.set_seasonal_effect(1);
+    stopped("Sinema durağan perde");
+    let mut track = a.get_now();
+    track.playing = false;
+    a.set_now(track.clone());
+    stopped("Sinema duraklatılmış");
+    track.playing = true;
+    a.set_now(track);
+    a.set_window_minimized(true);
+    stopped("Sinema arka planda");
+    a.set_window_minimized(false);
+    g.set_motion_level(0);
+    stopped("Sinema hareket kapalı veya oyun modu");
+    g.set_motion_level(2);
+    g.set_light_mode(true);
+    stopped("Sinema hafif mod");
+    phone.set_enabled(true);
+    phone.set_now_open(true);
+    window.set_size(PhysicalSize::new(360, 780));
+    stopped("Sinema telefon hafif mod");
+    g.set_light_mode(false);
+    g.set_motion_capped(false);
+    stopped("Sinema telefon durağan perde");
 }
 
 #[test]

@@ -212,7 +212,7 @@ export global Theme {
         : kind == 4 ? ink
         : kind == 5 ? (light ? #584b83 : #cfc2ee) : (light ? #575962 : #a2a1a1);
     out property <color> accent: kind == 1 ? #f2b63c
-        : kind == 2 ? (accent-fallback ? #ffe3b8 : source-accent)
+        : kind == 2 ? (accent-fallback ? #ffe3b8 : source-accent.mix(#ffffff, 0.46))
         : kind == 3 ? (light ? #c44a08 : #ff8a45)
         : kind == 4 ? ink
         : kind == 5 ? #c7256f : klasik-accent;
@@ -221,7 +221,7 @@ export global Theme {
         : kind == 4 ? ink
         : kind == 5 ? (light ? #8a104a : #ff9cc6)
         // Sinema vurgusu kapaktan gelir; yazıda beyaza açılır ki seçili satır plakasında okunsun.
-        : kind == 2 ? accent.mix(#ffffff, 0.45) : accent;
+        : kind == 2 ? accent.mix(#ffffff, 0.25) : accent;
     out property <color> on-accent: kind == 1 ? #33200d
         : kind == 2 ? #241238
         : kind == 3 ? (light ? #ffffff : #1b1d1e)
@@ -258,7 +258,7 @@ export global Theme {
         : kind == 4 ? ink
         : kind == 5 ? (light ? #971137 : #ffb0c0) : (light ? #9f2530 : #ff8686);
     out property <brush> bar-bg: kind == 1 ? @linear-gradient(180deg, #e2e5df 0%, #c3c9c3 100%)
-        : kind == 2 ? #0d1020f5
+        : kind == 2 ? #0d1020e0
         : kind == 3 ? (light ? @linear-gradient(180deg, #dfe2de 0%, #b9beba 100%) : @linear-gradient(180deg, #43484a 0%, #2a2d2f 100%))
         : kind == 4 ? ink : glass-fill;
     out property <ControlColors> controls: {
@@ -325,7 +325,7 @@ export global Theme {
     out property <length> thumb-h: kind == 1 ? 18px : kind == 3 ? 20px : kind == 4 ? 0px : kind == 5 ? 24px : 6px;
     out property <length> row-h: kind == 3 ? hifi-row : kind == 4 ? afis-row : kind == 5 ? jole-row : klasik-row;
     out property <length> row-gap: kind == 5 ? 6px : 0px;
-    out property <length> bar-h: kind == 1 ? 84px : kind == 2 ? 84px : kind == 3 ? 0px : kind == 4 ? 94px : kind == 5 ? 104px : Settings.text-scale >= 1.2 ? 88px : 80px;
+    out property <length> bar-h: kind == 1 ? 84px : kind == 2 ? (Settings.text-scale >= 1.2 ? 92px : 84px) : kind == 3 ? 0px : kind == 4 ? 94px : kind == 5 ? 104px : Settings.text-scale >= 1.2 ? 88px : 80px;
     // Hi-Fi üst ünitesi gelene dek ortak çalar alt çubukta kalır.
     out property <length> common-bar-h: max(bar-h, 72px);
     out property <length> bar-gap: kind == 2 ? 24px : kind == 5 ? 24px : 0px;
@@ -481,19 +481,19 @@ export global LayoutSlots {
         return Theme.kind > 0 && Theme.kind < supported.length && supported[Theme.kind] ? Theme.kind : 0;
     }
 
-    out property <int> zemin: pick([true]);
-    out property <int> gezinme: pick([true, true]);
-    out property <int> kitaplik-sutunu: pick([true, true]);
-    out property <int> oynatici: pick([true, true]);
-    out property <int> ana-govde: pick([true, true]);
-    out property <int> calan-govde: pick([true, true]);
-    out property <int> liste-basligi: pick([true, true]);
+    out property <int> zemin: pick([true, false, true]);
+    out property <int> gezinme: pick([true, true, true]);
+    out property <int> kitaplik-sutunu: pick([true, true, true]);
+    out property <int> oynatici: pick([true, true, true]);
+    out property <int> ana-govde: pick([true, true, true]);
+    out property <int> calan-govde: pick([true, true, true]);
+    out property <int> liste-basligi: pick([true, true, true]);
     out property <int> satir: pick([true]);
     out property <int> tel-gezinme: pick([true, true]);
     out property <int> tel-mini: pick([true, true]);
-    out property <int> tel-ana: pick([true, true]);
-    out property <int> tel-calan: pick([true, true]);
-    out property <int> tel-liste-basligi: pick([true, true]);
+    out property <int> tel-ana: pick([true, true, true]);
+    out property <int> tel-calan: pick([true, true, true]);
+    out property <int> tel-liste-basligi: pick([true, true, true]);
     out property <int> bos-durum: pick([true]);
     out property <int> altin-gorsel: pick([true]);
 }

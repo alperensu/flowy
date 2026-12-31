@@ -1,0 +1,211 @@
+import { Theme, Settings } from "../../theme.slint";
+import { AppState, Page, DetailState, Pages, SidebarItem } from "../../state.slint";
+import { ActionButton } from "../../components/page_parts.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { ListView, AutoScrollView } from "../../components/autoscroll.slint";
+import { LibraryRow } from "../../shell/sidebar.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { YatikRaf } from "../plakci/raf.slint";
+import { Sinema } from "perde.slint";
+import { Simge } from "dok.slint";
+import { Ad } from "ana.slint";
+
+export component Ray inherits Rectangle {
+    in property <bool> acik;
+    width: 72px;
+    border-radius: Theme.r-panel;
+    background: Theme.glass-fill;
+    property <string> rota: AppState.route-id;
+    changed rota => { Sinema.ray = false; }
+    property <string> veri: AppState.library.length + "|" + Plakci.suzgec + "|" + Plakci.sirala + "|" + Plakci.acik-klasor;
+    init => { Plakci.kur(170px, Settings.text-scale); }
+    changed veri => { Plakci.kur(170px, Settings.text-scale); }
+    if !root.acik: VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Simge {
+                icon: @image-url("../../icons/panel-right.svg");
+                label: @tr("Kitaplığı aç");
+                clicked => { Sinema.ray = true; AppState.restore-focus(); }
+            }
+        }
+        lv := ListView {
+            vertical-stretch: 1;
+            for s in Plakci.raf: Rectangle {
+                height: 60px;
+                if s.tur == 1: Simge {
+                    size: 52px;
+                    icon: @image-url("../../icons/folder.svg");
+                    label: s.ad;
+                    background: Theme.button-bg;
+                    border-radius: Theme.r-row;
+                    clicked => { Sinema.ray = true; Plakci.klasor-degistir(s.klasor); AppState.restore-focus(); }
+                }
+                if s.tur != 1 && s.index >= 0 && s.index < AppState.library.length: LibraryRow {
+                    item: AppState.library[s.index];
+                    compact: true;
+                    active: Plakci.acik-sayfa(self.item);
+                    reorder: s.sira >= 0;
+                    index: s.sira;
+                    count: AppState.library-pinned - AppState.library-fixed;
+                    clip-top: lv.absolute-position.y;
+                    clip-bottom: lv.absolute-position.y + lv.visible-height;
+                    clicked => { Plakci.ac(self.item); }
+                }
+            }
+        }
+    }
+    if root.acik: Rectangle {
+        x: 0;
+        y: 0;
+        width: 280px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.glass-border;
+        border-radius: Theme.r-panel;
+        clip: true;
+        YatikRaf {
+            y: 40px;
+            height: parent.height - 40px;
+            panel: true;
+        }
+        Simge {
+            x: parent.width - 44px;
+            y: 4px;
+            icon: @image-url("../../icons/x.svg");
+            label: @tr("Kitaplığı kapat");
+            clicked => { Sinema.ray = false; AppState.restore-focus(); }
+        }
+    }
+}
+
+export component Kunye inherits Rectangle {
+    in property <bool> yatay;
+    in property <bool> compact;
+    out property <length> play-edge: root.absolute-position.y + root.height;
+    property <bool> calan: DetailState.source-active && AppState.now.playing;
+    property <bool> has: DetailState.tracks.length > 0 || DetailState.source-active;
+    property <length> kare: root.yatay ? 108px : min(root.width, root.compact ? 180px : 232px);
+    property <length> x0: root.yatay ? root.kare + 16px : 0px;
+    height: root.yatay ? max(root.kare + 28px, bilgi.preferred-height + 24px) : bilgi.preferred-height + root.kare + 26px;
+    Rectangle {
+        x: 0;
+        y: 8px;
+        width: root.kare;
+        height: self.width;
+        background: Theme.glass-fill;
+        border-radius: Theme.r-cover-l;
+        clip: !Theme.lite;
+        Image {
+            width: 100%;
+            height: 100%;
+            image-fit: cover;
+            source: DetailState.art;
+            visible: DetailState.has-art;
+        }
+        if !DetailState.has-art: Image {
+            width: 32px;
+            height: 32px;
+            source: @image-url("../../icons/music.svg");
+            colorize: Theme.text-2;
+        }
+    }
+    bilgi := VerticalLayout {
+        x: root.x0;
+        y: root.yatay ? 6px : root.kare + 26px;
+        width: root.width - root.x0;
+        height: self.preferred-height;
+        spacing: 8px;
+        Ad {
+            text: DetailState.title;
+            boy: root.compact ? 28px : 40px;
+            sinir: root.yatay ? 68px : 105px;
+        }
+        Text {
+            text: DetailState.eyebrow + (DetailState.meta != "" ? " · " + DetailState.meta : "");
+            font-size: Theme.fs-15;
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+        if DetailState.subtitle != "": Text {
+            property <bool> link: DetailState.artist-id != "" && DetailState.kind == "album";
+            text: DetailState.subtitle;
+            font-size: Theme.fs-15;
+            font-weight: Theme.w-strong;
+            color: self.link ? Theme.text : Theme.text-2;
+            overflow: elide;
+            TouchArea {
+                enabled: parent.link;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+            KeyFocus {
+                enabled: parent.link;
+                activate => { AppState.navigate(Page.artist, DetailState.artist-id); }
+            }
+        }
+        if DetailState.automatic-status != "": Text { text: DetailState.automatic-status; color: Theme.text-2; font-size: Theme.fs-13; wrap: word-wrap; }
+        if DetailState.resume-label != "": ActionButton { text: DetailState.resume-label; clicked => { DetailState.resume(); } }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            ActionButton {
+                height: 46px;
+                primary: true;
+                background: Theme.accent;
+                text: root.calan ? @tr("Duraklat") : DetailState.source-active ? @tr("Devam et") : @tr("Çal");
+                enabled: root.has;
+                icon: root.calan ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                clicked => { DetailState.play-all(); }
+            }
+            Simge {
+                icon: @image-url("../../icons/shuffle.svg");
+                label: @tr("Karıştırarak çal");
+                enabled: DetailState.tracks.length > 1;
+                clicked => { DetailState.shuffle-all(); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 0px;
+            if DetailState.dl-visible: Simge {
+                icon: @image-url("../../icons/download.svg");
+                label: DetailState.dl-label;
+                active: DetailState.dl-state == 2;
+                clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if DetailState.can-pin: Simge {
+                icon: @image-url("../../icons/pin.svg");
+                label: DetailState.pinned ? @tr("Sabitlemeyi kaldır") : @tr("Kenar çubuğuna sabitle");
+                active: DetailState.pinned;
+                clicked => { DetailState.toggle-pin(); }
+            }
+            if AppState.page == Page.playlist && DetailState.kind != "locallib" && DetailState.kind != "lanhost": Simge {
+                icon: @image-url("../../icons/share-2.svg");
+                label: @tr("Çalma listesini dışa aktar");
+                clicked => { DetailState.export-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+            if DetailState.can-radio: Simge {
+                icon: @image-url("../../icons/radio.svg");
+                label: @tr("Sanatçı radyosu");
+                clicked => { DetailState.radio(); }
+            }
+            if DetailState.local || DetailState.account-edit || DetailState.kind == "automatic": Simge {
+                icon: @image-url("../../icons/ellipsis.svg");
+                label: @tr("Diğer seçenekler");
+                clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
+            }
+        }
+    }
+}
+
+export component KunyeSutun inherits AutoScrollView {
+    in property <bool> compact;
+    VerticalLayout {
+        padding-right: 8px;
+        Kunye { compact: root.compact; }
+    }
+}
+

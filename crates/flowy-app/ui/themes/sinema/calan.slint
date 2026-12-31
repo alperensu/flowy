@@ -1,0 +1,140 @@
+import { Theme, Settings, Motion } from "../../theme.slint";
+import { AppState, NowState, Pages, Page, SettingsState, QueueItem } from "../../state.slint";
+import { LyricsPanel } from "../../pages/lyrics_panel.slint";
+import { LyricCard } from "../../components/lyric_card.slint";
+import { ActionButton, EmptyState, StarRating } from "../../components/page_parts.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Simge } from "dok.slint";
+import { Kimlik } from "ana.slint";
+
+component Sira inherits Rectangle {
+    in property <QueueItem> item;
+    in property <int> index;
+    height: 56px;
+    border-radius: Theme.r-row;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.item.title + ", " + root.item.artist;
+    accessible-action-default => { AppState.queue-play(root.index); }
+    init => { if root.item.art-url != "" && root.item.art.width == 0 { Pages.want-art(root.item.art-url, 72); } }
+    HorizontalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 44px;
+                height: 44px;
+                border-radius: Theme.r-cover-s;
+                background: Theme.button-bg;
+                clip: !Theme.lite;
+                Image { width: 100%; height: 100%; source: root.item.art; image-fit: cover; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Text { text: root.item.title; font-size: Theme.fs-15; font-weight: 600; color: Theme.text; overflow: elide; }
+            Text { text: root.item.artist; font-size: Theme.fs-13; color: Theme.text-2; overflow: elide; }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { AppState.queue-play(root.index); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.right {
+                Pages.queue-menu(root.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    KeyFocus {
+        has-menu: true;
+        activate => { AppState.queue-play(root.index); }
+        menu => { Pages.queue-menu(root.index, root.absolute-position.x, root.absolute-position.y + root.height); }
+    }
+}
+
+export component Calan inherits Rectangle {
+    property <bool> var: AppState.now.has-track;
+    property <bool> genis: root.width >= 960px && root.height >= 340px;
+    property <bool> soz: NowState.lyrics-visible && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2 || NowState.chords-enabled);
+    property <length> kenar: root.width < 900px ? 30px : 72px;
+    property <length> alan: root.width - 2 * root.kenar;
+    property <length> sol: root.genis ? min(1000px, root.alan - 370px) : root.alan;
+    property <bool> secim: LyricCard.selecting;
+    if !root.var: EmptyState {
+        icon: @image-url("../../icons/music.svg");
+        title: @tr("Çalan şarkı yok");
+        body: @tr("Bir şarkı seçtiğinde burada görünür");
+    }
+    if root.var: Rectangle {
+        x: root.kenar;
+        y: 8px;
+        width: root.sol;
+        height: root.height - 22px;
+        if root.soz: LyricsPanel {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: parent.height - (root.secim ? 0px : 48px);
+            large: true;
+            ust-baslik: true;
+        }
+        if !root.soz: Kimlik {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: parent.height - 48px;
+        }
+        if !root.secim: HorizontalLayout {
+            y: parent.height - 40px;
+            height: 40px;
+            spacing: 8px;
+            alignment: start;
+            Simge {
+                icon: @image-url("../../icons/mic-vocal.svg");
+                active: NowState.lyrics-visible;
+                label: NowState.lyrics-visible ? @tr("Sözleri gizle") : @tr("Sözleri göster");
+                clicked => { NowState.lyrics-visible = !NowState.lyrics-visible; }
+            }
+            if root.soz: ActionButton {
+                icon: @image-url("../../icons/maximize-2.svg");
+                text: @tr("Tam ekran sözler");
+                clicked => { NowState.set-fullscreen(true); }
+            }
+            if (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2) && NowState.panel-tab == 0: ActionButton {
+                icon: @image-url("../../icons/share-2.svg");
+                text: @tr("Söz kartı");
+                clicked => { LyricCard.begin(); }
+            }
+            if SettingsState.ratings: StarRating {
+                interactive: true;
+                star: 18px;
+                rating: NowState.rating;
+                rate(n) => { NowState.rate(n); }
+            }
+            Simge {
+                icon: @image-url("../../icons/share-2.svg");
+                label: @tr("Paylaş");
+                clicked => { NowState.share-now(); }
+            }
+            if NowState.album-id != "": Simge {
+                icon: @image-url("../../icons/disc-album.svg");
+                label: NowState.album;
+                clicked => { AppState.navigate(Page.album, NowState.album-id); }
+            }
+        }
+    }
+    if root.var && root.genis && !AppState.queue-open && !AppState.devices-open && !AppState.panel-open: VerticalLayout {
+        x: root.width - root.kenar - self.width;
+        width: 330px;
+        y: max(0px, root.height - self.height - 16px);
+        height: self.preferred-height;
+        spacing: 4px;
+        if AppState.queue.length > 0: ActionButton {
+            text: @tr("Sıradakiler");
+            bare: true;
+            clicked => { AppState.queue-open = true; }
+        }
+        for i in min(3, AppState.queue.length): Sira { item: AppState.queue[i]; index: i; }
+        if NowState.stats-line != "": Text { text: NowState.stats-line; color: Theme.text-2; font-size: Theme.fs-13; overflow: elide; }
+    }
+}

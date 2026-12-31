@@ -35,7 +35,7 @@ SOFTWARE.
 ## Theme fonts
 
 Commissioner (instanced as "Commissioner Flair"), Onest, Exo 2, Handjet, Alumni Sans and Nunito in
-`crates/flowy-app/fonts`, under the SIL Open Font License 1.1. Release builds embed Commissioner Flair; the others are
+`crates/flowy-app/fonts`, under the SIL Open Font License 1.1. Release builds embed Commissioner Flair and Onest; the others are
 embedded only in builds with the `theme-preview` feature.
 
 ```text

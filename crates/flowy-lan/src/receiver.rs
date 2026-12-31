@@ -159,17 +159,30 @@ pub struct SyncReport {
     pub changed: bool,
     /// The first merge finished: from now on the likes come by records.
     pub merged_now: bool,
+    /// The listening history or the statistics of this phone changed.
+    pub history: bool,
     /// Deletions of the computer that wait for the user's answer.
     pub held: usize,
+    /// The computer cleared its history or statistics, or removed much of it: the user is asked.
+    pub history_held: usize,
     /// The round broke off (network, refused) after it had already changed something: what is
     /// above still counts, the rest is tried again later.
     pub broke_off: bool,
     /// The round was cut because it got too long; it goes on at once with the next one.
     pub more: bool,
+    /// With `more`: the last steps moved nothing in either direction. The next round waits.
+    pub stalled: bool,
+    /// Listening events that were put into requests.
+    pub events_sent: usize,
 }
 
 /// Steps of one round at most: the host lock is free again after that ([`SyncReport::more`]).
 const MAX_SYNC_STEPS: usize = 2000;
+/// The likes are done and only listening events are left: a first transfer of years of history
+/// takes several rounds, so a refresh of the catalog or an edit never waits for all of it.
+const MAX_EVENT_STEPS: usize = 25;
+/// Steps in a row that carry nothing. A computer that keeps promising more is asked again later.
+const MAX_IDLE_STEPS: usize = 20;
 
 /// Written into the capabilities of a computer that has no `/v2` at all (updated back to an old
 /// version): not empty, so it is told apart from "never asked".
@@ -1214,7 +1227,8 @@ impl LanReceiver {
 
     // ----- record sync -----
 
-    /// One record sync round with the account home: both sides end with the same likes. Runs under
+    /// One record sync round with the account home: both sides end with the same likes and, when
+    /// both allow it, the same listening history. Runs under
     /// the host lock, so no catalog refresh sees a half finished first merge. A round that breaks
     /// off is harmless; the next one goes on where it stopped.
     pub fn sync_round(&self, host_id: &str) -> Result<SyncReport, LanError> {
@@ -1247,6 +1261,8 @@ impl LanReceiver {
         };
         let client = self.client(host_id)?;
         let mut left = false;
+        let (mut event_steps, mut idle) = (0, 0);
+        self.store.sync_events_unsure(host_id).map_err(other)?;
         for _ in 0..MAX_SYNC_STEPS {
             let Some(req) = self
                 .store
@@ -1257,6 +1273,12 @@ impl LanReceiver {
             };
             report.changed |= req.changed;
             report.held += req.held;
+            report.events_sent += req
+                .body
+                .streams
+                .iter()
+                .map(|s| s.events.len())
+                .sum::<usize>();
             let resp = match client.post_sync(&req.body) {
                 Ok(r) => r,
                 Err(LanError::NotFound) => {
@@ -1281,9 +1303,22 @@ impl LanReceiver {
                 .map_err(|e| LanError::Protocol(e.to_string()))?;
             report.changed |= step.changed || step.merged_now;
             report.merged_now |= step.merged_now;
+            report.history |= step.history;
             report.held += step.held;
+            report.history_held += step.history_held;
             if !step.again {
                 return Ok(());
+            }
+            idle = if step.moved { 0 } else { idle + 1 };
+            if idle >= MAX_IDLE_STEPS {
+                report.stalled = true;
+                break;
+            }
+            if step.only_events {
+                event_steps += 1;
+                if event_steps >= MAX_EVENT_STEPS {
+                    break;
+                }
             }
         }
         if left {

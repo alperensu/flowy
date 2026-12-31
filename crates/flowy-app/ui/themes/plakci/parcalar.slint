@@ -194,7 +194,7 @@ export component PlakCip inherits Rectangle {
     callback clicked;
     height: Phone.active ? 36px : 32px;
     min-width: ic.preferred-width;
-    border-radius: Theme.r-chip;
+    border-radius: Theme.chip-radius(self.height);
     background: root.selected ? Theme.accent : ta.pressed ? root.yazi.with-alpha(0.14) : ta.has-hover ? root.yazi.with-alpha(0.08) : transparent;
     border-width: root.cerceve && !root.selected ? (root.vurgulu ? 2px : 1px) : 0px;
     border-color: root.vurgulu ? Theme.accent : root.cizgi;
@@ -377,8 +377,23 @@ export component Konum inherits HorizontalLayout {
         secondary-pressed => { AudioState.tune-open = root.has; }
     }
     if root.sureler: SureYazi {
-        text: root.has && AppState.now.duration-ms > 0 ? "−" + Plakci.sure(AppState.now.duration-ms - root.simdi) : "0:00";
+        property <bool> remaining: SettingsState.time-remaining(true);
+        text: !root.has || AppState.now.duration-ms <= 0 ? "0:00" : self.remaining ? "−" + Plakci.sure(AppState.now.duration-ms - root.simdi) : AppState.now.duration-text;
         horizontal-alignment: right;
+        accessible-role: button;
+        accessible-label: self.remaining ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+        accessible-value: self.text;
+        accessible-action-default => { SettingsState.set-time-mode(self.remaining ? 1 : 2); }
+        sure-ta := TouchArea {
+            enabled: !Phone.active && root.has;
+            mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { SettingsState.set-time-mode(parent.remaining ? 1 : 2); }
+        }
+        KeyFocus {
+            enabled: !Phone.active && root.has;
+            radius: 4px;
+            activate => { SettingsState.set-time-mode(parent.remaining ? 1 : 2); }
+        }
     }
 }
 
@@ -416,6 +431,7 @@ export component Tuslar inherits HorizontalLayout {
         icon: @image-url("../../icons/skip-back-fill.svg");
         enabled: root.has;
         label: @tr("Önceki");
+        tip: self.label;
         clicked => { AppState.prev(); }
     }
     Tus {
@@ -425,6 +441,7 @@ export component Tuslar inherits HorizontalLayout {
         icon-size: 26px;
         enabled: root.has;
         label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        tip: self.label;
         clicked => { AppState.toggle-play(); }
     }
     Tus {
@@ -432,6 +449,7 @@ export component Tuslar inherits HorizontalLayout {
         icon: @image-url("../../icons/skip-forward-fill.svg");
         enabled: root.has;
         label: @tr("Sonraki");
+        tip: self.label;
         clicked => { AppState.next(); }
     }
     Tus {
@@ -441,6 +459,7 @@ export component Tuslar inherits HorizontalLayout {
         isaretli: true;
         acik: AppState.now.repeat > 0;
         label: AppState.now.repeat == 0 ? @tr("Tekrarla") : (AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat"));
+        tip: self.label;
         clicked => { AppState.cycle-repeat(); }
     }
 }
@@ -498,6 +517,7 @@ export component SarkiIslem inherits HorizontalLayout {
             icon: @image-url("../../icons/ellipsis.svg");
             enabled: root.has;
             label: @tr("Şarkı seçenekleri");
+            tip: self.label;
             clicked => { Pages.now-menu(self.absolute-position.x, self.absolute-position.y); }
         }
     }
@@ -514,6 +534,7 @@ export component SesSurgusu inherits Slider {
     knob-color: Theme.bar-text;
     always-knob: true;
     label: @tr("Ses");
+    wheel: true;
     wobble: true;
     moved(v) => { AppState.set-volume(v); }
     released(v) => { AppState.commit-volume(v); }
@@ -524,6 +545,7 @@ export component HizDugme inherits Arac {
     active: AudioState.tune-open || AudioState.tuned || AudioState.loop-active;
     enabled: AppState.now.has-track;
     label: @tr("Hız, efekt ve döngü");
+    tip: self.label;
     clicked => { AudioState.tune-open = !AudioState.tune-open; }
 }
 
@@ -557,6 +579,7 @@ export component MiniDugme inherits Arac {
     icon: @image-url("../../icons/picture-in-picture.svg");
     active: AppState.mini-open;
     label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+    tip: self.label;
     clicked => { AppState.toggle-mini(); }
 }
 
@@ -576,6 +599,7 @@ export component Araclar inherits HorizontalLayout {
             active: AppState.page == Page.now-playing && NowState.lyrics-visible;
             enabled: root.has;
             label: @tr("Sözler");
+            tip: self.label;
             clicked => {
                 NowState.lyrics-visible = true;
                 AppState.navigate(Page.now-playing, "");
@@ -592,6 +616,7 @@ export component Araclar inherits HorizontalLayout {
             icon: @image-url("../../icons/list-music.svg");
             active: AppState.queue-open;
             label: @tr("Sıradakiler");
+            tip: self.label;
             clicked => { AppState.devices-open = false; AppState.queue-open = !AppState.queue-open; }
             Timer {
                 interval: 600ms;
@@ -652,6 +677,8 @@ export component Araclar inherits HorizontalLayout {
         ses := Arac {
             icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : AppState.volume < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
             label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+            tip: self.label;
+            wheel: true;
             clicked => { AppState.toggle-mute(); }
         }
     }

@@ -145,7 +145,7 @@ component LibraryRowBody inherits Rectangle {
     art := Rectangle {
         // Dar rayda kapak sağa yaslanır: soldaki etkin çubuğa yer kalır.
         // Klasik: kapaklar gezinme simgeleriyle aynı sol çizgide (kenardan 24 px).
-        x: root.compact ? (Theme.kind == 0 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
+        x: root.compact ? (Theme.kind == 0 || Theme.kind == 2 ? (root.width - root.thumb) / 2 : root.width - root.thumb) : (Theme.kind == 0 ? 12px : 6px);
         animate x { duration: Motion.sidebar; easing: Motion.spring; }
         width: root.thumb;
         height: root.thumb;
@@ -190,11 +190,25 @@ component LibraryRowBody inherits Rectangle {
         }
     }
 
-    if Theme.kind == 0 && !root.compact && root.playing: EqBars {
+    if !root.compact && root.playing: EqBars {
         x: root.width - 24px;
         y: (root.height - self.height) / 2;
         tint: Theme.accent;
         active: true;
+    }
+    if root.compact && root.playing: Rectangle {
+        x: art.x + art.width - self.width + 3px;
+        y: art.y + art.height - self.height + 3px;
+        width: 24px;
+        height: 18px;
+        border-radius: Theme.corner(6px);
+        background: Theme.popup;
+        EqBars {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            tint: Theme.accent;
+            active: true;
+        }
     }
     if Theme.kind == 0 && !root.compact && root.item.pinned && !root.playing: Image {
         x: root.width - 24px;
@@ -205,7 +219,7 @@ component LibraryRowBody inherits Rectangle {
     }
     if !root.compact: VerticalLayout {
         x: art.x + root.thumb + 12px;
-        width: root.width - self.x - (Theme.kind == 0 ? 28px : 8px);
+        width: root.width - self.x - (Theme.kind == 0 || root.playing ? 28px : 8px);
         alignment: center;
         spacing: 2px;
         Text {
@@ -213,7 +227,7 @@ component LibraryRowBody inherits Rectangle {
             font-family: Theme.font-text;
             font-size: Theme.kind == 0 ? Theme.fs-15 : Theme.fs-13;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: (Theme.kind == 0 ? root.playing : root.active) ? Theme.accent-label : Theme.text;
+            color: root.playing || (Theme.kind != 0 && root.active) ? Theme.accent-label : Theme.text;
             animate color { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
             overflow: elide;
         }
@@ -292,7 +306,7 @@ component LibraryRowBody inherits Rectangle {
 }
 
 // Kitaplık satırı; `gap` sabitlenenlerden sonraki ilk satırın üstüne ince ayırıcı koyar.
-component LibraryRow inherits Rectangle {
+export component LibraryRow inherits Rectangle {
     in property <SidebarItem> item;
     in property <bool> active;
     in property <bool> compact;

@@ -665,6 +665,7 @@ async fn demo_download(yt: Arc<YtMusic>, handle: ControllerHandle, q: &str) {
 fn wire_callbacks(ui: &AppWindow, store_tx: &Sender<StoreJob>) {
     let s = ui.global::<AppState>();
     s.on_toggle_play(|| with_shell(|sh| sh.send(AppCommand::TogglePlay)));
+    s.on_start_playing(|| with_shell(|sh| sh.send(AppCommand::Play)));
     s.on_next(|| with_shell(|sh| sh.send(AppCommand::Next)));
     s.on_prev(|| with_shell(|sh| sh.send(AppCommand::Prev)));
     s.on_seek(|ms| with_shell(|sh| sh.seek(ms)));

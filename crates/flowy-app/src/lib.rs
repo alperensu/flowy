@@ -53,6 +53,7 @@ pub mod restart;
 mod selection;
 pub mod session_cover;
 pub mod setup;
+pub mod sinema;
 mod theme_fonts;
 pub mod titlebar;
 mod transfer;
@@ -125,6 +126,8 @@ pub mod keys {
     pub const TITLEBAR: &str = "appearance.titlebar";
     /// `bool`, varsayılan açık: açılışta son kuyruk duraklatılmış olarak geri yüklenir.
     pub const RESTORE_QUEUE: &str = "player.restore_queue";
+    /// `u8`: alt çubuktaki sağ süre (0 temanın varsayılanı, 1 toplam, 2 kalan).
+    pub const TIME_MODE: &str = "ui.time_mode";
     /// `bool`, varsayılan açık: oynatma çubuğundaki karıştır düğmesi "Akıllı karıştır" adımını da içerir.
     pub const SMART_SHUFFLE: &str = flowy_store::keys::SMART_SHUFFLE;
     /// `bool`, varsayılan açık: 30+ şarkılı yerel listede son çalan şarkı hatırlanır ve liste

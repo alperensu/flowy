@@ -64,3 +64,21 @@ export component KeyFocus inherits FocusScope {
         animate opacity { duration: Motion.fast; easing: Motion.ease; }
     }
 }
+
+// Metin kutusunun sarmalayıcısı: kutunun işlemeyip yukarı bıraktığı tuşlardan uygulama
+// kısayolu olanlar (app.slint: Ctrl+R/D/N, Ctrl+Shift+L, Alt+Home) burada kalır. Durum
+// tutmaz: odak nereye giderse gitsin, yalnız kutudan gelen tuşu görür.
+export component TypingGuard inherits FocusScope {
+    focus-on-click: false;
+    focus-on-tab-navigation: false;
+    key-pressed(e) => {
+        if e.modifiers.alt && !e.modifiers.control && e.text == Key.Home { return accept; }
+        if e.modifiers.control && !e.modifiers.alt
+            && (e.text == "r" || e.text == "R" || e.text == "\u{12}" || e.text == "d" || e.text == "D" || e.text == "\u{4}"
+                || e.text == "n" || e.text == "N" || e.text == "\u{e}"
+                || (e.modifiers.shift && (e.text == "l" || e.text == "L" || e.text == "\u{c}"))) {
+            return accept;
+        }
+        reject
+    }
+}

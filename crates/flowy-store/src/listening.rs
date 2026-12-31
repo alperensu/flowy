@@ -8,7 +8,7 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flowy_plugin_api::Track;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::Store;
@@ -491,6 +491,94 @@ fn prune(tx: &rusqlite::Transaction<'_>, cutoff: i64, cap: i64) -> rusqlite::Res
     Ok(())
 }
 
+/// Adds listens of another device (`sync`): `(event, taste_off, added)`. Same limits as a recorded
+/// listen, but nothing is reported anywhere (scrobbling, counter) and rows recorded here are never
+/// pushed out by them. `note` gets the row, whether it is new, and `added`. Returns whether a row
+/// was added.
+pub(crate) fn merge_listens_in(
+    tx: &rusqlite::Transaction<'_>,
+    events: impl Iterator<Item = (ListenEvent, bool, i64)>,
+    now_ms: i64,
+    mut note: impl FnMut(i64, bool, i64) -> anyhow::Result<()>,
+) -> anyhow::Result<bool> {
+    let cutoff = now_ms.saturating_sub(RETENTION_MS);
+    let span: i64 = tx.query_row(
+        "SELECT COALESCE(MAX(id) - MIN(id) + 1, 0) FROM listen_events",
+        [],
+        |r| r.get(0),
+    )?;
+    let mut rows = if span < MAX_EVENTS - i64::try_from(crate::sync::MAX_SYNC_EVENTS)? {
+        0
+    } else {
+        tx.query_row("SELECT COUNT(*) FROM listen_events", [], |r| r.get(0))?
+    };
+    let (mut changed, mut new_artists) = (false, 0);
+    for (ev, taste_off, added) in events {
+        let Some(p) = prepare(&ev, now_ms, 0).filter(|p| p.started_at >= cutoff) else {
+            continue;
+        };
+        let find = |tx: &rusqlite::Transaction<'_>| {
+            tx.prepare_cached(
+                "SELECT id FROM listen_events
+                 WHERE provider = ?1 AND track_id = ?2 AND started_at = ?3",
+            )?
+            .query_row(params![p.provider, p.track_id, p.started_at], |r| r.get(0))
+            .optional()
+        };
+        if let Some(id) = find(tx)? {
+            note(id, false, added)?;
+            continue;
+        }
+        if rows >= MAX_EVENTS || !insert_prepared(tx, &p, &mut new_artists)? {
+            continue;
+        }
+        let id: i64 = find(tx)?.unwrap_or_default();
+        if taste_off {
+            tx.execute("UPDATE listen_events SET taste_off = 1 WHERE id = ?1", [id])?;
+        }
+        rows += 1;
+        changed = true;
+        note(id, true, added)?;
+    }
+    if new_artists > 0 {
+        cap_artist_first(tx, MAX_ARTIST_FIRST)?;
+    }
+    Ok(changed)
+}
+
+/// Deletes the listens (all of them, or those recorded up to a mark of another device; `sync`) and
+/// the lists made from them.
+pub(crate) fn erase_listens_in(
+    tx: &rusqlite::Transaction<'_>,
+    upto: Option<i64>,
+) -> anyhow::Result<()> {
+    match upto {
+        None => tx.execute("DELETE FROM listen_events", [])?,
+        Some(mark) => tx.execute(
+            "DELETE FROM listen_events WHERE id IN
+               (SELECT local_id FROM sync_event
+                WHERE stream = 'listens' AND coalesce(deleted, 0) = 0 AND added <= ?1)",
+            [mark],
+        )?,
+    };
+    tx.execute_batch(
+        "DELETE FROM listen_artist_first; DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
+    )?;
+    if upto.is_some() {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT provider, artists_json, started_at FROM listen_events WHERE {COUNTED_SQL}"
+        ))?;
+        let mut rows = stmt.query([])?;
+        while let Some(r) = rows.next()? {
+            let (provider, artists): (String, String) = (r.get(0)?, r.get(1)?);
+            note_first_listen(tx, &provider, &artists, r.get(2)?)?;
+        }
+    }
+    crate::auto_lists::bump_history_generation(tx)?;
+    // As in `clear_history`: the copy made before the first sync goes too.
+    crate::sync::mark_backup_stale_in(tx)
+}
+
 /// Result of [`Store::import_listen_events`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ImportStats {
@@ -696,29 +784,35 @@ impl Store {
     /// Freed pages are zeroed and the WAL is truncated so the history does not
     /// linger on disk.
     pub fn clear_listen_events(&self) -> anyhow::Result<()> {
+        self.erase_securely(|tx| {
+            crate::sync::note_clear_in(tx, true)?;
+            erase_listens_in(tx, None)
+        })
+    }
+
+    /// Runs one deleting transaction with freed pages zeroed, then empties the WAL and drops the
+    /// copy made before the first sync.
+    pub(crate) fn erase_securely<T>(
+        &self,
+        erase: impl FnOnce(&rusqlite::Transaction<'_>) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
         let mut conn = self.conn();
         let secure: i64 = conn.pragma_query_value(None, "secure_delete", |r| r.get(0))?;
         conn.pragma_update(None, "secure_delete", true)?;
         let res = (|| {
             let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            tx.execute_batch(
-                "DELETE FROM listen_events; DELETE FROM listen_artist_first;
-                 DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
-            )?;
-            crate::auto_lists::bump_history_generation(&tx)?;
-            // As in `clear_history`: the copy made before the first sync goes too.
-            crate::sync::mark_backup_stale_in(&tx)?;
+            let done = erase(&tx)?;
             tx.commit()?;
-            anyhow::Ok(())
+            anyhow::Ok(done)
         })();
         conn.pragma_update(None, "secure_delete", secure)?;
-        res?;
+        let done = res?;
         // Best effort: no-ops for in-memory or non-WAL / non-incremental databases.
         let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         let _ = conn.execute_batch("PRAGMA incremental_vacuum;");
         drop(conn);
         self.sync_drop_backup();
-        Ok(())
+        Ok(done)
     }
 
     /// Number of stored listen events.

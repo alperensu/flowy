@@ -106,6 +106,49 @@ fn preset_cards_hold_their_text(ui: &AppWindow, label: &str) {
     assert_eq!(memory, 3, "{label}: bellek satırları");
 }
 
+/// Ayar aramasında ilk harf sayfayı sonuçlara kaydırır; kutu görünür ve odakta kalmalı.
+fn settings_search_keeps_the_keyboard(ui: &AppWindow, window: &MinimalSoftwareWindow) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = ui.global::<SettingsState>();
+    let weak = ui.as_weak();
+    s.on_search(move |q| {
+        let ui = weak.unwrap();
+        let s = ui.global::<SettingsState>();
+        s.set_searching(!q.is_empty());
+        s.set_hit_count(3);
+        s.set_first_hit(if q.is_empty() { "" } else { "language" }.into());
+    });
+    render(window, 1282, 820, "ayar-arama-once");
+    window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+    let field = || {
+        ElementQuery::from_root(ui)
+            .match_descendants()
+            .match_accessible_label("Ayar ara")
+            .find_first()
+            .expect("ayar arama kutusu")
+    };
+    let (p, z) = (field().absolute_position(), field().size());
+    let position = slint::LogicalPosition::new(p.x + 10.0, p.y + z.height / 2.0);
+    assert!(
+        position.y < 820.0,
+        "kutu kaydırmadan görünür: {}",
+        position.y
+    );
+    let button = PointerEventButton::Left;
+    window.dispatch_event(WindowEvent::PointerMoved { position });
+    window.dispatch_event(WindowEvent::PointerPressed { position, button });
+    window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    for (i, text) in ["t", "e", "m", "a"].into_iter().enumerate() {
+        let text = slint::SharedString::from(text);
+        window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        window.dispatch_event(WindowEvent::KeyReleased { text });
+        render(window, 1282, 820, &format!("ayar-arama-{i}"));
+    }
+    assert_eq!(s.get_query(), "tema");
+    let y = field().absolute_position().y;
+    assert!((0.0..700.0).contains(&y), "kutu ekranda kalmalı: {y}");
+}
+
 #[test]
 fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
     let platform = TestPlatform::default();
@@ -278,4 +321,7 @@ fn settings_themes_playlist_lyrics_and_mini_render_offscreen() {
             preset_cards_hold_their_text(&ui, &label);
         }
     }
+    phone.set_active(false);
+    g.set_text_scale(1.0);
+    settings_search_keeps_the_keyboard(&ui, &window);
 }

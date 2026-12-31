@@ -222,7 +222,7 @@ export component SetupFrame inherits Rectangle {
             width: root.landscape ? root.width * 0.4 - 32px : root.narrow ? root.area : max(root.done ? 190px : 150px, self.preferred-width);
             row-height: root.narrow ? 54px : 46px;
             label: root.done ? @tr("Flowy’yi aç") : root.page == 6 ? @tr("Kurulumu bitir") : root.narrow && root.page == 2 ?
-                @tr("{0} ile devam et", Theme.kind == 1 ? @tr("Plakçı") : @tr("Klasik")) : @tr("Devam");
+                @tr("{0} ile devam et", Theme.kind == 1 ? @tr("Plakçı") : Theme.kind == 2 ? @tr("Sinema") : @tr("Klasik")) : @tr("Devam");
             primary: true;
             start: root.done;
             enabled: !SetupState.saving;
@@ -264,7 +264,8 @@ export component SetupFrame inherits Rectangle {
         if !root.done: Rectangle {
             x: (keys.nav-right + back.x - self.width) / 2;
             y: keys.nav-y;
-            width: root.wood ? 126px : 72px;
+            // Logo varken sayı onun yanına sığar.
+            width: root.narrow || root.brand ? 72px : 126px;
             height: 44px;
             background: root.wood ? #33200d : transparent;
             border-radius: 6px;

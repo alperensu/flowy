@@ -407,6 +407,11 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
             .as_ref()
             .map(|a| ui_text(&a.name))
             .unwrap_or_default(),
+        album_id: t
+            .album
+            .as_ref()
+            .map(|a| a.id.as_str().into())
+            .unwrap_or_default(),
         duration: t.duration_ms.map(format_ms).unwrap_or_default(),
         plays: t
             .view_count

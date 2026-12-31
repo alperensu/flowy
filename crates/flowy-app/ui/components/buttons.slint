@@ -1,5 +1,46 @@
 import { ControlColors, Theme, Motion, Phone } from "../theme.slint";
 import { KeyFocus } from "focus.slint";
+import { VolumeWheel } from "../state.slint";
+
+// Düğmenin üstünde beliren ad balonu (üst öğeyi kaplar, olay almaz).
+component TipBubble inherits Rectangle {
+    in property <string> text;
+    in property <bool> uzerinde;
+    in property <bool> odakta;
+    accessible-role: none;
+    property <bool> ready: false;
+    changed uzerinde => { if !self.uzerinde { root.ready = false; } }
+    Timer {
+        interval: 450ms;
+        running: root.uzerinde && !root.ready && root.text != "";
+        triggered => { root.ready = true; }
+    }
+    Rectangle {
+        property <bool> shown: (root.ready || root.odakta) && root.text != "";
+        visible: self.opacity > 0.01;
+        opacity: self.shown ? 1 : 0;
+        animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+        width: tip-text.preferred-width + 20px;
+        height: 28px;
+        x: (root.width - self.width) / 2;
+        y: -self.height - 8px;
+        border-radius: Theme.corner(8px);
+        background: Theme.bg;
+        border-width: Theme.border-w;
+        border-color: Theme.glass-border;
+        drop-shadow-blur: Theme.elevation(12px);
+        drop-shadow-color: Theme.shadow;
+        tip-text := Text {
+            accessible-role: none;
+            text: root.text;
+            font-family: Theme.font-text;
+            font-size: Theme.fs-12;
+            color: Theme.text;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}
 
 // Yuvarlak ikon düğmesi. `active` açık durumu (karıştır, tekrar, beğen) vurgu rengiyle gösterir.
 export component IconButton inherits Rectangle {
@@ -12,6 +53,8 @@ export component IconButton inherits Rectangle {
     in property <bool> show-dot: false;
     in property <string> label;
     in property <string> tip;
+    // Ses düğmesi: fare tekerleği sesi değiştirir (bilgisayar).
+    in property <bool> wheel;
     in property <bool> hover-scale: false;
     // Tab sırasına girsin mi (satır kendi tuşlarını sunuyorsa kapatılır).
     in property <bool> tab-stop: true;
@@ -60,6 +103,11 @@ export component IconButton inherits Rectangle {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
+        scroll-event(e) => {
+            if !root.wheel || Phone.active || e.delta-y == 0 { return reject; }
+            VolumeWheel.turn(e.delta-y);
+            accept
+        }
     }
 
     kf := KeyFocus {
@@ -69,37 +117,10 @@ export component IconButton inherits Rectangle {
         activate => { root.clicked(); }
     }
 
-    property <bool> tip-hovered: ta.has-hover && root.enabled;
-    property <bool> tip-ready: false;
-    changed tip-hovered => { if !self.tip-hovered { root.tip-ready = false; } }
-    Timer {
-        interval: 450ms;
-        running: root.tip-hovered && !root.tip-ready && root.tip != "";
-        triggered => { root.tip-ready = true; }
-    }
-    Rectangle {
-        property <bool> shown: (root.tip-ready || kf.has-focus) && root.tip != "";
-        visible: self.opacity > 0.01;
-        opacity: self.shown ? 1 : 0;
-        animate opacity { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
-        width: tip-text.preferred-width + 20px;
-        height: 28px;
-        x: (root.width - self.width) / 2;
-        y: -self.height - 8px;
-        border-radius: Theme.corner(8px);
-        background: Theme.bg;
-        border-width: Theme.border-w;
-        border-color: Theme.glass-border;
-        drop-shadow-blur: Theme.elevation(12px);
-        drop-shadow-color: Theme.shadow;
-        tip-text := Text {
-            text: root.tip;
-            font-family: Theme.font-text;
-            font-size: Theme.fs-12;
-            color: Theme.text;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
+    TipBubble {
+        text: root.tip;
+        uzerinde: ta.has-hover && root.enabled;
+        odakta: kf.has-focus;
     }
 }
 
@@ -116,6 +137,7 @@ export component ModeButton inherits Rectangle {
     in property <string> badge;
     in property <bool> enabled: true;
     in property <string> label;
+    in property <string> tip;
     // Simge boyu: telefonun oynatma satırı daha büyüğünü ister.
     in property <length> glyph-size: 16px;
     callback clicked;
@@ -233,6 +255,12 @@ export component ModeButton inherits Rectangle {
         enabled: root.enabled;
         radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
+    }
+
+    TipBubble {
+        text: root.tip;
+        uzerinde: ta.has-hover && root.enabled;
+        odakta: kf.has-focus;
     }
 }
 
@@ -371,6 +399,7 @@ export component PlayButton inherits Rectangle {
     // Oynat/duraklat simgesinin kenarı (büyük düğmede büyür).
     in property <length> glyph: 16px;
     in property <bool> enabled: true;
+    in property <string> tip;
     callback clicked;
 
     width: 40px;
@@ -421,14 +450,19 @@ export component PlayButton inherits Rectangle {
         clicked => { root.clicked(); }
     }
 
-    KeyFocus {
+    kf := KeyFocus {
         enabled: root.enabled;
         radius: Theme.kind == 0 ? 8px : root.height / 2;
         activate => { root.clicked(); }
     }
+
+    TipBubble {
+        text: root.tip;
+        uzerinde: ta.has-hover && root.enabled;
+        odakta: kf.has-focus;
+    }
 }
 
-// Metinli hap düğme (ayarlar, iletişim kutuları).
 export component PillButton inherits Rectangle {
     in property <string> text;
     in property <bool> multiline: false;

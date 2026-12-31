@@ -631,6 +631,7 @@ export component DiscographyPage inherits Rectangle {
                 y: 58px;
                 width: root.width - 32px;
                 icon: @image-url("../icons/search.svg");
+                clearable: true;
                 placeholder: @tr("Diskografide ara");
                 text <=> DiscoState.query;
                 init => { self.focus-input(); }
@@ -708,6 +709,7 @@ export component DiscographyPage inherits Rectangle {
                 y: root.stacked ? 120px : 60px;
                 width: root.stacked ? root.inner : 280px;
                 icon: @image-url("../icons/search.svg");
+                clearable: true;
                 placeholder: @tr("Diskografide ara");
                 text <=> DiscoState.query;
                 edited => {

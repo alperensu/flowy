@@ -3,10 +3,10 @@ import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
+import { Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
-import { KeyFocus } from "../components/focus.slint";
+import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
@@ -521,16 +521,18 @@ component AccountBlock inherits VerticalLayout {
             Rectangle {
                 width: code-input.preferred-width;
                 height: code-input.preferred-height;
-                code-input := TextInput {
-                    text: AccountState.code;
-                    read-only: true;
-                    color: Theme.text;
-                    font-size: Theme.fs-28;
-                    font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
-                    single-line: true;
-                    accessible-role: text;
-                    accessible-label: @tr("Giriş kodu ") + AccountState.code;
-                    changed text => { AccountState.code-copied = false; }
+                TypingGuard {
+                    code-input := TextInput {
+                        text: AccountState.code;
+                        read-only: true;
+                        color: Theme.text;
+                        font-size: Theme.fs-28;
+                        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        single-line: true;
+                        accessible-role: text;
+                        accessible-label: @tr("Giriş kodu ") + AccountState.code;
+                        changed text => { AccountState.code-copied = false; }
+                    }
                 }
                 TouchArea {
                     mouse-cursor: pointer;
@@ -676,14 +678,16 @@ export component SettingsPage inherits Rectangle {
     }
     init => { SettingsState.phone-section = -1; }
 
-    // Arama sonucu görünür alanın dışında kaldıysa sonuçların başına kaydırılır.
+    // Arama sonucu görünür alanın dışında kaldıysa arama kutusu üste gelecek kadar kaydırılır:
+    // kutu ekrandan çıkarsa odak düşer ve ilk harften sonrası yazılmaz.
     property <string> first-hit: SettingsState.first-hit;
     changed first-hit => {
         if root.searching && root.first-hit != "" {
             // Sonuç başlığı + ilk satırın kabaca yüksekliği.
             let top = content.absolute-position.y - col.absolute-position.y;
-            if top < -fl.content-y || top + 120px > fl.height - fl.content-y {
-                fl.content-y = -max(0px, min(top - Theme.sp-16, col.preferred-height - fl.height));
+            let field = top - Theme.sp-16 - (Phone.active ? 48px : 40px);
+            if field < -fl.content-y || top + 120px > fl.height - fl.content-y {
+                fl.content-y = -max(0px, min(field - Theme.sp-16, col.preferred-height - fl.height));
             }
         }
     }
@@ -816,6 +820,7 @@ export component SettingsPage inherits Rectangle {
                         width: parent.width;
                         height: 40px;
                         icon: @image-url("../icons/search.svg");
+                        clearable: true;
                         placeholder: @tr("Ayar ara");
                         text <=> SettingsState.query;
                         edited(t) => { SettingsState.search(t); }
@@ -838,6 +843,7 @@ export component SettingsPage inherits Rectangle {
                     width: parent.width;
                     height: 48px;
                     icon: @image-url("../icons/search.svg");
+                    clearable: true;
                     placeholder: @tr("Ayar ara");
                     text <=> SettingsState.query;
                     edited(t) => { SettingsState.search(t); }
@@ -1030,11 +1036,11 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SetupState.reopen(); }
                         }
                     }
-                    if SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
-                        hint: Settings.linux ? @tr("Koyu, açık veya sistem temasını izle.") : @tr("Koyu, açık veya Windows uygulama temasını izle.");
+                        hint: @tr("Koyu, açık veya sistemin temasını izle.");
                         for item[i] in [@tr("Koyu"), @tr("Açık"), @tr("Sistem")]: Chip {
                             text: item;
                             selected: SettingsState.theme-mode == i;
@@ -1200,7 +1206,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         if Theme.kind != 0: Toggle {
                             label: @tr("Kapak arka planı");
-                            on: SettingsState.cover-bg == 2;
+                            on: Theme.kind == 2 ? SettingsState.cover-bg != 0 : SettingsState.cover-bg == 2;
                             toggled(v) => { SettingsState.set-cover-bg(v ? 2 : 0); }
                         }
                     }

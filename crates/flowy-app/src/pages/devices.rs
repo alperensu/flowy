@@ -81,6 +81,9 @@ struct DevCtl {
     sync_open: Option<(String, bool)>,
     /// Son okunan eşitleme durumları (bilgisayardaki cihazlar).
     device_sync: HashMap<String, SyncFacts>,
+    /// Ekrandaki cihaz ve bilgisayar kartlarının okuma numaraları ([`read_no`]).
+    devices_shown: u64,
+    hosts_shown: u64,
     pairing: Option<Pairing>,
     approvals: VecDeque<(ApprovalRequest, Instant)>,
     connect_gen: u64,
@@ -204,6 +207,24 @@ impl ReadOrder {
 /// Her `install` çağrısında artan süreç genelindeki kurulum nesli: eski bir etkinlikten
 /// geç gelen `database_missing` bildirimi yeni etkinliği etkilemez.
 static INSTALL_GEN: AtomicU64 = AtomicU64::new(0);
+/// Kart okumalarının sırası. Süreç boyunca artar: önceki arayüzün geç kalan okuması yenisininkinden
+/// büyük olamaz.
+static READ_NO: AtomicU64 = AtomicU64::new(0);
+
+/// Yeni bir okumanın numarası; okuma başlamadan, isteyen yazma bittikten sonra alınır.
+fn read_no() -> u64 {
+    READ_NO.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+/// `no` ekrandakinden yeni mi; yeniyse artık ekrandaki odur. Önce başlayıp sonra biten bir okuma,
+/// anahtarı az önce değişen izni eski haliyle göstermez.
+fn newer(shown: &mut u64, no: u64) -> bool {
+    let newer = no > *shown;
+    if newer {
+        *shown = no;
+    }
+    newer
+}
 
 /// Kullanıcının uzaktan yönetim rızasını açılış yüklemesiyle sıraya sokan kapı.
 struct AcceptGate {
@@ -379,6 +400,8 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
             discard_confirm: None,
             sync_open: None,
             device_sync: HashMap::new(),
+            devices_shown: 0,
+            hosts_shown: 0,
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen,
@@ -431,6 +454,7 @@ pub fn install(ui: &AppWindow, store_tx: &Sender<StoreJob>, data_dir: &Path) {
     s.on_set_device_control(|i, on| with_ctl(|c| c.set_device_control(i, on)));
     s.on_set_device_edit(|id, on| with_ctl(|c| c.set_device_edit(id.as_str(), on)));
     s.on_sync_act(|peer, act, shown| with_ctl(|c| c.sync_act(peer.as_str(), act, shown.as_str())));
+    s.on_set_history(|peer, on| with_ctl(|c| c.set_history(peer.as_str(), on)));
     s.on_restore_backup(|id| with_ctl(|c| c.restore_backup(i64::from(id))));
     s.on_clear_backups(|| with_ctl(|c| c.ask_clear_backups()));
     s.on_confirm_clear_backups(|| with_ctl(|c| c.clear_backups()));
@@ -968,13 +992,15 @@ struct SyncFacts {
     /// İki sorunun şarkıları ("Listeyi gör"); ikisi aynı anda bekleyebilir.
     ghost_songs: Vec<String>,
     brake_songs: Vec<String>,
+    /// Geçmiş izni bu eşte soruluyorsa: (açık, yanıtlandı).
+    history: Option<(bool, bool)>,
 }
 
 /// "Listeyi gör"de en çok bu kadar şarkı yazılır.
 const SYNC_LIST_MAX: usize = 200;
 
 impl SyncFacts {
-    fn read(store: &Store, peer: &str, too_old: bool) -> Self {
+    fn read(store: &Store, peer: &str, too_old: bool, history: Option<(bool, bool)>) -> Self {
         let status = store.sync_status(peer);
         let names = |tracks: anyhow::Result<Vec<Track>>| {
             tracks
@@ -1002,6 +1028,19 @@ impl SyncFacts {
             too_old,
             ghost_songs,
             brake_songs,
+            history,
+        }
+    }
+
+    /// Açık geçmiş izninin tek satırlık durumu.
+    fn history_line(&self) -> String {
+        let e = &self.status.events;
+        if e.refused {
+            t("Öbür cihaz geçmişini paylaşmıyor; oradaki Cihazlar sayfasına bak").to_string()
+        } else if e.waiting > 0 {
+            tn("Gönderilecek {n} dinleme var", e.waiting)
+        } else {
+            String::new()
         }
     }
 
@@ -1025,9 +1064,43 @@ impl SyncFacts {
             }
         }
         let who = flowy_store::safe_text(label, 40);
+        let e = &s.events;
+        let clear = match (e.clear_history, e.clear_stats) {
+            (false, false) => None,
+            (true, false) => Some(t(
+                "“{who}” dinleme geçmişini temizledi. Burada da silinsin mi? Geri alınamaz.",
+            )),
+            (false, true) => Some(t(
+                "“{who}” dinleme istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz.",
+            )),
+            (true, true) => Some(t(
+                "“{who}” dinleme geçmişini ve istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz.",
+            )),
+        };
+        let ask = |text: Option<String>| -> SharedString {
+            text.map_or_else(SharedString::new, |x| {
+                crate::pages::ui_text(&x.replace("{who}", &who))
+            })
+        };
         let open_list = open.filter(|o| o.0 == peer).map(|o| o.1);
         crate::SyncRow {
             peer: peer.into(),
+            history: match self.history {
+                None => 0,
+                Some((true, _)) => 3,
+                Some((false, false)) => 1,
+                Some((false, true)) => 2,
+            },
+            history_line: self.history_line().as_str().into(),
+            clear: ask(clear.map(str::to_string)),
+            clear_id: e.clear_id.to_string().into(),
+            erase: ask((e.erase > 0).then(|| {
+                tn(
+                    "“{who}” geçmişinden {n} şarkıyı sildi. Burada da silinsin mi? Geri alınamaz.",
+                    e.erase,
+                )
+            })),
+            erase_id: e.erase_id.to_string().into(),
             line: line.as_str().into(),
             warn: self.too_old || s.clock_warning || s.full,
             ghosts_id: s.ghosts_id.to_string().into(),
@@ -2229,6 +2302,7 @@ impl DevCtl {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let no = read_no();
         std::thread::spawn(move || {
             let devices = service.host().devices().unwrap_or_default();
             let store = service.receiver().store().clone();
@@ -2238,11 +2312,15 @@ impl DevCtl {
                 .iter()
                 .filter(|d| d.state == "active")
                 .map(|d| {
-                    let facts = SyncFacts::read(&store, &d.device_id, false);
+                    let history = Some((d.allow_sync, d.sync_asked));
+                    let facts = SyncFacts::read(&store, &d.device_id, false, history);
                     (d.device_id.clone(), facts)
                 })
                 .collect();
             post_ctl(move |c| {
+                if !newer(&mut c.devices_shown, no) {
+                    return;
+                }
                 c.device_sync = sync;
                 c.history_loaded(&audit, &backups);
                 c.devices_loaded(devices)
@@ -2618,6 +2696,7 @@ impl DevCtl {
         let Some(service) = self.service.clone() else {
             return;
         };
+        let no = read_no();
         std::thread::spawn(move || {
             let rows: Vec<HostFacts> = service
                 .receiver()
@@ -2635,18 +2714,29 @@ impl DevCtl {
                         .store()
                         .lan_outbox_summary(&h.host_id)
                         .unwrap_or_default();
-                    let too_old = crate::account_edit::home_host(service.store()).as_deref()
-                        == Some(h.host_id.as_str())
-                        && {
-                            let caps = service.store().lan_host_caps(&h.host_id);
-                            !caps.is_empty()
-                                && !caps.iter().any(|c| c == flowy_lan::wire::CAP_SYNC_RECORDS)
-                        };
-                    let sync = SyncFacts::read(service.store(), &h.host_id, too_old);
+                    let home = crate::account_edit::home_host(service.store()).as_deref()
+                        == Some(h.host_id.as_str());
+                    let too_old = home && {
+                        let caps = service.store().lan_host_caps(&h.host_id);
+                        !caps.is_empty()
+                            && !caps.iter().any(|c| c == flowy_lan::wire::CAP_SYNC_RECORDS)
+                    };
+                    // Geçmiş yalnız ortak hesabın bilgisayarıyla paylaşılır.
+                    let history = (home && !too_old).then(|| {
+                        service
+                            .store()
+                            .lan_host_history(&h.host_id)
+                            .unwrap_or_default()
+                    });
+                    let sync = SyncFacts::read(service.store(), &h.host_id, too_old, history);
                     (h, n, waiting, s.waiting + s.paused + s.failed, sync)
                 })
                 .collect();
-            post_ctl(move |c| c.hosts_loaded(rows));
+            post_ctl(move |c| {
+                if newer(&mut c.hosts_shown, no) {
+                    c.hosts_loaded(rows);
+                }
+            });
         });
     }
 
@@ -2819,7 +2909,8 @@ impl DevCtl {
 
     /// Eşitleme sorularının yanıtı. `act`: 0 hayaletleri bilgisayara ekle, 1 telefondan kaldır,
     /// 2 hayaletlerin listesini aç/kapat, 3 silmeleri uygula, 4 silmeleri geri çevir, 5 son
-    /// silinenleri geri al, 6 silmelerin listesini aç/kapat. `shown`: gösterilen kümenin kimliği;
+    /// silinenleri geri al, 6 silmelerin listesini aç/kapat, 7/8 karşı tarafın geçmiş temizliği
+    /// burada da uygulansın / burada kalsın, 9/10 tek tek dinleme silmeleri için aynısı. `shown`: gösterilen kümenin kimliği;
     /// yanıt yalnız kullanıcının gördüklerine uygulanır, sonradan gelenler yeniden sorulur.
     fn sync_act(&mut self, peer: &str, act: i32, shown: &str) {
         /// Yanıtı uygulanmakta olan eşler: o sırada ikinci dokunuş yok sayılır.
@@ -2851,11 +2942,17 @@ impl DevCtl {
                 3 => store.sync_answer_brake(&peer, shown, true),
                 4 => store.sync_answer_brake(&peer, shown, false),
                 5 => store.sync_undo_deletions(&peer, shown),
+                7 | 8 => store.sync_answer_clear(&peer, shown, act == 7),
+                9 | 10 => store.sync_answer_erase(&peer, shown, act == 9),
                 _ => Ok(0),
             };
             busy().remove(&peer);
             if let Err(e) = res {
                 crate::warn(format!("eşitleme yanıtı uygulanamadı: {e:#}"));
+            }
+            if act >= 7 {
+                crate::lan_live::note_undeleted_backup(store);
+                crate::pages::controller::post_pages(move |p| p.history_synced(true));
             }
             if let Some(h) = crate::lan_live::controller_handle() {
                 h.send(flowy_core::AppCommand::RefreshLiked);
@@ -3006,6 +3103,36 @@ impl DevCtl {
                 crate::warn(format!("cihaz düzenleme izni değiştirilemedi: {e:#}"));
             }
             post_ctl(|c| c.reload_devices());
+        });
+    }
+
+    /// Geçmiş izni eşin kimliğiyle verilir: `peer` bu bilgisayara bağlı bir cihaz ya da bu
+    /// cihazın bağlandığı bilgisayardır.
+    fn set_history(&mut self, peer: &str, on: bool) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        let device = self.device_ids.iter().any(|d| d == peer);
+        if !device && !self.hosts.iter().any(|h| h.host_id == peer) {
+            return;
+        }
+        let peer = peer.to_string();
+        std::thread::spawn(move || {
+            let res = if device {
+                service.host().set_device_sync(&peer, on)
+            } else {
+                service.store().lan_set_host_sync(&peer, on)
+            };
+            if let Err(e) = res {
+                crate::warn(format!("geçmiş izni değiştirilemedi: {e:#}"));
+            }
+            if !device && on {
+                crate::lan_live::want_sync();
+            }
+            post_ctl(|c| {
+                c.reload_devices();
+                c.reload_hosts();
+            });
         });
     }
 
@@ -3303,6 +3430,55 @@ fn audit_line(a: &flowy_store::AuditEntry) -> String {
 mod tests {
     use super::*;
 
+    /// Eski bir okuma yenisinden sonra gelirse ekrana yazılmaz.
+    #[test]
+    fn a_late_read_of_the_cards_does_not_replace_a_newer_one() {
+        let (old, new) = (read_no(), read_no());
+        let mut shown = 0;
+        assert!(newer(&mut shown, new));
+        assert!(!newer(&mut shown, old));
+        assert!(!newer(&mut shown, new));
+        assert!(newer(&mut shown, read_no()));
+    }
+
+    /// Geçmiş izni yanıtlanana kadar soru, sonra anahtardır; ortak hesap olmayan bilgisayarda hiç yoktur.
+    #[test]
+    fn the_history_permission_is_asked_once_and_then_a_switch() {
+        let row = |history, events| {
+            let facts = SyncFacts {
+                history,
+                status: flowy_store::SyncStatus {
+                    events,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            facts.row("eş", "Salon {n}", None)
+        };
+        let none = flowy_store::EventStatus::default;
+        assert_eq!(row(None, none()).history, 0);
+        assert_eq!(row(Some((false, false)), none()).history, 1);
+        assert_eq!(row(Some((false, true)), none()).history, 2);
+        let on = row(Some((true, true)), none());
+        assert_eq!(
+            (on.history, on.clear.as_str(), on.erase.as_str()),
+            (3, "", "")
+        );
+        let asks = row(
+            Some((true, true)),
+            flowy_store::EventStatus {
+                clear_stats: true,
+                clear_id: 7,
+                erase: 60,
+                erase_id: 9,
+                ..Default::default()
+            },
+        );
+        assert_eq!((asks.clear_id.as_str(), asks.erase_id.as_str()), ("7", "9"));
+        assert!(asks.clear.contains("Salon {n}") && !asks.clear.contains("{who}"));
+        assert!(asks.erase.contains("60") && asks.erase.contains("Salon {n}"));
+    }
+
     /// Taşıma durumunu sonra okuyan her zaman daha büyük numara alır; geç varan eski "sürüyor"
     /// haberi böylece "bitti"nin üstüne yazılmaz.
     #[test]
@@ -3420,6 +3596,8 @@ mod tests {
             discard_confirm: None,
             sync_open: None,
             device_sync: HashMap::new(),
+            devices_shown: 0,
+            hosts_shown: 0,
             pairing: None,
             approvals: VecDeque::new(),
             connect_gen: 0,

@@ -8,6 +8,7 @@ import { DetailCover } from "../components/detail_cover.slint";
 import { PhoneTrackList, PhoneList } from "phone_list.slint";
 import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
+import { Kunye, KunyeSutun } from "../themes/sinema/liste.slint";
 import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
 
 export component DetailHeader inherits Rectangle {
@@ -583,7 +584,10 @@ export component TrackListPage inherits Rectangle {
     // Boş durumdaki düğme (boşsa düğme yok) ve tıklanınca olan.
     in property <string> empty-action;
     callback empty-act;
-    property <bool> narrow: root.width < 760px;
+    property <bool> sinema: LayoutSlots.liste-basligi == 2 && !Phone.active;
+    property <bool> sutun: root.sinema && root.width >= 800px && root.height >= 400px;
+    property <length> bilgi-w: !root.sutun ? 0px : root.width >= 1050px ? 304px : 232px;
+    property <bool> narrow: root.width - root.bilgi-w < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
     property <length> scroll-offset;
     property <int> pick-seq: OptionSheet.pick-seq;
@@ -617,10 +621,28 @@ export component TrackListPage inherits Rectangle {
         act => { DetailState.retry(); }
     }
 
+    if root.sutun && DetailState.status == 1: KunyeSutun {
+        x: 24px;
+        y: 8px;
+        width: root.bilgi-w - 44px;
+        height: root.height - 24px;
+        compact: root.width < 1050px || root.height < 550px;
+    }
+    if root.sinema && DetailState.status == 1: Rectangle {
+        x: root.bilgi-w + 16px;
+        y: 8px;
+        width: root.width - self.x - 40px;
+        height: root.height - 24px;
+        background: Theme.glass-fill;
+        border-radius: Theme.r-panel;
+    }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length == 0: VerticalLayout {
+        x: root.bilgi-w;
+        width: root.width - self.x;
         padding-left: Theme.sp-32;
         padding-right: Theme.sp-32;
         padding-top: Theme.sp-16;
+        if root.sinema && !root.sutun: Kunye { yatay: true; compact: true; }
         if LayoutSlots.liste-basligi == 0: DetailHeader {
             compact: root.compact;
         }
@@ -643,7 +665,9 @@ export component TrackListPage inherits Rectangle {
     }
 
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
-        x: Theme.kind == 0 ? 0px : Theme.sp-16;
+        x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
+        y: root.sinema ? 20px : 0px;
+        height: root.sinema ? root.height - 40px : root.height;
         changed content-y => { root.scroll-offset = self.content-y; }
         property <int> open-seq: DetailState.open-seq;
         changed open-seq => { self.content-y = 0px; }
@@ -655,10 +679,15 @@ export component TrackListPage inherits Rectangle {
                 self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
             }
         }
-        width: root.width - self.x;
+        width: root.width - self.x - (root.sinema ? 40px : 0px);
         for t[i] in DetailState.tracks: VerticalLayout {
             padding-left: Theme.kind == 0 ? 20px : Theme.sp-16;
             padding-right: Theme.kind == 0 ? 20px : Theme.sp-16;
+            if i == 0 && root.sinema && !root.sutun: Kunye {
+                yatay: true;
+                compact: true;
+                changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
+            }
             if i == 0 && LayoutSlots.liste-basligi == 0: DetailHeader {
                 inset: Theme.kind == 0 ? 12px : 0px;
                 compact: root.compact;
@@ -708,7 +737,7 @@ export component TrackListPage inherits Rectangle {
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
         }
     }
-    if !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px): Rectangle {
+    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px): Rectangle {
         y: 0px;
         height: 64px;
         width: root.width;

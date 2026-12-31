@@ -318,7 +318,7 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     g.on_kur(move |boy, olcek| {
         let Some(ui) = weak.upgrade() else { return };
-        if ui.global::<crate::Theme>().get_kind() != 1 {
+        if !matches!(ui.global::<crate::Theme>().get_kind(), 1 | 2) {
             return;
         }
         let p = ui.global::<Plakci>();
@@ -368,7 +368,7 @@ pub fn klasorleri_yaz(klasorler: Vec<flowy_store::Folder>) {
 
 /// Kitaplık yenilendi: raf ekrandaysa (en az bir kez kurulduysa) yeniden kurulur.
 pub fn yenile(ui: &AppWindow) {
-    if ui.global::<crate::Theme>().get_kind() != 1 {
+    if !matches!(ui.global::<crate::Theme>().get_kind(), 1 | 2) {
         return;
     }
     if let Some(girdi) = HAL.with_borrow(|h| h.girdi) {

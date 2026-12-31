@@ -124,6 +124,9 @@ fn sync_row(ghosts: &str, brake: &str, open: bool) -> SyncRow {
         brake_songs: songs(!brake.is_empty()),
         brake_open: open && !brake.is_empty(),
         undo: "Son kaldırılan 3 beğeniyi geri al".into(),
+        history: 3,
+        history_line: "Gönderilecek 1.204 dinleme var".into(),
+        clear: "“Salon-Dizüstü” dinleme geçmişini ve istatistiklerini temizledi. Burada da silinsin mi? Geri alınamaz.".into(),
         ..Default::default()
     }
 }
@@ -162,6 +165,23 @@ fn sample_devices() -> ModelRc<DeviceRow> {
             playing: false,
             can_send: false,
             sync: SyncRow::default(),
+        },
+        // Eski eşleşme: geçmiş izni henüz sorulmadı.
+        DeviceRow {
+            id: "d3".into(),
+            label: "Pixel".into(),
+            seen: "Son görülme: 2026-12-19 08:12".into(),
+            confirm: false,
+            allow_control: true,
+            allow_edit: true,
+            now: "".into(),
+            playing: false,
+            can_send: false,
+            sync: SyncRow {
+                peer: "d3".into(),
+                history: 1,
+                ..Default::default()
+            },
         },
     ])
 }
@@ -230,9 +250,10 @@ fn devices_settings_render() {
             false,
         ),
     ]));
-    // 400: telefon genişliği (eşitleme soruları).
-    for w in [1280, 640, 400] {
-        render(&window, w, 2300, &format!("cihazlar-acik-eslesme-{w}"));
+    // 400 ve 360: telefon genişliği (eşitleme soruları, uzaktan kumanda düğmeleri).
+    for w in [1280, 640, 400, 360] {
+        let h = if w < 640 { 3900 } else { 2300 };
+        render(&window, w, h, &format!("cihazlar-acik-eslesme-{w}"));
     }
 
     // Süresi dolan kod.

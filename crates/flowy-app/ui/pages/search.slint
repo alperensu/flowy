@@ -84,7 +84,7 @@ component BrowseRow inherits HorizontalLayout {
         text: c.label;
         clicked => {
             SearchState.text = c.query;
-            SearchState.submit(c.query);
+            SearchState.run(c.query);
         }
     }
 }
@@ -226,10 +226,14 @@ export component SearchPage inherits Rectangle {
     property <int> row-focus: Pages.focus-tick;
     changed row-focus => { if Pages.focus-list == "search" { SearchState.touched = true; } }
 
-    init => { field.focus-input(); }
+    // Telefonda dolu kutu odaklanmaz: klavye duran sonuçları örtmesin.
+    function focus-field() {
+        if !Phone.active || SearchState.text == "" { field.focus-input(); }
+    }
+    init => { root.focus-field(); }
     // Rust odak ister (sayfa açılınca).
     property <int> focus-seq: SearchState.focus-seq;
-    changed focus-seq => { field.focus-input(); }
+    changed focus-seq => { root.focus-field(); }
 
     VerticalLayout {
         x: Phone.active ? 0px : max(0px, (root.width - 1200px) / 2);
@@ -249,9 +253,10 @@ export component SearchPage inherits Rectangle {
                 max-width: 640px;
                 icon: @image-url("../icons/search.svg");
                 placeholder: @tr("Şarkı, sanatçı, albüm ya da liste ara");
+                clearable: true;
                 text <=> SearchState.text;
                 edited(t) => { SearchState.edited(t); }
-                accepted(t) => { SearchState.submit(t); }
+                accepted(t) => { SearchState.run(t); }
             }
         }
 
@@ -264,7 +269,7 @@ export component SearchPage inherits Rectangle {
                 list: "suggest";
                 index: i;
                 count: SearchState.suggestions.length;
-                clicked => { SearchState.submit(s); }
+                clicked => { SearchState.run(s); }
                 changed focused => {
                     if self.focused {
                         root.sugg-focus = i;
@@ -314,7 +319,7 @@ export component SearchPage inherits Rectangle {
                     list: "recent";
                     index: i;
                     count: SearchState.recent.length;
-                    clicked => { SearchState.submit(r); }
+                    clicked => { SearchState.run(r); }
                 }
             }
             if LayoutSlots.bos-durum == 0 && (SearchState.recent.length == 0): EmptyState {
@@ -455,7 +460,7 @@ export component SearchPage inherits Rectangle {
                             spacing: 8px;
                             SectionTitle { text: @tr("En iyi sonuç"); }
                             Rectangle {
-                                height: 196px;
+                                height: Theme.kind == 0 ? 196px : 206px;
                                 border-radius: Theme.r-card;
                                 background: Theme.hover;
                                 if root.top-card: VerticalLayout {
@@ -468,6 +473,7 @@ export component SearchPage inherits Rectangle {
                                     }
                                     Text { text: root.top-item.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: root.top-item.kind == "artist" ? @tr("Sanatçı") : root.top-item.subtitle; color: Theme.text-2; overflow: elide; }
+                                    if Theme.kind != 0: Rectangle { height: 6px; }
                                     PillButton {
                                         text: @tr("Aç");
                                         changed pressed => { if self.pressed { SearchState.touched = true; } }
@@ -480,6 +486,7 @@ export component SearchPage inherits Rectangle {
                                     Image { source: SearchState.tracks[0].art; width: 90px; height: 90px; image-fit: cover; }
                                     Text { text: SearchState.tracks[0].title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; }
                                     Text { text: SearchState.tracks[0].artist; color: Theme.text-2; overflow: elide; }
+                                    if Theme.kind != 0: Rectangle { height: 6px; }
                                     PillButton {
                                         text: @tr("Çal");
                                         changed pressed => { if self.pressed { SearchState.touched = true; } }

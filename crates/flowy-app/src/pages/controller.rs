@@ -2095,6 +2095,19 @@ impl PagesCtl {
         self.home_refetch = true;
     }
 
+    /// Eşleşmiş cihazdan dinleme geldi ya da (`cleared`) burada da silindi: ana sayfa bir sonraki
+    /// ziyarette yenilenir; silmede açık liste ve kenar çubuğu da yeniden okunur.
+    pub fn history_synced(&mut self, cleared: bool) {
+        self.home_loaded = None;
+        self.invalidate_home_taste();
+        if cleared {
+            self.reload_library_and_sidebar();
+            if self.is_smart_playlist_route() {
+                self.reload_detail();
+            }
+        }
+    }
+
     /// Hesaptan kitaplık aktarıldı: zevk profili yeniden kurulur, ana sayfa açıksa hemen
     /// yenilenir. Kullanıcı ilk açılış seçicisinde bir şey seçtiyse seçimi bozulmaz.
     fn home_library_changed(&mut self) {
@@ -8057,6 +8070,10 @@ fn wire(ui: &AppWindow) {
             crate::drag::valid_target(&kind, &list, &target, same)
         });
     crate::plakci::wire(ui);
+    crate::sinema::wire(ui);
+    ui.global::<crate::Sinema>().on_radyo(|id, name| {
+        with_pages(|p| p.sinema_radyo(id.as_str(), name.as_str()));
+    });
     drag_ctl::wire(ui);
     enrich_ctl::wire(ui);
     artist_ctl::wire(ui);
@@ -8921,6 +8938,15 @@ fn wire(ui: &AppWindow) {
             {
                 p.send(AppCommand::SetShuffleMode(flowy_core::ShuffleMode::Shuffle));
             }
+        })
+    });
+    st.on_set_time_mode(|mode| {
+        with_pages(|p| {
+            let mode = mode.clamp(0, 2);
+            if let Some(ui) = p.ui() {
+                ui.global::<SettingsState>().set_time_mode(mode);
+            }
+            p.persist(keys::TIME_MODE, mode as u8);
         })
     });
     st.on_set_restore_queue(|on| {

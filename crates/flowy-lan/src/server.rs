@@ -54,10 +54,10 @@ use crate::wire::{
     MAX_ACCOUNT_PLAYLISTS, MAX_CONNECTIONS, MAX_CONNECTIONS_PER_IP, MAX_COVER_BYTES,
     MAX_EVENTS_BYTES, MAX_HANDOFF_BODY, MAX_HEADER_BYTES, MAX_LONG_POLLS, MAX_OPS_BODY,
     MAX_OPS_PER_BATCH, MAX_PAGE, MAX_PAIR_BODY, MAX_PRESENCE_BYTES, MAX_REMOTE_BODY, MAX_STREAMS,
-    MAX_STREAMS_PER_DEVICE, MAX_SYNC_BODY, MAX_SYNC_RECORDS, MAX_WAIT_SECS, OpsRequestBody,
-    OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse, PairingString,
-    PresenceReport, RemoteReply, RemoteRequestIn, SyncRequest, TARGET_HOST, audio_mime,
-    clean_label, is_private_lan_ipv4,
+    MAX_STREAMS_PER_DEVICE, MAX_SYNC_BODY, MAX_SYNC_EVENTS, MAX_SYNC_RECORDS, MAX_WAIT_SECS,
+    OpsRequestBody, OpsResponseBody, PAIR_WINDOW_SECS, PROTO_V2, PairRequest, PairResponse,
+    PairingString, PresenceReport, RemoteReply, RemoteRequestIn, SyncRequest, TARGET_HOST,
+    audio_mime, clean_label, is_private_lan_ipv4,
 };
 
 /// What the application does when a paired phone changed the library (the host has already
@@ -2146,6 +2146,7 @@ struct Finished {
     control: bool,
     edits: bool,
     sync_seq: Option<i64>,
+    sync_events_seq: Option<i64>,
     flag: Arc<AtomicBool>,
     epoch: u64,
 }
@@ -2169,6 +2170,7 @@ fn finish_poll(shared: &Shared, device: &str, since: u64) -> Result<Finished, Ap
         control,
         edits,
         sync_seq: shared.store.sync_seq_for(device),
+        sync_events_seq: shared.store.sync_events_seq_for(device),
         flag: device_flag(shared, device),
         epoch,
     })
@@ -2291,6 +2293,7 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
                 control,
                 edits,
                 sync_seq: None,
+                sync_events_seq: None,
             },
         );
     }
@@ -2326,6 +2329,7 @@ async fn events_route(shared: Arc<Shared>, device: String, query: Option<String>
         control: fin.control,
         edits: fin.edits,
         sync_seq: fin.sync_seq,
+        sync_events_seq: fin.sync_events_seq,
     };
     // A response never exceeds the byte budget; what does not fit is dropped and the client
     // is told to resync.
@@ -2453,6 +2457,9 @@ async fn ops_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) 
     }
 }
 
+/// Event streams of one sync request (a newer phone may know more than this host).
+const MAX_SYNC_STREAMS: usize = 8;
+
 /// `POST /v2/sync`: one step of a record sync round. The permission is read before anything of the
 /// request, and again inside the transaction that writes ([`flowy_store::Store::sync_hub`]).
 async fn sync_route(shared: Arc<Shared>, device: String, req: Request<Incoming>) -> Resp {
@@ -2492,12 +2499,20 @@ async fn sync_route(shared: Arc<Shared>, device: String, req: Request<Incoming>)
         || body.since.state < 0
         || body.pushed < 0
         || body.upto < body.pushed
+        || body.streams.len() > MAX_SYNC_STREAMS
+        || body.streams.iter().any(|s| {
+            s.events.len() > MAX_SYNC_EVENTS
+                || s.since < 0
+                || s.pushed < 0
+                || s.upto < s.pushed
+                || s.mark < 0
+        })
     {
         return err_resp(ApiErr::new(StatusCode::BAD_REQUEST, "bad_request"));
     }
-    let sync_device = device.clone();
     let work = {
         let sh = shared.clone();
+        let runtime = tokio::runtime::Handle::current();
         tokio::task::spawn_blocking(move || {
             // The answer carries the library: a permission or a shared folder that moves from
             // here on cuts it.
@@ -2520,20 +2535,16 @@ async fn sync_route(shared: Arc<Shared>, device: String, req: Request<Incoming>)
                 .sync_hub(&device, &sh.host_id, &body, &env)
                 .map_err(internal_err)?
                 .map_err(sync_error)?;
+            // Here, not after the wait: a server that stops drops the waiting task, not this work.
+            note_sync(&sh, &runtime, device, out.summary);
             if !sh.cfg.admit_delay.is_zero() {
                 std::thread::sleep(sh.cfg.admit_delay);
             }
             let body = serde_json::to_vec(&out.response).map_err(internal_err)?;
-            Ok::<_, ApiErr>((body, flag, epochs, out.summary))
+            Ok::<_, ApiErr>((body, flag, epochs))
         })
         .await
     };
-    let work = work.map(|r| {
-        r.map(|(body, flag, epochs, summary)| {
-            note_sync(&shared, sync_device, summary);
-            (body, flag, epochs)
-        })
-    });
     match work {
         Ok(Ok((body, flag, epochs))) => base_builder(StatusCode::OK)
             .header(header::CONTENT_TYPE, "application/json")
@@ -2562,34 +2573,46 @@ struct SyncEdits {
 /// The follow-up work of a sync step (hashing the whole catalog, telling the desktop and every
 /// device) is done once per round, not once per step: when the device has been quiet for a
 /// moment, or at the latest every few seconds of a long round.
-fn note_sync(shared: &Arc<Shared>, device: String, summary: LibraryEditSummary) {
-    if !changed_library(&summary) && summary.deletions_held == 0 {
+fn note_sync(
+    shared: &Arc<Shared>,
+    runtime: &tokio::runtime::Handle,
+    device: String,
+    summary: LibraryEditSummary,
+) {
+    if !changed_library(&summary)
+        && !summary.history_changed
+        && summary.deletions_held + summary.history_held == 0
+    {
         return;
     }
     let now = Instant::now();
     {
         let mut all = shared.sync_edits.lock().unwrap_or_else(|e| e.into_inner());
-        // An entry far past its time has lost its task: it must not silence the later ones.
-        if let Some(e) = all
-            .get_mut(&device)
-            .filter(|e| e.first.elapsed() < 2 * SYNC_TELL_EVERY)
-        {
+        if let Some(e) = all.get_mut(&device) {
             e.last = now;
             e.summary.likes_changed |= summary.likes_changed;
+            e.summary.history_changed |= summary.history_changed;
             e.summary.deletions_held += summary.deletions_held;
-            return;
+            e.summary.history_held += summary.history_held;
+            // An entry far past its time has lost its task: it gets a new one, and what it holds
+            // is still told.
+            if e.first.elapsed() < 2 * SYNC_TELL_EVERY {
+                return;
+            }
+            e.first = now;
+        } else {
+            all.insert(
+                device.clone(),
+                SyncEdits {
+                    summary,
+                    first: now,
+                    last: now,
+                },
+            );
         }
-        all.insert(
-            device.clone(),
-            SyncEdits {
-                summary,
-                first: now,
-                last: now,
-            },
-        );
     }
     let sh = shared.clone();
-    tokio::spawn(async move {
+    runtime.spawn(async move {
         let summary = loop {
             tokio::time::sleep(SYNC_QUIET / 2).await;
             let mut all = sh.sync_edits.lock().unwrap_or_else(|e| e.into_inner());
@@ -2631,8 +2654,10 @@ fn changed_library(summary: &LibraryEditSummary) -> bool {
 /// and every device is told the account moved.
 fn after_ops(shared: &Shared, summary: &LibraryEditSummary) {
     let changed = changed_library(summary);
-    if changed {
+    if changed || summary.history_changed {
         shared.store.invalidate_taste();
+    }
+    if changed {
         shared.kick.notify_one();
     }
     let handler = shared
@@ -2646,7 +2671,8 @@ fn after_ops(shared: &Shared, summary: &LibraryEditSummary) {
             || summary.mass_deleted_lists.is_some()
             || summary.backup_quota_full
             || summary.dropped > 0
-            || summary.deletions_held > 0)
+            || summary.deletions_held + summary.history_held > 0
+            || summary.history_changed)
     {
         h.on_library_edit(summary);
     }

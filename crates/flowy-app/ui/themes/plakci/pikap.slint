@@ -134,7 +134,7 @@ export component Pikap inherits Rectangle {
         width: root.width;
         height: root.height;
         radius: Theme.r-panel;
-        enabled: Drag.kind != "queue" && Drag.kind != "sidebar";
+        enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
         owner: "player";
         target: "player";
     }

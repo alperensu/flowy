@@ -122,6 +122,7 @@ fn keyboard_shortcuts_and_header_play() {
     keyboard_shortcuts();
     repeat_seek_and_switch_space();
     header_play_pauses_own_source();
+    small_everyday_actions();
 }
 
 fn keyboard_shortcuts() {
@@ -334,4 +335,151 @@ fn eq_band_rejects_ctrl_keys_before_handling_arrows() {
     let first_arrow = other.find("Key.UpArrow").expect("ok tuşu işleme");
     assert!(guard < first_arrow, "Ctrl reddi ok işlemeden önce olmalı");
     assert!(other[guard..first_arrow].contains("return reject"));
+}
+
+fn element(ui: &AppWindow, label: &str) -> i_slint_backend_testing::ElementHandle {
+    i_slint_backend_testing::ElementHandle::find_by_accessible_label(ui, label)
+        .next()
+        .unwrap_or_else(|| panic!("öğe yok: {label}"))
+}
+
+fn center(e: &i_slint_backend_testing::ElementHandle) -> slint::LogicalPosition {
+    let (p, size) = (e.absolute_position(), e.size());
+    slint::LogicalPosition::new(p.x + size.width / 2.0, p.y + size.height / 2.0)
+}
+
+fn click(ui: &AppWindow, position: slint::LogicalPosition) {
+    let button = slint::platform::PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+/// Küçük günlük davranışlar: yeni kısayollar (metin kutusunda kapalı), sıradaki şarkıya
+/// çift tıklama, süreye tıklama, ses tekerleği ve satırdaki albüm bağlantısı.
+fn small_everyday_actions() {
+    let (ui, calls) = setup();
+    let s = ui.global::<AppState>();
+    let seen = Rc::new(RefCell::new(Vec::<String>::new()));
+    let log = seen.clone();
+    s.on_cycle_repeat(move || log.borrow_mut().push("tekrar".into()));
+    let log = seen.clone();
+    s.on_toggle_like(move || log.borrow_mut().push("beğen".into()));
+    let log = seen.clone();
+    s.on_navigate(move |page, id| log.borrow_mut().push(format!("git {page:?} {id}")));
+    let log = seen.clone();
+    ui.global::<flowy_app::LibraryState>()
+        .on_new_playlist(move || log.borrow_mut().push("yeni liste".into()));
+    let log = seen.clone();
+    s.on_queue_play(move |i| log.borrow_mut().push(format!("sıra {i}")));
+    let log = seen.clone();
+    ui.global::<SettingsState>()
+        .on_set_time_mode(move |m| log.borrow_mut().push(format!("süre {m}")));
+    let mut now = s.get_now();
+    now.has_track = true;
+    now.duration_ms = 200_000;
+    s.set_now(now);
+    let take = || std::mem::take(&mut *seen.borrow_mut());
+
+    open_list_with_focus(&ui);
+    press_with(&ui, Key::Control, "r");
+    press_with(&ui, Key::Control, "d");
+    press_with(&ui, Key::Control, "n");
+    ui.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Control.into(),
+    });
+    press_with(&ui, Key::Shift, "L");
+    ui.window().dispatch_event(WindowEvent::KeyReleased {
+        text: Key::Control.into(),
+    });
+    press_with(&ui, Key::Alt, Key::Home);
+    assert_eq!(
+        take(),
+        [
+            "tekrar",
+            "beğen",
+            "yeni liste",
+            "git Playlist liked",
+            "git Home "
+        ]
+    );
+
+    // Metin kutusu odaktayken hiçbiri çalışmaz.
+    s.set_page(Page::Search);
+    pump(&ui);
+    ui.global::<SearchState>().set_focus_seq(1);
+    pump(&ui);
+    take();
+    press_with(&ui, Key::Control, "r");
+    press_with(&ui, Key::Control, "d");
+    press_with(&ui, Key::Control, "n");
+    press_with(&ui, Key::Alt, Key::Home);
+    assert_eq!(take(), Vec::<String>::new());
+
+    // Süre: Klasik kalan süreyi gösterir, tıklayınca toplam süre istenir.
+    s.set_page(Page::Home);
+    pump(&ui);
+    take();
+    click(&ui, center(&element(&ui, "Toplam süreyi göster")));
+    pump(&ui);
+    assert_eq!(take(), ["süre 1"]);
+
+    // Ses sürgüsünün üstünde tekerlek.
+    s.set_volume(0.5);
+    pump(&ui);
+    calls.borrow_mut().volume.clear();
+    let position = center(&element(&ui, "Ses"));
+    ui.window().dispatch_event(WindowEvent::PointerScrolled {
+        position,
+        delta_x: 0.0,
+        delta_y: 60.0,
+    });
+    pump(&ui);
+    let volume = calls.borrow().volume.clone();
+    assert_eq!(volume.len(), 1, "{volume:?}");
+    assert!((volume[0] - 0.55).abs() < 1e-4, "{volume:?}");
+
+    // Satırdaki albüm adı albüm sayfasını açar.
+    let mut linked = row("a", "Birinci");
+    linked.album_id = "MPREb_x".into();
+    open_list_with_focus(&ui);
+    ui.global::<DetailState>()
+        .set_tracks(ModelRc::new(VecModel::from(vec![linked])));
+    ui.global::<DetailState>().set_has_album(true);
+    pump(&ui);
+    take();
+    click(&ui, center(&element(&ui, "Albüme git: Albüm")));
+    pump(&ui);
+    assert_eq!(take(), ["git Album MPREb_x"]);
+
+    // Sıradaki şarkıya çift tıklama çalar, tek tıklama çalmaz.
+    s.set_queue(ModelRc::new(VecModel::from(vec![flowy_app::QueueItem {
+        title: "Kuyruk".into(),
+        artist: "Biri".into(),
+        ..Default::default()
+    }])));
+    // Çalan şarkı yokken Şimdi çalan paneli açılmaz: satır yalnız çekmecede görünür.
+    let mut now = s.get_now();
+    now.has_track = false;
+    s.set_now(now);
+    s.set_panel_open(false);
+    s.set_queue_open(true);
+    pump(&ui);
+    take();
+    // Aynı etiket panelin "Sıradaki" özetinde de olabilir; çekmecedeki satır seçilebilirdir.
+    let queue_row =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&ui, "Kuyruk, Biri")
+            .find(|e| e.accessible_checkable() == Some(true))
+            .expect("kuyruk satırı");
+    let position = center(&queue_row);
+    click(&ui, position);
+    pump(&ui);
+    assert_eq!(take(), Vec::<String>::new());
+    click(&ui, position);
+    click(&ui, position);
+    pump(&ui);
+    assert_eq!(take(), ["sıra 0"]);
 }
