@@ -39,8 +39,8 @@ android {
         targetSdk = 35
         // Surum kurali: ortak surumde versionName "X.Y.Z", eski surumlerde "X.Y.Z-android.N".
         // versionCode HER yeni Android surumunde tam 1 artar. X.Y.Z ile X.Y.Z-android.1 ayni surumdur.
-        versionCode = 17
-        versionName = "0.6.0"
+        versionCode = 18
+        versionName = "0.6.1"
         // Hata ayiklama: yalniz emulator ABI'si. Surumde ABI bolmeleri (asagida) kullanilir.
         if (!isReleaseBuild) ndk { abiFilters += listOf("x86_64") }
     }
