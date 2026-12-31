@@ -364,7 +364,13 @@ class FlowyPlaybackService : MediaLibraryService() {
             MediaBridge.requestServiceStart()
             return false
         }
-        return requestFocus()
+        if (requestFocus()) return true
+        // Android 15 odağı yalnız öndeki uygulamaya ya da ön plan hizmetine verir. Sistem hizmeti
+        // sessizce ön plandan düşürdüyse istek reddedilir: öne geç, bir kez daha iste.
+        postNotification()
+        val ok = requestFocus()
+        android.util.Log.w("flowy", "ses odağı ilk istekte verilmedi; ikinci istek: $ok")
+        return ok
     }
 
     private fun requestFocus(): Boolean {
