@@ -5556,6 +5556,14 @@ msgstr "Пианино"
 msgid "Plakçı"
 msgstr "Магазин пластинок"
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr "Популярные плейлисты"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr "Популярные исполнители"
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
 msgstr "Популярные треки"
@@ -9049,6 +9057,18 @@ msgstr "Эффекты особых дней"
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
 msgstr "Свой порядок"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr "Самое прослушиваемое в твоей стране"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr "Популярное в твоей стране"
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
+msgstr "Набирает популярность в твоей стране"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Üst bar"

@@ -842,7 +842,7 @@ fn shelves_model(v: Vec<ShelfVm>) -> ModelRc<Shelf> {
     vec_model(
         v.into_iter()
             .map(|s| Shelf {
-                title: t(&s.title).into(),
+                title: super::home::shelf_title(&s.title).into(),
                 items: vec_model(s.items),
             })
             .collect(),
@@ -857,7 +857,7 @@ fn same_shelves(shown: &ModelRc<Shelf>, new: &[ShelfVm]) -> bool {
     };
     shown.row_count() == new.len()
         && shown.iter().zip(new).all(|(a, b)| {
-            a.title.as_str() == t(&b.title)
+            a.title.as_str() == super::home::shelf_title(&b.title)
                 && a.items.row_count() == b.items.len()
                 && a.items
                     .iter()

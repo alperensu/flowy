@@ -5537,6 +5537,14 @@ msgstr ""
 msgid "Plakçı"
 msgstr ""
 
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler listeler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Popüler sanatçılar"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/artist.slint
 msgid "Popüler şarkılar"
 msgstr ""
@@ -8963,6 +8971,18 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Özel sıra"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende en çok dinlenenler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende popüler"
+msgstr ""
+
+#: crates/flowy-app/src/pages/home.rs
+msgid "Ülkende yükselenler"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

@@ -75,6 +75,16 @@ pub fn popular_title(code: &str) -> String {
     format!("{} popüler", place(code))
 }
 
+/// Ülke rafı başlığının ülkeden sonraki kısmı: "Almanya'da yükselenler" → "yükselenler".
+/// Başlık bilinen bir ülkeyle başlamıyorsa `None`.
+pub fn without_place(title: &str) -> Option<&str> {
+    COUNTRIES
+        .iter()
+        .map(|e| e.2)
+        .chain([UNKNOWN_PLACE])
+        .find_map(|p| title.strip_prefix(p)?.strip_prefix(' '))
+}
+
 /// Ülke listeleri alınamazsa kullanılan yedek arama sorgusu ("Türkiye top 50").
 pub fn fallback_query(code: &str) -> String {
     let name = country_name(code).unwrap_or("Global");
@@ -123,6 +133,11 @@ mod tests {
         assert_eq!(popular_title("SE"), "İsveç'te popüler");
         assert_eq!(popular_title("US"), "ABD'de popüler");
         assert_eq!(popular_title("ZZ"), "Ülkende popüler");
+        for code in ["TR", "GB", "AE", "ZZ"] {
+            assert_eq!(without_place(&popular_title(code)), Some("popüler"));
+        }
+        assert_eq!(without_place("Popüler listeler"), None);
+        assert_eq!(without_place("Türkiye'den yeniler"), None);
         assert_eq!(fallback_query("TR"), "Türkiye top 50");
         assert_eq!(fallback_query("ZZ"), "Global top 50");
     }
