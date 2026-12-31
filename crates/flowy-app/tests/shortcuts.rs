@@ -469,7 +469,12 @@ fn small_everyday_actions() {
     s.set_queue_open(true);
     pump(&ui);
     take();
-    let position = center(&element(&ui, "Kuyruk, Biri"));
+    // Aynı etiket panelin "Sıradaki" özetinde de olabilir; çekmecedeki satır seçilebilirdir.
+    let queue_row =
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&ui, "Kuyruk, Biri")
+            .find(|e| e.accessible_checkable() == Some(true))
+            .expect("kuyruk satırı");
+    let position = center(&queue_row);
     click(&ui, position);
     pump(&ui);
     assert_eq!(take(), Vec::<String>::new());
