@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use flowy_app::{
-    AppState, AppWindow, AudioState, ArtistLink, CardItem, DetailState, HomeState, LayoutSlots, NowPlayingView,
-    NowState, Page, Pages,  Settings, SettingsState, Shelf, SidebarItem, Hifi,
-    TrackRow, UpdateState,
+    AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, Hifi, HomeState,
+    LayoutSlots, NowPlayingView, NowState, Page, Pages, Phone, Settings, SettingsState, Shelf,
+    SidebarItem, Theme, TrackRow, UpdateState,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -16,8 +16,8 @@ use slint::platform::{
     Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
 };
 use slint::{
-    ComponentHandle, Image, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer, SharedString,
-    VecModel, Window, WindowSize,
+    ComponentHandle, Image, Model, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer,
+    SharedString, VecModel, Window, WindowSize,
 };
 
 struct Yuzey {
@@ -425,6 +425,7 @@ fn hifi_shots() {
     s.calan();
     s.liste();
     s.sayfa(Page::Home);
+    s.ui.global::<SettingsState>().set_theme_picker(true);
     s.ui.global::<AppState>().set_sleep_active(true);
     s.ui.global::<AppState>().set_sleep_text("24 dk".into());
     s.ui.global::<AudioState>().set_speed_text("1,0×".into());
@@ -433,7 +434,15 @@ fn hifi_shots() {
     ));
 
     s.cek("masa-ana", 1280, 800);
-    for label in ["Şarkı konumu", "Duraklat", "Kütüphane", "Tekrar dinle", "Sana özel", "Şarkı seçenekleri", "Oluştur"] {
+    for label in [
+        "Şarkı konumu",
+        "Duraklat",
+        "Kütüphane",
+        "Tekrar dinle",
+        "Sana özel",
+        "Şarkı seçenekleri",
+        "Oluştur",
+    ] {
         assert!(s.var(label), "denetim yok: {label}");
     }
     s.cubuk();
@@ -451,4 +460,99 @@ fn hifi_shots() {
     s.ui.global::<Settings>().set_light_theme(false);
     s.cek("masa-ana-koyu", 1280, 800);
     s.ui.global::<Settings>().set_light_theme(true);
+    let app = s.ui.global::<AppState>();
+    let mut uzun = app.get_now();
+    uzun.title =
+        "Sabah Işığında Uzun Bir Yol ve Sonra Deniz Kenarına Doğru Yürüdüğümüz O Gün".into();
+    uzun.artist = "Büyük Ev Ablukada".into();
+    uzun.track_key = "uzun".into();
+    app.set_now(uzun);
+    s.cek("masa-uzun-ad", 1280, 800);
+    app.set_has_cover(false);
+    s.cek("masa-kapaksiz", 1280, 800);
+    s.calan();
+    app.set_cover(kapak(3));
+    s.cek("masa-parlak", 1280, 800);
+    s.calan();
+    pages.set_offline(true);
+    s.cek("masa-cevrimdisi", 1280, 800);
+    pages.set_offline(false);
+    app.set_now(NowPlayingView::default());
+    s.cek("masa-sarkisiz", 1280, 800);
+    assert!(!s.var("Yeniden dene"));
+    s.calan();
+    ev.set_status(2);
+    ev.set_message("Örnek bağlantı hatası".into());
+    s.cek("masa-hata", 1280, 800);
+    assert!(s.var("Yeniden dene"));
+    ev.set_status(4);
+    s.cek("masa-secici", 1280, 800);
+    s.bas("Tür ve sanatçı seç");
+    assert!(s.ui.global::<Hifi>().get_secici());
+    s.bas("Kapat");
+    assert!(!s.ui.global::<Hifi>().get_secici());
+    ev.set_shelves(model(Vec::new()));
+    ev.set_status(0);
+    s.cek("masa-yukleniyor", 1280, 800);
+    ev.set_status(4);
+    app.set_now(NowPlayingView::default());
+    s.cek("masa-bos", 1280, 800);
+    ev.set_shelves(raflar());
+    ev.set_status(1);
+    s.calan();
+    now.set_album("Belki Alışman Lazım".into());
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan", 1280, 800);
+    s.cek("masa-calan-640", 640, 680);
+    now.set_lyrics_kind(2);
+    now.set_plain_lines(model(vec!["Zamansız sözler".into(), "İkinci satır".into()]));
+    s.cek("masa-calan-zamansiz", 1280, 800);
+    s.calan();
+    s.sayfa(Page::Playlist);
+    s.cek("masa-liste", 1280, 800);
+    s.cek("masa-liste-900", 900, 800);
+    for (p, ad) in [
+        (Page::Search, "arama"),
+        (Page::Library, "kitaplik"),
+        (Page::Artist, "sanatci"),
+        (Page::Statistics, "istatistik"),
+        (Page::Settings, "ayarlar"),
+    ] {
+        s.sayfa(p);
+        s.cek(&format!("masa-{ad}"), 1280, 800);
+    }
+    let phone = s.ui.global::<Phone>();
+    phone.set_enabled(true);
+    s.sayfa(Page::Home);
+    for (w, h) in [(360, 780), (430, 900), (800, 360)] {
+        phone.set_now_open(false);
+        s.cek(&format!("tel-ana-{w}"), w, h);
+        phone.set_now_open(true);
+        s.cek(&format!("tel-calan-{w}"), w, h);
+        phone.set_now_open(false);
+        s.sayfa(Page::Playlist);
+        s.cek(&format!("tel-liste-{w}"), w, h);
+        s.sayfa(Page::Home);
+    }
+    s.ui.global::<Settings>().set_text_scale(1.2);
+    s.cek("tel-ana-120", 360, 780);
+    phone.set_now_open(true);
+    s.cek("tel-calan-120", 360, 780);
+    s.cek("tel-yatay-120", 800, 360);
+    phone.set_now_open(false);
+    ev.set_status(2);
+    s.cek("tel-hata", 360, 780);
+    assert!(s.var("Yeniden dene"));
+    ev.set_status(4);
+    s.cek("tel-secici", 360, 780);
+    assert!(s.var("Tür ve sanatçı seç"));
+    ev.set_status(1);
+    s.ui.global::<Settings>().set_light_theme(false);
+    s.cek("tel-koyu", 430, 880);
+    s.ui.global::<Hifi>().set_secici(true);
+    s.ui.global::<Theme>().set_kind(0);
+    s.otur();
+    assert!(!s.ui.global::<Hifi>().get_secici());
+    assert_eq!(s.ui.global::<Hifi>().get_bantlar().row_count(), 0);
+    println!("{} başsız Hi-Fi görüntüsü", s.adet.get());
 }

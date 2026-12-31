@@ -1024,6 +1024,11 @@ export component SettingsPage inherits Rectangle {
                             selected: Theme.kind == item.kind;
                             clicked => { SettingsState.select-theme(item.kind); }
                         }
+                        Chip {
+                            text: "Hi-Fi";
+                            selected: Theme.kind == 3;
+                            clicked => { SettingsState.select-theme(3); }
+                        }
                     }
                     if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {
                         sid: "setup";

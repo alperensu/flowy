@@ -182,7 +182,7 @@ export component Kabin inherits Rectangle {
     property <bool> ufak: root.width < 850px;
     property <length> sag: root.ufak ? 94px : 196px;
     property <bool> simge: root.dar || root.width < 1220px || Settings.text-scale >= 1.2;
-    changed dar => { if !self.dar { Hifi.araclar = false; } }
+    changed dar => { if !self.dar && Hifi.araclar { Hifi.araclar = false; AppState.restore-focus(); } }
     accessible-role: groupbox;
     accessible-label: @tr("Çalar");
     Unite {

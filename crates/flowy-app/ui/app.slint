@@ -371,9 +371,12 @@ export component AppWindow inherits Window {
     // Spektrum yalnız görünürken (kip Spektrum, çalıyor, pencere açık, ritim nabzı açık) çözümlenir.
     property <bool> spectrum-wanted: root.hifi-tema ? AppState.now.has-track && AppState.now.playing
         && Motion.ambient && !Theme.lite && !AppState.window-minimized && !NowState.fullscreen
-        && !SetupState.active && StoryState.slide < 0 && (root.phone ? Phone.now-open && !AppState.queue-open : !root.hifi-kisa)
+        && !SetupState.active && StoryState.slide < 0 && (root.phone ? Phone.now-open && !AppState.queue-open && !Hifi.detay : !root.hifi-kisa)
         : SettingsState.visualizer == 2 && Motion.pulse && AppState.now.playing && !AppState.window-minimized;
-    changed spectrum-wanted => { AudioState.spectrum-wanted(self.spectrum-wanted); }
+    changed spectrum-wanted => {
+        if root.hifi-tema && !self.spectrum-wanted { Hifi.bantlar = []; }
+        AudioState.spectrum-wanted(self.spectrum-wanted);
+    }
     pulse-timer := Timer {
         interval: 33ms;
         running: root.pulse-running;

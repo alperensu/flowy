@@ -188,7 +188,7 @@ export component TelCalan inherits Rectangle {
     in property <bool> landscape;
     property <length> w: root.width - root.left-inset - root.right-inset - 20px;
     property <length> h: root.height - root.top-inset - root.bottom-inset - 62px;
-    property <bool> kaset: !root.landscape && root.height >= 700px;
+    property <bool> kaset: !root.landscape && root.height >= 700px && root.h >= 520px;
     property <length> kaset-h: root.kaset ? min(202px, root.h - 426px) : 0px;
     visible: Phone.now-open && !AppState.queue-open;
     background: Theme.bg;

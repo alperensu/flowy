@@ -767,7 +767,7 @@ export component PhoneTrackList inherits Rectangle {
     // Vurgu rengi açıktır (okunur olsun diye); zeminde aynı tonun koyusu kullanılır.
     property <color> hue: root.liked-tile ? #7b6cf0 : DetailState.tint;
     property <color> tint: !root.has-tint ? Theme.text : Theme.light ? root.hue : root.hue.darker(0.6);
-    property <float> tint-a: !Theme.cover-tint ? (Theme.kind == 0 ? 0.0 : 0.03) : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
+    property <float> tint-a: !Theme.cover-tint ? (Theme.kind == 0 || Theme.kind == 3 ? 0.0 : 0.03) : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
     property <color> bar-color: !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);

@@ -43,7 +43,7 @@ export component Konum inherits Rectangle {
     property <bool> kalan: SettingsState.time-remaining(true);
     property <int> adet: Phone.active ? 48 : 110;
     property <int> dolu: floor(surgu.shown * root.adet);
-    property <length> boy: Phone.active ? 25px : root.kisa ? 26px : 50px;
+    property <length> boy: root.kisa ? 26px : Phone.active ? 25px : 50px;
     out property <length> zaman-h: root.zaman ? root.boy * Settings.text-scale : 0px;
     height: root.zaman-h + 24px;
     if root.zaman: HorizontalLayout {
@@ -117,11 +117,11 @@ export component Ekran inherits Cam {
     property <length> kenar: root.tel ? 16px : 24px;
     property <length> ic: root.width - 2 * root.kenar;
     property <length> ad-w: root.tel || root.kisa ? root.ic : root.ic * 0.47;
-    property <length> boy: (root.tel ? 44px : root.kisa ? 28px : root.buyuk ? 72px : 52px) * Settings.text-scale;
+    property <length> boy: (root.kisa ? 28px : root.tel ? 44px : root.buyuk ? 72px : 52px) * Settings.text-scale;
     property <length> metin: olcu.preferred-width <= root.ad-w ? root.boy
         : root.buyuk && olcu.preferred-width * 0.75 <= root.ad-w ? root.boy * 0.75
         : min(root.boy, 40px * Settings.text-scale);
-    property <length> alt: root.tel ? 10px : root.kisa ? 4px : 12px;
+    property <length> alt: root.kisa ? 4px : root.tel ? 10px : 12px;
     property <bool> dar: root.width < 790px || Settings.text-scale >= 1.2;
     olcu := Text {
         visible: false;
@@ -135,7 +135,7 @@ export component Ekran inherits Cam {
     }
     SongIdentity {
         x: root.kenar;
-        y: root.tel ? 8px : root.kisa ? 2px : 10px;
+        y: root.kisa ? 2px : root.tel ? 8px : 10px;
         width: root.ad-w;
         height: root.boy + (root.kisa ? 6px : Theme.fs-20 + 12px);
         large: true;
