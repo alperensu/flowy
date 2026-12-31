@@ -143,11 +143,16 @@ fn connect(ui: &AppWindow, synchronous: bool) {
         .on_hazirla(move |track, cover, ratio, mode, fade| {
             let Some(ui) = weak.upgrade() else { return };
             let g = ui.global::<Sinema>();
+            let cover = cover.to_rgba8().filter(|p| p.width() > 0 && p.height() > 0);
             let key = Key {
-                track: track.to_string(),
+                // Parça yalnız kapaksız perdenin rengini seçer; aynı resim yeniden çizilmesin.
+                track: match cover {
+                    Some(_) => String::new(),
+                    None => track.to_string(),
+                },
                 ratio: normalized_ratio(ratio),
                 mode,
-                cover: cover.to_rgba8().filter(|p| p.width() > 0 && p.height() > 0),
+                cover,
             };
             let mut c = cache.borrow_mut();
             if c.requested.as_ref() == Some(&key) {

@@ -7934,6 +7934,7 @@ impl PagesCtl {
                 // Hafif mod varsayılana döndüyse (gerekirse) kısa bir bekleyişten sonra yeniden
                 // başlar; diğer her şey canlı uygulandı.
                 p.renderer_changed(light, gl_failed);
+                p.remove_sinema_background();
                 toast(t("Ayarlar varsayılana döndü"));
             });
         });

@@ -13,6 +13,7 @@ const FILE_NAME: &str = "sinema-background.png";
 const MAX_FILE_BYTES: u64 = 24 * 1024 * 1024;
 /// Phone cameras go up to 50 megapixels.
 const MAX_PIXELS: u64 = 52_000_000;
+const MAX_DECODED_BYTES: u64 = MAX_PIXELS * 4;
 const MAX_EDGE: u32 = 32_768;
 const OUTPUT_EDGE: u32 = 1_920;
 
@@ -93,6 +94,11 @@ fn decode(bytes: &[u8]) -> Result<RgbaImage, BackgroundError> {
     let mut decoder = reader
         .into_decoder()
         .map_err(|_| BackgroundError::InvalidImage)?;
+    // `from_decoder` does not apply `max_alloc` to its output buffer: 16-bit pictures need twice
+    // the memory for the same dimensions.
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        return Err(BackgroundError::InvalidImage);
+    }
     let orientation = decoder.orientation().ok();
     let mut image =
         DynamicImage::from_decoder(decoder).map_err(|_| BackgroundError::InvalidImage)?;
@@ -129,10 +135,6 @@ fn replace_stored(data_dir: &Path, bytes: &[u8], generation: u64) -> Result<(), 
         "sinema-background-{}-{generation}.tmp",
         std::process::id()
     ));
-    let backup = data_dir.join(format!(
-        "sinema-background-{}-{generation}.bak",
-        std::process::id()
-    ));
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -144,20 +146,10 @@ fn replace_stored(data_dir: &Path, bytes: &[u8], generation: u64) -> Result<(), 
     }
     drop(file);
 
-    let had_previous = target.exists();
-    if had_previous && fs::rename(&target, &backup).is_err() {
-        let _ = fs::remove_file(&temp);
-        return Err(BackgroundError::Io);
-    }
+    // Replaces the old picture in one step, so a crash leaves either the old or the new one.
     if fs::rename(&temp, &target).is_err() {
-        if had_previous {
-            let _ = fs::rename(&backup, &target);
-        }
         let _ = fs::remove_file(&temp);
         return Err(BackgroundError::Io);
-    }
-    if had_previous {
-        let _ = fs::remove_file(backup);
     }
     Ok(())
 }
@@ -313,6 +305,18 @@ mod tests {
         turned.extend_from_slice(&jpeg[2..]);
         assert_eq!(decode(&jpeg).unwrap().dimensions(), (80, 40));
         assert_eq!(decode(&turned).unwrap().dimensions(), (40, 80));
+    }
+
+    #[test]
+    fn deep_colour_picture_over_the_memory_limit_is_rejected() {
+        let mut bytes = Cursor::new(Vec::new());
+        image::ImageBuffer::<image::Rgba<u16>, _>::new(6_000, 5_000)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            decode(&bytes.into_inner()).unwrap_err(),
+            BackgroundError::InvalidImage
+        );
     }
 
     #[test]
