@@ -323,7 +323,7 @@ impl Sahne {
     fn sigar(&self, etiketler: &[&str]) {
         let genislik = self.yuzey.size.get().width as f32;
         let mut son = 0.0_f32;
-        for etiket in etiketler {
+        for &etiket in etiketler {
             let e = ElementQuery::from_root(&self.ui)
                 .match_descendants()
                 .match_accessible_label(etiket)
