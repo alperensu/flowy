@@ -256,7 +256,8 @@ export component SarkiAraclari inherits Rectangle {
                 padding-left: 10px;
                 padding-right: 8px;
                 spacing: 6px;
-                Text { text: root.ad; font-size: Flowfy.yazi(14px); font-weight: 500; color: Theme.text; vertical-alignment: center; }
+                // Listenin kendi sırasında yön yazılmaz; seçilen sıralamada ok yönü gösterir.
+                Text { text: root.ad + (!PhoneList.sorted ? "" : DetailState.sort-descending ? " ↓" : " ↑"); font-size: Flowfy.yazi(14px); font-weight: 500; color: Theme.text; vertical-alignment: center; }
                 VerticalLayout {
                     alignment: center;
                     Image { width: 18px; height: 18px; source: @image-url("../../icons/chevron-down.svg"); colorize: Theme.text; }

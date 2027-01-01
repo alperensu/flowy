@@ -6097,7 +6097,7 @@ msgstr "Künstler"
 msgid "Sanatçıya git"
 msgstr "Zum Künstler"
 
-#: crates/flowy-app/ui/components/artist_links.slint crates/flowy-app/ui/themes/flowfy/panel.slint crates/flowy-app/ui/themes/flowtube/calan.slint crates/flowy-app/ui/themes/flowtube/tel_calan.slint
+#: crates/flowy-app/ui/components/artist_links.slint crates/flowy-app/ui/themes/flowfy/panel.slint crates/flowy-app/ui/themes/flowtube/calan.slint crates/flowy-app/ui/themes/flowtube/tel_calan.slint crates/flowy-app/ui/themes/flowtube/tel_liste.slint
 msgid "Sanatçıya git: "
 msgstr "Zum Künstler: "
 

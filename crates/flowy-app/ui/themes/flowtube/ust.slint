@@ -24,7 +24,13 @@ export component Marka inherits Rectangle {
 
 // Üst çubuktaki arama kutusu: her sayfada durur, yazınca Ara sayfasını açar.
 component Arama inherits TextField {
+    // Dar pencere: kutu yalnız büyüteç (`kisa`) ya da araçların üstüne açılmış (`genis`).
     in property <bool> kisa;
+    in property <bool> genis;
+    // Aramayı bitiren ya da sonuçlara dokunan kullanıcıya sağdaki araçlar geri verilir.
+    function topla() { if root.genis { AppState.restore-focus(); } }
+    property <bool> sonucta: SearchState.touched;
+    changed sonucta => { if root.sonucta { root.topla(); } }
     property <int> odak-iste: SearchState.focus-seq;
     changed odak-iste => { if AppState.page == Page.search { root.focus-input(); } }
     changed has-focus => { SearchState.ust-odak = self.has-focus; }
@@ -52,8 +58,14 @@ component Arama inherits TextField {
     accepted(t) => {
         if AppState.page != Page.search { AppState.navigate(Page.search, ""); }
         SearchState.run(t);
+        root.topla();
     }
     tus(e) => {
+        // Esc açılan kutuyu toplar, sorgu kalır; sağdaki araçlar geri gelir.
+        if e.text == Key.Escape && root.genis {
+            AppState.restore-focus();
+            return accept;
+        }
         if e.text == Key.DownArrow && AppState.page == Page.search && SearchState.suggestions.length > 0 {
             Pages.request-focus("suggest", 0);
             return accept;
@@ -62,11 +74,11 @@ component Arama inherits TextField {
     }
     TouchArea {
         mouse-cursor: MouseCursor.text;
-        enabled: root.bekler;
+        enabled: root.bekler || root.kisa;
         clicked => { root.focus-input(); root.select-all(); }
     }
     sil := Rectangle {
-        visible: !root.bekler && root.text != "";
+        visible: !root.bekler && !root.kisa && root.text != "";
         x: root.width - 42px;
         width: 36px;
         accessible-role: button;
@@ -93,9 +105,9 @@ export component Ust inherits Rectangle {
     // Özel üst bar kapalıyken de geri ve ileri burada durur.
     property <length> yon-x: root.bas + 24px + 18px + 88px + 12px;
     property <length> ara-x: max(root.yon-x + 72px + 12px, min(340px, root.width * 0.266));
-    // Dar pencerede kutu yalnız büyüteçtir; odaklanınca ya da sorgu varken sağdaki araçların üstüne açılır.
+    // Dar pencerede kutu yalnız büyüteçtir; odaklanınca sağdaki araçların üstüne açılır.
     property <bool> dar: root.sag-x - 24px - root.ara-x < 180px;
-    property <bool> acik: root.dar && (SearchState.ust-odak || (AppState.page == Page.search && SearchState.text != ""));
+    property <bool> acik: root.dar && SearchState.ust-odak;
     property <length> ara-w: root.acik ? root.width - root.sag-bosluk - root.ara-x : root.dar ? 42px : min(480px, root.sag-x - 24px - root.ara-x);
     property <string> bolge: root.bas / 1px + "|" + root.ara-x / 1px + "|" + root.ayar-x / 1px;
     function bildir() {
@@ -147,7 +159,7 @@ export component Ust inherits Rectangle {
         clicked => { AppState.go-forward(); }
     }
 
-    Arama { x: root.ara-x; y: 11px; width: root.ara-w; kisa: root.dar && !root.acik; }
+    Arama { x: root.ara-x; y: 11px; width: root.ara-w; kisa: root.dar && !root.acik; genis: root.acik; }
 
     if Pages.offline && !root.acik: Rectangle {
         x: root.sag-x - 2px;

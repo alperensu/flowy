@@ -100,13 +100,15 @@ export component TelListeBasligi inherits Rectangle {
                 overflow: elide;
                 accessible-role: text;
                 accessible-label: self.text;
-                accessible-action-default => { if root.bag { AppState.navigate(Page.artist, DetailState.artist-id); } }
             }
-            TouchArea {
+            if root.bag: Rectangle {
                 y: -8px;
                 height: parent.height + 16px;
-                enabled: root.bag;
-                clicked => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                accessible-role: button;
+                accessible-label: @tr("Sanatçıya git: ") + root.kim;
+                accessible-action-default => { AppState.navigate(Page.artist, DetailState.artist-id); }
+                TouchArea { clicked => { AppState.navigate(Page.artist, DetailState.artist-id); } }
+                KeyFocus { radius: 4px; activate => { AppState.navigate(Page.artist, DetailState.artist-id); } }
             }
         }
         if DetailState.automatic-status != "": Text {

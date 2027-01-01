@@ -17,7 +17,15 @@ export component QueueDrawer inherits GlassPanel {
     elevated: !root.tube;
     border-width: root.tube || Theme.flat-frame ? 0px : Theme.border-w;
     background: root.tube ? Theme.bg : !Phone.active ? (Theme.kind == 7 ? Theme.surface : Theme.popup) : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
-    property <bool> recent;
+    property <bool> recent <=> AppState.queue-recent-open;
+    // Sıra gözden kalkınca seçimi ve süzgeci de gider: görünmeyen satır silinemez.
+    changed recent => {
+        if root.recent {
+            AppState.queue-clear-selection();
+            AppState.queue-clear-confirm = false;
+            AppState.queue-filter("");
+        }
+    }
 
     VerticalLayout {
         padding: root.tube ? 0px : Theme.sp-16;

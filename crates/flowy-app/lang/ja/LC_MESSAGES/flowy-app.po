@@ -6079,7 +6079,7 @@ msgstr "アーティスト"
 msgid "Sanatçıya git"
 msgstr "アーティストへ移動"
 
-#: crates/flowy-app/ui/components/artist_links.slint crates/flowy-app/ui/themes/flowfy/panel.slint crates/flowy-app/ui/themes/flowtube/calan.slint crates/flowy-app/ui/themes/flowtube/tel_calan.slint
+#: crates/flowy-app/ui/components/artist_links.slint crates/flowy-app/ui/themes/flowfy/panel.slint crates/flowy-app/ui/themes/flowtube/calan.slint crates/flowy-app/ui/themes/flowtube/tel_calan.slint crates/flowy-app/ui/themes/flowtube/tel_liste.slint
 msgid "Sanatçıya git: "
 msgstr "アーティストを表示： "
 

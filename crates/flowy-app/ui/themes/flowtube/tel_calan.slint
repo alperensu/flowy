@@ -195,15 +195,14 @@ component Haplar inherits Rectangle {
 component SiradakiSerit inherits Rectangle {
     property <string> ne: NowState.context-name != "" ? NowState.context-name : AppState.queue.length > 0 ? AppState.queue[0].title : "";
     function ac() { Phone.now-open = false; AppState.queue-open = true; }
-    height: 72px;
     accessible-role: button;
     accessible-label: @tr("Kuyruk");
     accessible-value: root.ne;
     accessible-action-default => { root.ac(); }
-    Rectangle { y: 14px; width: 36px; height: 4px; border-radius: 2px; background: #ffffff4d; }
+    Rectangle { y: 14px + (root.height - 72px) * 0.28; width: 36px; height: 4px; border-radius: 2px; background: #ffffff4d; }
     Text {
         x: 20px;
-        y: 30px;
+        y: 30px + (root.height - 72px) * 0.57;
         width: parent.width - 40px;
         height: Flowfy.boy(20px);
         text: root.ne != "" ? @tr("Sıradaki: ") + root.ne : @tr("Kuyruk");
@@ -260,16 +259,27 @@ component TelCalan inherits Rectangle {
         property <length> ad-h: Flowfy.boy(52px);
         property <length> hap-h: Flowfy.boy(36px);
         property <length> konum-h: 24px + Flowfy.boy(16px);
-        // Kapağın altı: ad, haplar, konum, tuşlar. Kısa ekranda önce alttaki boşluk daralır.
-        property <length> alt-h: 24px + self.ad-h + 16px + self.hap-h + 18px + self.konum-h + 16px + 72px;
-        property <length> kapak-bos: max(0px, self.height - 74px - self.alt-h - 72px);
+        // Kapağın altı: ad, haplar, konum, tuşlar. Kapağa yer kalmayan kısa ekranda önce boşluklar
+        // ve sıra şeridi daralır, yetmezse haplar gizlenir (sözler ve hız kutuya yazı küçülünce döner).
+        property <length> sabit-h: self.ad-h + self.konum-h + 72px;
+        property <length> eksik: max(0px, 74px + 74px + self.sabit-h + self.hap-h + 72px - self.height);
+        property <bool> hapli: self.eksik <= 91px;
+        property <float> sik: clamp(self.eksik / 91px, 0, 1);
+        property <length> ust-h: 74px - 14px * self.sik;
+        property <length> serit-h: 72px - 28px * self.sik;
+        property <float> ara: 1 - 0.66 * self.sik;
+        property <length> hap-y: self.ad-y + self.ad-h + 16px * self.ara;
+        property <length> konum-y: self.hap-y + (self.hapli ? self.hap-h + 18px * self.ara : 0px);
+        property <length> tus-y: self.konum-y + self.konum-h + 16px * self.ara;
+        property <length> alt-h: 24px * self.ara + self.ad-h + 16px * self.ara + (self.hapli ? self.hap-h + 18px * self.ara : 0px) + self.konum-h + 16px * self.ara + 72px;
+        property <length> kapak-bos: max(0px, self.height - self.ust-h - self.alt-h - self.serit-h);
         property <length> kare: max(0px, min(self.width - 40px, self.kapak-bos - 12px));
         // Uzun ekranda artan yerin yarısı kapağın çevresine, yarısı tuşların altına gider.
         property <length> artan: max(0px, self.kapak-bos - self.kare - 50px);
-        property <length> kapak-y: 74px + self.artan / 4;
-        property <length> ad-y: self.kapak-y + self.kare + 24px + self.artan / 4;
+        property <length> kapak-y: self.ust-h + self.artan / 4;
+        property <length> ad-y: self.kapak-y + self.kare + 24px * self.ara + self.artan / 4;
         CalanUst {
-            y: 14px;
+            y: 14px * sayfa.ara;
             width: parent.width;
             menu-x: root.width - 24px;
             menu-y: root.top-inset + 60px;
@@ -298,24 +308,24 @@ component TelCalan inherits Rectangle {
             gelen-ad: deck.dx < 0px ? deck.next-title : deck.prev-title;
             gelen-sanatci: deck.dx < 0px ? deck.next-artist : "";
         }
-        Haplar { y: sayfa.ad-y + sayfa.ad-h + 16px; width: parent.width; }
+        if sayfa.hapli: Haplar { y: sayfa.hap-y; width: parent.width; }
         TelKonum {
             x: 20px;
-            y: sayfa.ad-y + sayfa.ad-h + 16px + sayfa.hap-h + 18px;
+            y: sayfa.konum-y;
             width: parent.width - 40px;
             ray: #ffffff33;
             kalinlik: 4px;
         }
         TelTuslar {
             x: 20px;
-            y: sayfa.ad-y + sayfa.ad-h + 16px + sayfa.hap-h + 18px + sayfa.konum-h + 16px;
+            y: sayfa.tus-y;
             width: parent.width - 40px;
             height: 72px;
             cap: 68px;
             boy: 32px;
             kip: Flowtube.simge;
         }
-        SiradakiSerit { y: parent.height - 72px; width: parent.width; }
+        SiradakiSerit { y: parent.height - self.height; width: parent.width; height: sayfa.serit-h; }
     }
 
     // --- Yatay: kapak solda, denetimler sağda ---
@@ -361,17 +371,6 @@ export component TelCalanSayfa inherits Rectangle {
     property <bool> open: Phone.now-open;
     property <float> p: 0;
     property <bool> instant: false;
-    // Cihaz seçimi mini çalardan da açılır: seçimi her zaman yaşayan bu konak işler.
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.aim(14);
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     animate p { duration: root.instant ? 0ms : Motion.panels; easing: root.open ? Motion.enter : Motion.exit; }
     changed open => { root.p = root.open ? 1 : 0; }
     init => { root.p = root.open ? 1 : 0; }

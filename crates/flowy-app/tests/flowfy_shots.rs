@@ -479,6 +479,13 @@ fn davranis(s: &Sahne) {
     app.set_panel_open(true);
     s.boyut(1280, 800);
     s.sayfa(Page::Home);
+
+    // Ortak kuyruk çekmecesi: geçmiş görünürken sıra silinmez.
+    app.set_queue_open(true);
+    s.otur();
+    gecmiste_sira_silinmez(s);
+    app.set_queue_open(false);
+    s.otur();
 }
 
 fn telefon(s: &Sahne) {

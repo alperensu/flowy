@@ -703,17 +703,6 @@ export component TelCalanSayfa inherits Rectangle {
     property <bool> open: Phone.now-open;
     property <float> p: 0;
     property <bool> instant: false;
-    // Cihaz seçimi mini çalardan da açılır: seçimi her zaman yaşayan bu konak işler.
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.aim(14);
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     animate p { duration: root.instant ? 0ms : Motion.panels; easing: root.open ? Motion.enter : Motion.exit; }
     changed open => { root.p = root.open ? 1 : 0; }
     init => { root.p = root.open ? 1 : 0; }

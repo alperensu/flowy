@@ -260,6 +260,8 @@ export global AppState {
     callback sidebar-width-committed(length);
     in-out property <bool> devices-open;
     in-out property <[TrackRow]> queue-recent;
+    // Kuyruk çekmecesinde sıra yerine "Son çalınanlar" görünüyor.
+    in-out property <bool> queue-recent-open;
     callback load-queue-recent();
     in-out property <bool> queue-clear-confirm;
     in-out property <int> queue-filter-focus;

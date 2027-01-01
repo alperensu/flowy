@@ -315,7 +315,7 @@ export component AppWindow inherits Window {
     changed pikapta => { Plakci.araclar-acik = false; }
     property <bool> plakci-calan: router.page == Page.now-playing && LayoutSlots.calan-govde == 1;
     changed plakci-calan => { if !self.plakci-calan { Plakci.sekme = 0; } }
-    property <int> zarf-sekmesi: root.hifi && router.page == Page.now-playing ? max(0, Hifi.sekme - 1) : root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
+    property <int> zarf-sekmesi: root.hifi && router.page == Page.now-playing ? max(0, Hifi.sekme - 1) : root.flowtube-calan ? (Flowtube.sekme == 3 ? 3 : 0) : root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
@@ -481,6 +481,8 @@ export component AppWindow inherits Window {
     }
     property <bool> dialog-open: DialogState.open || FeedbackState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
+    // Çekmecede "Son çalınanlar" açıkken sıra görünmez; sıra kısayolları da çalışmaz.
+    property <bool> sira-gorunur: AppState.queue-open && (Phone.active || !AppState.queue-recent-open);
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
         if root.hifi-tema && self.drawer-open { Hifi.kapat(); }
@@ -491,7 +493,10 @@ export component AppWindow inherits Window {
         if root.flowtube && self.drawer-open {
             Flowtube.sekme = 0;
             if !root.flowtube-calan { AppState.navigate(Page.now-playing, ""); }
-        } else if root.flowtube-calan && !self.drawer-open && Flowtube.sekme == 0 { AppState.go-back(); }
+        } else if root.flowtube-calan && !self.drawer-open && Flowtube.sekme == 0 && !NowState.fullscreen {
+            // Palet ya da aktarma sırayı kapatır; burada sıra sayfanın sekmesidir, açık kalır.
+            AppState.queue-open = true;
+        }
         if !self.drawer-open { root.restore-focus(); }
     }
     property <bool> panel-open: AppState.panel-open;
@@ -506,6 +511,7 @@ export component AppWindow inherits Window {
     changed fullscreen => {
         if self.fullscreen && root.hifi-tema { Hifi.kapat(); }
         if self.fullscreen { Flowfy.kapat(); Flowtube.kapat(); }
+        if !self.fullscreen && root.flowtube-calan { AppState.queue-open = Flowtube.sekme == 0; }
         if self.fullscreen { Plakci.araclar-acik = false; if root.sinema { Sinema.kapat(); } }
         AutoScroll.cancel-session();
         Drag.cancel();
@@ -520,6 +526,17 @@ export component AppWindow inherits Window {
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
+    }
+    // Telefonda "Bu cihazda devam et" sayfası mini çalardan, çalan ve söz sayfasından açılır; seçim,
+    // açıldığı andaki donmuş listeden Rust'ta çözülür. `true`: son satır ("Cihaz ayarları") seçildi.
+    property <int> secim-no: OptionSheet.pick-seq;
+    changed secim-no => {
+        if OptionSheet.pick-owner == "handoff" && HandoffState.sheet-pick(OptionSheet.pick-index) {
+            Phone.now-open = false;
+            if NowState.fullscreen { NowState.set-fullscreen(false); }
+            SettingsState.aim(14);
+            AppState.navigate(Page.settings, "");
+        }
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
@@ -612,7 +629,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if e.text == "f" || e.text == "F" || e.text == "\u{6}" {
-                    if AppState.queue-open { AppState.queue-filter-focus += 1; }
+                    if root.sira-gorunur { AppState.queue-filter-focus += 1; }
                     else if AppState.page == Page.playlist || AppState.page == Page.album { DetailState.filter-open = true; }
                     else if AppState.page == Page.library { LibraryState.filter-open = true; }
                     else { AppState.sidebar-filter-open = true; if (root.hifi && root.hifi-raf == 0px) || (root.flowfy && root.width < 900px) { AppState.navigate(Page.library, ""); LibraryState.filter-open = true; } else if root.sinema { Sinema.ray = true; } else if root.flowtube { Flowtube.cekmece = root.side-w < 100px; } else if root.plakci { Plakci.panel-acik = root.raf-panel; } else if root.side-w < 100px { AppState.sidebar-width = 280px; } }
@@ -775,6 +792,8 @@ export component AppWindow inherits Window {
                 if AppState.queue-open {
                     if AppState.queue-selected-count > 0 {
                         AppState.queue-clear-selection();
+                    } else if root.flowtube-calan {
+                        AppState.go-back();
                     } else {
                         AppState.queue-open = false;
                     }
@@ -899,7 +918,7 @@ export component AppWindow inherits Window {
             }
             if !MenuState.open && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open && !AccountLibraryState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
-                    if AppState.queue-open {
+                    if root.sira-gorunur {
                         AppState.queue-select-all();
                         return accept;
                     }
@@ -909,7 +928,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if e.text == Key.Delete {
-                    if AppState.queue-open && AppState.queue-selected-count > 0 {
+                    if root.sira-gorunur && AppState.queue-selected-count > 0 {
                         AppState.queue-delete-selection(0);
                         return accept;
                     }

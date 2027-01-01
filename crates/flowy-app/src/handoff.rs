@@ -513,15 +513,24 @@ pub fn install(ui: &crate::AppWindow) {
     });
     let weak = ui.as_weak();
     st.on_open_sheet(move || {
+        // Mini çalar, çalan sayfası ya da söz sayfası: okuma sürerken görünüm değişirse açılmaz.
+        let gorunum = |ui: &crate::AppWindow| {
+            (
+                ui.global::<crate::Phone>().get_now_open(),
+                ui.global::<crate::NowState>().get_fullscreen(),
+            )
+        };
+        let Some(acan) = weak.upgrade().map(|ui| gorunum(&ui)) else {
+            return;
+        };
         let request = SHEET.with(|s| s.borrow_mut().begin());
         let weak = weak.clone();
         read_targets_then(move |rows| {
             let _ = weak.upgrade_in_event_loop(move |ui| {
                 let sheet = ui.global::<crate::OptionSheet>();
                 // Başka bir alt sayfa açıksa en son istek onun üstüne açılmaz; eski bir istek
-                // ise (açık devir alt sayfası dahil) hiçbir şeye dokunmaz. Seçimi işleyen çalar
-                // ekranı (NpLower) okuma sürerken kapandıysa sayfa açılmaz: seçim sahipsiz kalırdı.
-                let blocked = sheet.get_open() || !ui.global::<crate::Phone>().get_now_open();
+                // ise (açık devir alt sayfası dahil) hiçbir şeye dokunmaz. Seçimi pencere işler.
+                let blocked = sheet.get_open() || gorunum(&ui) != acan;
                 let settings = crate::i18n::t("Cihaz ayarları");
                 let Some(options) =
                     SHEET.with(|s| s.borrow_mut().complete(request, rows, settings, blocked))

@@ -771,6 +771,37 @@ pub fn sira(s: &Sahne) {
     ));
 }
 
+/// "Son çalınanlar" görünürken Ctrl+A ve Delete görünmeyen sıraya dokunmaz; açılınca seçim de gider.
+pub fn gecmiste_sira_silinmez(s: &Sahne) {
+    let app = s.ui.global::<AppState>();
+    let olay = Rc::new(RefCell::new(Vec::new()));
+    let yaz = |ad: &'static str| {
+        let olay = olay.clone();
+        move || olay.borrow_mut().push(ad)
+    };
+    let (hepsi, sil, birak) = (yaz("hepsi"), yaz("sil"), yaz("birak"));
+    app.on_queue_select_all(hepsi);
+    app.on_queue_delete_selection(move |_| sil());
+    app.on_queue_clear_selection(birak);
+    let hepsini_sec = [Key::Control.into(), SharedString::from("a")];
+    let delete = [SharedString::from(Key::Delete)];
+    app.set_queue_recent_open(false);
+    app.set_queue_selected_count(1);
+    s.otur();
+    s.tus(&hepsini_sec);
+    s.tus(&delete);
+    assert_eq!(olay.take(), ["hepsi", "sil"]);
+    app.set_queue_recent_open(true);
+    s.otur();
+    assert_eq!(olay.take(), ["birak"]);
+    s.tus(&hepsini_sec);
+    s.tus(&delete);
+    assert!(olay.take().is_empty(), "görünmeyen sıra değişti");
+    app.set_queue_recent_open(false);
+    app.set_queue_selected_count(0);
+    s.otur();
+}
+
 pub fn arama(s: &Sahne) {
     let a = s.ui.global::<SearchState>();
     a.set_result_query("duman".into());

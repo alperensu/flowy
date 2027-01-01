@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use flowy_app::{
-    AppState, ArtistLink, AudioState, CardItem, DetailState, Drag, Flowtube, HomeState,
-    LayoutSlots, MenuState, NowPlayingView, NowState, OptionSheet, Page, Pages, Phone, SearchState,
-    Settings, SettingsState, Shelf, Theme,
+    AppState, ArtistLink, AudioState, CardItem, DetailState, Drag, Flowtube, HandoffState,
+    HomeState, LayoutSlots, MenuState, NowPlayingView, NowState, OptionSheet, Page, Pages, Phone,
+    Plakci, SearchState, Settings, SettingsState, Shelf, Theme,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use sahne::*;
@@ -308,10 +308,27 @@ fn davranis(s: &Sahne) {
     s.otur();
     s.tikla(271.0, 32.0);
     s.otur();
-    assert!(s.ui.global::<SearchState>().get_ust_odak());
+    let ara = s.ui.global::<SearchState>();
+    assert!(ara.get_ust_odak());
     s.cek("masa-640-arama", 640, 720);
     s.tus(&esc);
-    s.ui.global::<SearchState>().set_ust_odak(false);
+    // Arama yapılmışken de araçlar geri gelir, sorgu kalır; büyüteç kutuyu yeniden açar.
+    ara.set_text("duman".into());
+    s.sayfa(Page::Search);
+    s.otur();
+    assert!(say("Cihazlar") == 1 && say("Ayarlar") >= 1, "araçlar gizli");
+    s.tikla(271.0, 32.0);
+    assert!(ara.get_ust_odak() && say("Cihazlar") == 0);
+    s.tus(&esc);
+    assert!(!ara.get_ust_odak() && say("Cihazlar") == 1, "Esc toplamadı");
+    assert_eq!(ara.get_text(), "duman");
+    s.tikla(271.0, 32.0);
+    assert!(ara.get_ust_odak());
+    ara.set_touched(true);
+    s.otur();
+    assert!(!ara.get_ust_odak(), "sonuçlara geçince kutu açık kaldı");
+    ara.set_touched(false);
+    ara.set_text("".into());
     s.sayfa(Page::Home);
     s.boyut(1280, 800);
     s.otur();
@@ -460,6 +477,42 @@ fn davranis(s: &Sahne) {
         "sıra hedefi: {hedef}"
     );
     birak();
+
+    // Sıradaki sekmesinden tam ekrana geçmek ya da paletin sırayı kapatması geri götürmez; Esc götürür.
+    let geri = Rc::new(Cell::new(0));
+    app.on_go_back({
+        let n = geri.clone();
+        move || n.set(n.get() + 1)
+    });
+    let now = s.ui.global::<NowState>();
+    assert!(app.get_queue_open());
+    gecmiste_sira_silinmez(s);
+    app.set_queue_open(false);
+    now.set_fullscreen(true);
+    s.otur();
+    assert!(!app.get_queue_open());
+    now.set_fullscreen(false);
+    s.otur();
+    assert!(app.get_queue_open(), "sıra sekmesi boş kaldı");
+    app.set_queue_open(false);
+    s.otur();
+    assert!(app.get_queue_open());
+    assert_eq!(geri.get(), 0);
+    s.tus(&esc);
+    assert_eq!(geri.get(), 1);
+
+    // Benzer sekmesi verisini ister, sayfadan çıkınca bırakır.
+    let sekme = Rc::new(Cell::new(-1));
+    s.ui.global::<Plakci>().on_sekme_degisti({
+        let n = sekme.clone();
+        move |i| n.set(i)
+    });
+    tube.invoke_calan_ac(3);
+    s.otur();
+    assert_eq!(sekme.get(), 3);
+    s.sayfa(Page::Home);
+    s.otur();
+    assert_eq!(sekme.get(), 0);
     tube.invoke_calan_ac(1);
     s.sayfa(Page::Home);
     s.otur();
@@ -539,6 +592,60 @@ fn telefon(s: &Sahne) {
         }
     }
     phone.set_landscape(false);
+
+    // Kısa ekranda sıra şeridi oynatma düğmelerinin altında kalır.
+    for (h, olcek) in [(820, 1.0), (480, 1.2), (376, 1.0), (376, 1.2), (340, 1.2)] {
+        s.sayfa(Page::Home);
+        ayar.set_text_scale(olcek);
+        phone.set_now_open(true);
+        s.cek(&format!("tel-kisa-{h}-{olcek}"), 360, h);
+        let kutu = |ad: &str| {
+            ElementHandle::find_by_accessible_label(&s.ui, ad)
+                .map(|e| (e.absolute_position().y, e.size().height))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap_or_else(|| panic!("{h}: {ad} yok"))
+        };
+        let (cal, serit) = (kutu("Duraklat"), kutu("Kuyruk"));
+        assert!(
+            cal.0 + cal.1 <= serit.0 + 0.5,
+            "{h} {olcek}: {cal:?} {serit:?}"
+        );
+        assert!(
+            serit.0 + serit.1 <= h as f32 + 0.5,
+            "{h} {olcek}: {serit:?}"
+        );
+        phone.set_now_open(false);
+    }
+    ayar.set_text_scale(1.0);
+
+    // "Bu cihazda devam et" seçimi mini çalarda, çalan ve söz sayfasında işlenir.
+    let gidilen = Rc::new(Cell::new(None));
+    app.on_navigate({
+        let n = gidilen.clone();
+        move |sayfa, _| n.set(Some(sayfa))
+    });
+    s.ui.global::<HandoffState>().on_sheet_pick(|i| i == 1);
+    let secenek = s.ui.global::<OptionSheet>();
+    for (acik, tam) in [(false, false), (true, false), (true, true)] {
+        phone.set_now_open(acik);
+        now.set_fullscreen(tam);
+        s.otur();
+        secenek.invoke_show(
+            "handoff".into(),
+            "".into(),
+            model(vec!["A".into(), "B".into()]),
+            -1,
+        );
+        secenek.invoke_pick(0);
+        s.otur();
+        assert_eq!(gidilen.take(), None);
+        secenek.invoke_pick(1);
+        s.otur();
+        assert_eq!(gidilen.take(), Some(Page::Settings), "{acik} {tam}");
+        secenek.set_open(false);
+        now.set_fullscreen(false);
+    }
+    phone.set_now_open(false);
 
     // Listenin ⋮ sayfası: arama, sıralama ve düzenleme buradadır.
     s.sayfa(Page::Playlist);
