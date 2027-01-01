@@ -1147,11 +1147,11 @@ fn siralama(s: &Sahne, tema: i32, on: &str) {
     });
     // Başlık satırındaki ad: aynı adlı sıralama düğmesi daha yukarıdadır.
     let yer = |ad: &str| {
-        let ad = ad.to_string();
+        let on_ek = ad.to_string();
         ElementQuery::from_root(&s.ui)
             .match_descendants()
             .match_predicate(move |h: &ElementHandle| {
-                h.accessible_label().is_some_and(|l| l.starts_with(&ad))
+                h.accessible_label().is_some_and(|l| l.starts_with(&on_ek))
             })
             .find_all()
             .into_iter()
