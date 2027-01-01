@@ -38,15 +38,24 @@ pub enum QueueSource {
 }
 
 impl QueueSource {
-    /// The `(kind, key)` under which listens of this source are kept
-    /// (`flowy_store::PlayedSource`): albums, artists and playlists. Keys that have no
-    /// recorded source (liked songs, smart lists) are harmless: counting only updates rows.
+    /// The `(kind, key)` under which a play from this source is kept
+    /// (`flowy_store::PlayedSource`): albums, artists and the user's or YouTube playlists.
+    /// Liked songs, the local music library, smart and generated lists and another computer's
+    /// lists are none of these. The one place that decides it.
     pub fn played_key(&self) -> Option<(&'static str, String)> {
         let (kind, key) = match self {
             QueueSource::Album(id) => ("album", id.clone()),
             QueueSource::Artist(id) => ("artist", id.clone()),
             QueueSource::Playlist(id) => match crate::local_playlist_id(id) {
                 Some(n) => ("local", n.to_string()),
+                None if ["smart:", "automatic:", "lan:", "local:"]
+                    .iter()
+                    .any(|p| id.starts_with(p))
+                    || id == "liked"
+                    || id == "yerel-muzik" =>
+                {
+                    return None;
+                }
                 None => ("playlist", id.clone()),
             },
             _ => return None,
@@ -138,8 +147,14 @@ pub struct Queue {
     removed: HashSet<usize>,
     /// Structural revision: bumped by every mutation (including track changes).
     rev: u64,
-    /// Played track, original index (if any), and whether it played as a suggestion.
-    history: Vec<(Track, Option<usize>, bool)>,
+    /// Played track, original index (if any), whether it played as a suggestion and whether it
+    /// came with the source (see `own`).
+    history: Vec<(Track, Option<usize>, bool, bool)>,
+    /// Entry ids that came with the context (the album, artist or list played): not the ones
+    /// queued by hand or recommended, wherever they were moved since.
+    own: HashSet<u64>,
+    /// The current track is one of them.
+    cur_own: bool,
     repeat: RepeatMode,
     shuffle: bool,
     share_seed: Option<u64>,
@@ -192,6 +207,8 @@ impl Queue {
             rev: 0,
             removed: HashSet::new(),
             history: vec![],
+            own: HashSet::new(),
+            cur_own: false,
             repeat: RepeatMode::Off,
             shuffle: false,
             share_seed: None,
@@ -290,6 +307,8 @@ impl Queue {
         self.share_seed = None;
         self.cur_rec = false;
         self.cur_purged = false;
+        self.cur_own = false;
+        self.own.clear();
         self.source = Some(source);
         if start >= tracks.len() {
             self.tracks.clear();
@@ -303,6 +322,8 @@ impl Queue {
         self.ids = tracks.iter().map(|_| self.fresh_id()).collect();
         self.tracks = tracks;
         self.cur = Some(self.tracks[start].clone());
+        self.own = self.ids.iter().copied().collect();
+        self.cur_own = true;
 
         self.cur_idx = Some(start);
         self.rebuild_order(Some(start), seed);
@@ -456,7 +477,7 @@ impl Queue {
         // çalanın hemen ardına yazılır (geride kalmasın).
         let here = self
             .cur_idx
-            .or_else(|| self.history.iter().rev().find_map(|(_, i, _)| *i));
+            .or_else(|| self.history.iter().rev().find_map(|(_, i, _, _)| *i));
         let ins = match self.order.get(at) {
             None => self.tracks.len(),
             Some(&next) if here.is_none_or(|h| next > h) => next,
@@ -467,7 +488,7 @@ impl Queue {
         self.order.iter_mut().for_each(|i| *i = shift(*i));
         self.removed = self.removed.drain().map(shift).collect();
         self.cur_idx = self.cur_idx.map(shift);
-        for (_, idx, _) in &mut self.history {
+        for (_, idx, _, _) in &mut self.history {
             *idx = idx.map(shift);
         }
         let ids: Vec<u64> = tracks.iter().map(|_| self.fresh_id()).collect();
@@ -483,7 +504,7 @@ impl Queue {
         self.history
             .iter()
             .rev()
-            .filter_map(|(_, idx, _)| *idx)
+            .filter_map(|(_, idx, _, _)| *idx)
             .find_map(|i| self.pos_of(i))
     }
 
@@ -520,14 +541,15 @@ impl Queue {
         {
             return Some(c.clone());
         }
-        let (track, idx, rec) = if let Some((id, t)) = self.manual.pop_front() {
-            (t, None, self.rec.contains(&id))
+        let (track, idx, rec, own) = if let Some((id, t)) = self.manual.pop_front() {
+            (t, None, self.rec.contains(&id), self.own.contains(&id))
         } else if let Some(&i) = self.order.get(self.next_ctx) {
             self.next_ctx += 1;
             (
                 self.tracks[i].clone(),
                 Some(i),
                 self.rec.contains(&self.ids[i]),
+                self.own.contains(&self.ids[i]),
             )
         } else if self.repeat == RepeatMode::All && !self.order.is_empty() {
             let i = self.order[0];
@@ -536,6 +558,7 @@ impl Queue {
                 self.tracks[i].clone(),
                 Some(i),
                 self.rec.contains(&self.ids[i]),
+                self.own.contains(&self.ids[i]),
             )
         } else {
             return None;
@@ -544,7 +567,8 @@ impl Queue {
         if let Some(prev) = self.cur.take()
             && !self.cur_purged
         {
-            self.history.push((prev, self.cur_idx, self.cur_rec));
+            self.history
+                .push((prev, self.cur_idx, self.cur_rec, self.cur_own));
             if self.history.len() > MAX_HISTORY {
                 self.history.remove(0);
             }
@@ -553,6 +577,7 @@ impl Queue {
         self.cur = Some(track.clone());
         self.cur_idx = idx;
         self.cur_rec = rec;
+        self.cur_own = own;
         Some(track)
     }
 
@@ -570,7 +595,7 @@ impl Queue {
     /// Goes back to the previously played track. Whether to restart the current track instead
     /// (position > 3 s) is the controller's decision.
     pub fn prev(&mut self) -> Option<Track> {
-        let (track, idx, _) = self.history.pop()?;
+        let (track, idx, _, own) = self.history.pop()?;
         self.touch();
         let purged = std::mem::take(&mut self.cur_purged);
         if let Some(left) = self.cur.take()
@@ -580,6 +605,9 @@ impl Queue {
                 // Manual track: it plays again when the user skips forward.
                 None => {
                     let id = self.fresh_id();
+                    if self.cur_own {
+                        self.own.insert(id);
+                    }
                     self.manual.push_front((id, left));
                 }
                 Some(q) => {
@@ -599,6 +627,7 @@ impl Queue {
         self.cur = Some(track.clone());
         self.cur_idx = idx;
         self.cur_rec = idx.is_some_and(|i| self.rec.contains(&self.ids[i]));
+        self.cur_own = own;
         Some(track)
     }
 
@@ -894,6 +923,40 @@ impl Queue {
         self.cur_idx.is_some() && !self.cur_rec
     }
 
+    /// The playing track came with the source it is played from (see `own`): only then does a
+    /// listen count for that album, artist or list.
+    pub fn current_from_source(&self) -> bool {
+        self.cur_own && !self.cur_rec
+    }
+
+    /// [`Queue::current_from_source`] of the current track followed by the rows of
+    /// [`Queue::upcoming`], for saving the queue.
+    pub fn from_source_flags(&self) -> (bool, Vec<bool>) {
+        let upcoming = self
+            .upcoming_ids()
+            .iter()
+            .map(|id| self.own.contains(id))
+            .collect();
+        (self.current_from_source(), upcoming)
+    }
+
+    /// After a saved queue was made the context: `flags` says, track by track in the order
+    /// given to `set_context`, which ones came with the source. Anything that does not line up
+    /// counts for no source.
+    pub fn restore_from_source(&mut self, flags: &[bool]) {
+        let fits = flags.len() == self.ids.len();
+        self.own = self
+            .ids
+            .iter()
+            .zip(flags)
+            .filter(|(_, own)| fits && **own)
+            .map(|(id, _)| *id)
+            .collect();
+        self.cur_own = self
+            .cur_idx
+            .is_some_and(|i| self.own.contains(&self.ids[i]));
+    }
+
     /// Whether the playing track was a recommendation.
     pub fn current_recommended(&self) -> bool {
         self.cur_rec
@@ -962,7 +1025,7 @@ impl Queue {
                 self.history
                     .iter()
                     .rev()
-                    .map(|(track, _, rec)| (track, *rec)),
+                    .map(|(track, _, rec, _)| (track, *rec)),
             )
             .take(ARTIST_SPACING - 1)
             .filter(|(_, rec)| *rec)
@@ -1057,7 +1120,7 @@ impl Queue {
                 self.history
                     .iter()
                     .rev()
-                    .filter_map(|(_, idx, _)| *idx)
+                    .filter_map(|(_, idx, _, _)| *idx)
                     .find(|&i| is_context(i))
             })
             .unwrap_or(0);
@@ -1085,7 +1148,7 @@ impl Queue {
         {
             out.push(c.clone());
         }
-        for (t, idx, _) in self.history.iter().rev() {
+        for (t, idx, _, _) in self.history.iter().rev() {
             if out.len() >= n {
                 break;
             }
@@ -1107,7 +1170,7 @@ impl Queue {
             self.history
                 .iter()
                 .rev()
-                .map(|(_, _, recommended)| (true, *recommended)),
+                .map(|(_, _, recommended, _)| (true, *recommended)),
         );
         while run < SMART_EVERY {
             match it.next() {
@@ -1150,7 +1213,7 @@ impl Queue {
                 self.history
                     .iter()
                     .rev()
-                    .map(|(track, _, rec)| (track, *rec)),
+                    .map(|(track, _, rec, _)| (track, *rec)),
             )
             .take(ARTIST_SPACING - 1)
             .map(|(track, rec)| {
@@ -1316,7 +1379,7 @@ impl Queue {
         matches: impl Fn(&Track) -> bool,
     ) -> usize {
         let before = self.history.len();
-        self.history.retain(|(t, _, _)| !matches(t));
+        self.history.retain(|(t, _, _, _)| !matches(t));
         before - self.history.len() + self.remove_order_matching(0, only_recommended, matches)
     }
 
@@ -1344,12 +1407,15 @@ impl Queue {
             .filter(|(t, id)| self.rec.contains(id) && track_key(t) == key)
             .map(|(_, id)| *id)
             .collect();
+        // Added to the playlist: from now on it is one of its tracks.
         for id in &ids {
             self.rec.remove(id);
+            self.own.insert(*id);
         }
         let current = self.cur.as_ref().is_some_and(|c| track_key(c) == key);
         if current && self.cur_rec {
             self.cur_rec = false;
+            self.cur_own = true;
         }
         if !ids.is_empty() || current {
             self.touch();
@@ -1396,6 +1462,7 @@ impl Queue {
         self.cur = None;
         self.cur_idx = None;
         self.cur_rec = false;
+        self.cur_own = false;
         self.touch();
     }
 

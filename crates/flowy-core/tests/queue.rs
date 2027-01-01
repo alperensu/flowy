@@ -769,3 +769,63 @@ fn a_dropped_track_keeps_its_place_when_shuffle_goes_off() {
         }
     }
 }
+
+#[test]
+fn only_the_sources_own_entries_count_for_it_however_they_are_moved() {
+    let mut q = Queue::new();
+    let tracks = (0..4).map(|i| track(&format!("t{i}"))).collect();
+    q.set_context(tracks, 0, QueueSource::Album("al".into()));
+    q.add_last(track("m1"));
+    assert_eq!(q.from_source_flags(), (true, vec![false, true, true, true]));
+    // Sıraya eklenen, albümün şarkılarının arasına taşınsa da albümün sayılmaz.
+    q.move_upcoming(0, 2);
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2", "m1", "t3"]);
+    assert_eq!(q.from_source_flags().1, [true, true, false, true]);
+    q.add_at(3, vec![track("x")]);
+    assert_eq!(q.from_source_flags().1, [true, true, false, false, true]);
+    // Albümün şarkısı elle eklenen bölüme taşınsa da albümündür.
+    q.move_upcoming(1, 0);
+    assert_eq!(q.from_source_flags().1[..2], [true, true]);
+    while q.current().unwrap().id != "m1" {
+        q.next().expect("sırada");
+    }
+    assert!(!q.current_from_source());
+    q.prev().expect("geri");
+    assert!(q.current_from_source());
+    let at = ids(&q.upcoming())
+        .iter()
+        .position(|i| i == "m1")
+        .expect("geri alınca sırada");
+    assert!(!q.from_source_flags().1[at]);
+}
+
+#[test]
+fn restored_source_marks_need_one_per_entry() {
+    let mut q = Queue::new();
+    let tracks = (0..3).map(|i| track(&format!("t{i}"))).collect();
+    q.set_context(tracks, 0, QueueSource::Album("al".into()));
+    q.restore_from_source(&[false, true, false]);
+    assert_eq!(q.from_source_flags(), (false, vec![true, false]));
+    // Eski kayıt: hangisinin elle eklendiği bilinmiyor, hiçbiri sayılmaz.
+    q.restore_from_source(&[]);
+    assert_eq!(q.from_source_flags(), (false, vec![false, false]));
+}
+
+#[test]
+fn smart_and_device_lists_are_not_played_sources() {
+    for id in [
+        "smart:x",
+        "automatic:y",
+        "lan:z",
+        "local:abc",
+        "liked",
+        "yerel-muzik",
+        "",
+    ] {
+        assert_eq!(QueueSource::Playlist(id.into()).played_key(), None, "{id}");
+    }
+    assert_eq!(
+        QueueSource::Playlist("local:7".into()).played_key(),
+        Some(("local", "7".into()))
+    );
+}
