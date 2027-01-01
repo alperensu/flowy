@@ -245,16 +245,29 @@ export component TelUst inherits HorizontalLayout {
     padding-right: 7px;
     spacing: 12px;
     VerticalLayout { alignment: center; horizontal-stretch: 0; Profil { } }
-    Text {
+    // Dar ekranda ve büyük yazıda ad kesilmez, sığana kadar küçülür.
+    Rectangle {
         horizontal-stretch: 1;
         min-width: 0px;
-        text: root.text;
-        font-family: Theme.font-display;
-        font-size: Flowfy.yazi(24px);
-        font-weight: 700;
-        color: Theme.text;
-        vertical-alignment: center;
-        overflow: elide;
+        olcu := Text {
+            visible: false;
+            text: root.text;
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(24px);
+            font-weight: 700;
+        }
+        Text {
+            x: 0;
+            width: parent.width;
+            height: parent.height;
+            text: root.text;
+            font-family: Theme.font-display;
+            font-size: olcu.font-size * clamp((parent.width - 1px) / max(1px, olcu.preferred-width), 0.6, 1);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
     }
     @children
 }

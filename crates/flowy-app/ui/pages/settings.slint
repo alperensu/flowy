@@ -757,7 +757,19 @@ export component SettingsPage inherits Rectangle {
         fl.content-y = root.phone-section == -1 ? root.list-y : 0px;
     }
     // Hedef yoksa liste açılır. Sayfa zaten açıkken gelen hedef de burada işlenir.
+    // Masaüstünde sayfa hedef bölüme kayar: yoksa Hesap ve Performans ekranı doldurur, bölüm görünmez.
+    property <bool> to-target;
+    Timer {
+        interval: 16ms;
+        running: root.to-target;
+        triggered => {
+            root.to-target = false;
+            let field = content.absolute-position.y - col.absolute-position.y - Theme.sp-16 - 40px;
+            fl.content-y = -max(0px, min(field - Theme.sp-16, col.preferred-height - fl.height));
+        }
+    }
     function take-target() {
+        if !Phone.active && SettingsState.phone-target != -1 { root.to-target = true; }
         SettingsState.phone-section = Phone.active ? SettingsState.phone-target : -1;
         SettingsState.phone-target = -1;
     }

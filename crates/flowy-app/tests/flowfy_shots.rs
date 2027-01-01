@@ -1015,6 +1015,14 @@ fn davranis(s: &Sahne) {
             s.cek(&format!("masa-atlama-{tema}"), 1280, 800);
             assert!(!ayar.get_searching() && ayar.get_query().is_empty());
             assert_eq!((ayar.get_category(), ayar.get_phone_target()), (3, -1));
+            // Bölümün ilk satırı görünür: arama kutusu sayfanın üstündedir.
+            let kutu = ElementQuery::from_root(&s.ui)
+                .match_descendants()
+                .match_accessible_label("Ayar ara")
+                .find_first()
+                .expect("ayar arama kutusu");
+            let y = kutu.absolute_position().y;
+            assert!((0.0..500.0).contains(&y), "{tema}: bölüm görünmüyor, {y}");
         }
     }
     s.sayfa(Page::Home);
