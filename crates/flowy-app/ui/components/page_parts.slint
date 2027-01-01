@@ -807,7 +807,40 @@ export component CardGrid inherits AutoFlickable {
 }
 
 // Şarkı tablosu başlığı.
+// Sütun adı: sıralanabilir listede tıklayınca o sütuna göre sıralar, yeniden tıklayınca yön döner.
+// Klavye yolu sayfanın sıralama çipleri ve düğmesidir.
+component ColumnHead inherits Rectangle {
+    in property <bool> sortable;
+    in property <int> field;
+    in property <string> text;
+    in property <TextHorizontalAlignment> align: left;
+    property <bool> current: root.sortable && DetailState.sort-field == root.field;
+    accessible-role: button;
+    accessible-enabled: root.sortable;
+    accessible-label: root.text + (!root.current ? "" : DetailState.sort-descending ? " ↓" : " ↑");
+    accessible-action-default => { root.choose(); }
+    function choose() {
+        if root.sortable { DetailState.change-sort(root.field, root.current && !DetailState.sort-descending); }
+    }
+    Text {
+        width: 100%;
+        height: 100%;
+        text: root.text + (!root.current ? "" : DetailState.sort-descending ? " ↓" : " ↑");
+        horizontal-alignment: root.align;
+        vertical-alignment: center;
+        font-size: Theme.fs-12;
+        color: root.current || (root.sortable && hit.has-hover) ? Theme.text : Theme.text-3;
+        overflow: elide;
+    }
+    hit := TouchArea {
+        enabled: root.sortable;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.choose(); }
+    }
+}
+
 export component TableHeader inherits Rectangle {
+    in property <bool> sortable;
     in property <bool> show-album: true;
     in property <bool> show-number: true;
     in property <bool> show-art: true;
@@ -819,26 +852,24 @@ export component TableHeader inherits Rectangle {
         padding-left: Theme.sp-8;
         padding-right: Theme.sp-12;
         spacing: Theme.sp-12;
-        Text {
+        ColumnHead {
             width: 28px;
             text: root.show-number ? "#" : "";
-            font-size: Theme.fs-12;
-            color: Theme.text-3;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+            sortable: root.sortable && root.show-number;
+            field: 0;
+            align: center;
         }
         if root.show-art: Rectangle { width: 36px; }
         Rectangle {
             horizontal-stretch: 4;
             min-width: 0px;
             preferred-width: 0px;
-            Text {
+            ColumnHead {
                 width: 100%;
-                horizontal-alignment: left;
+                height: 100%;
                 text: @tr("Başlık");
-                font-size: Theme.fs-12;
-                color: Theme.text-3;
-                vertical-alignment: center;
+                sortable: root.sortable;
+                field: 1;
             }
         }
         if root.show-album && !Phone.active: Rectangle {
@@ -846,13 +877,12 @@ export component TableHeader inherits Rectangle {
             min-width: 0px;
             max-width: 320px;
             preferred-width: 0px;
-            Text {
+            ColumnHead {
                 width: 100%;
-                horizontal-alignment: left;
+                height: 100%;
                 text: @tr("Albüm");
-                font-size: Theme.fs-12;
-                color: Theme.text-3;
-                vertical-alignment: center;
+                sortable: root.sortable;
+                field: 3;
             }
         }
         if root.show-plays: Text {
@@ -866,14 +896,33 @@ export component TableHeader inherits Rectangle {
         // İndirme simgesi yuvası (satırla aynı genişlik).
         Rectangle { width: 16px; }
         Rectangle { width: 32px; }
-        Rectangle {
+        clock := Rectangle {
             width: 44px;
+            property <bool> current: root.sortable && DetailState.sort-field == 4;
+            accessible-role: button;
+            accessible-enabled: root.sortable;
+            accessible-label: @tr("Süre") + (!clock.current ? "" : DetailState.sort-descending ? " ↓" : " ↑");
+            accessible-action-default => { if root.sortable { DetailState.change-sort(4, clock.current && !DetailState.sort-descending); } }
             Image {
                 x: parent.width - self.width;
                 source: @image-url("../icons/clock-3.svg");
                 width: 14px;
                 height: 14px;
-                colorize: Theme.text-3;
+                colorize: clock.current ? Theme.text : Theme.text-3;
+            }
+            if clock.current: Text {
+                x: parent.width - 28px;
+                width: 12px;
+                height: 100%;
+                text: DetailState.sort-descending ? "↓" : "↑";
+                font-size: Theme.fs-12;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            TouchArea {
+                enabled: root.sortable;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { DetailState.change-sort(4, clock.current && !DetailState.sort-descending); }
             }
         }
         Rectangle { width: 32px; }

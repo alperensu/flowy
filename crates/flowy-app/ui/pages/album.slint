@@ -592,6 +592,10 @@ export component TrackListPage inherits Rectangle {
     property <bool> narrow: root.width - root.bilgi-w < 760px;
     property <bool> compact: root.height < 600px || root.width < 700px;
     property <length> scroll-offset;
+    // Sütun adlarından sıralanabilen liste (bilgisayar).
+    property <bool> columns: !Phone.active && PhoneList.can-sort;
+    // Sütun başlığının kaydırılmamış yeri (sayfaya göre); ölçülene kadar yapışmaz.
+    property <length> header-at: 100000px;
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
         if Theme.kind == 0 && !Phone.active { PhoneList.pick(root.width - 48px, 240px); }
@@ -732,7 +736,11 @@ export component TrackListPage inherits Rectangle {
                 text <=> DetailState.filter-query;
                 init => { self.focus-input(); }
             }
-            if i == 0 && Theme.kind != 0: TableHeader {
+            if i == 0 && (Theme.kind != 0 || root.columns): TableHeader {
+                sortable: root.columns;
+                // Başlık yukarı kayınca yerine yapışan kopyası çıkar.
+                property <length> at: self.absolute-position.y - root.absolute-position.y - root.scroll-offset;
+                changed at => { root.header-at = self.at; }
                 show-plays: !root.narrow && DetailState.has-plays;
                 show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
                 show-art: Theme.kind != 3 && DetailState.kind != "album";
@@ -770,6 +778,23 @@ export component TrackListPage inherits Rectangle {
                 clicked => { DetailState.play-all(); }
             }
             Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
+        }
+    }
+    // Yapışan sütun başlığı: yapışan oynatma şeridi varsa onun altında.
+    property <bool> bar: !root.sutun && !DetailState.filter-open && root.scroll-offset < -(root.play-threshold + 64px);
+    property <length> stick: (root.sutun ? 20px : 0px) + (root.bar ? 64px : 0px);
+    if root.columns && DetailState.status == 1 && DetailState.tracks.length > 0 && root.header-at + root.scroll-offset < root.stick: Rectangle {
+        x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
+        y: root.stick;
+        width: root.width - self.x - (root.sinema ? 0px : self.x);
+        height: 32px;
+        background: Theme.popup;
+        TouchArea { }
+        TableHeader {
+            sortable: true;
+            show-plays: !root.narrow && DetailState.has-plays;
+            show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
+            show-art: Theme.kind != 3 && DetailState.kind != "album";
         }
     }
 }

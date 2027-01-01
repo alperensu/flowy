@@ -6584,7 +6584,7 @@ msgstr "歌詞を表示"
 msgid "Sürdür"
 msgstr "再開"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Süre"
 msgstr "長さ"
 

@@ -6603,7 +6603,7 @@ msgstr "Afficher les paroles"
 msgid "Sürdür"
 msgstr "Reprendre"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Süre"
 msgstr "Durée"
 
