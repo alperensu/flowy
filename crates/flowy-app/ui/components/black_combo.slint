@@ -1,0 +1,121 @@
+import { Theme, Motion } from "../theme.slint";
+import { KeyFocus } from "focus.slint";
+import { AutoScrollView } from "autoscroll.slint";
+
+// Simsiyah'ın açılır listesi. Hazır `ComboBox` gri yüzey çizer ve rengi değiştirilemez; burada kutu ve
+// liste siyahtır, kenarı çizgidir. Davranış aynıdır: tıkla ya da Enter aç, oklar seçer, Esc kapatır.
+export component BlackCombo inherits Rectangle {
+    in property <string> label;
+    in property <[string]> model;
+    in-out property <int> current-index;
+    callback selected();
+    property <length> item-h: 36px;
+    property <int> shown: min(6, root.model.length);
+
+    function pick(i: int) {
+        if i >= 0 && i < root.model.length && i != root.current-index {
+            root.current-index = i;
+            root.selected();
+        }
+    }
+
+    min-width: 160px;
+    height: 34px;
+    border-radius: Theme.button-radius(self.height);
+    border-width: 1px;
+    border-color: Theme.button-edge;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : transparent;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: value.text;
+    accessible-expandable: true;
+    accessible-action-expand => { popup.show(); }
+    accessible-action-default => { popup.show(); }
+
+    value := Text {
+        x: 12px;
+        width: parent.width - 40px;
+        text: root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
+        font-size: Theme.fs-13;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Image {
+        x: parent.width - self.width - 12px;
+        width: 14px;
+        height: 14px;
+        source: @image-url("../icons/chevron-down.svg");
+        colorize: Theme.text-2;
+        accessible-role: none;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { popup.show(); }
+    }
+    KeyFocus {
+        radius: Theme.button-radius(root.height);
+        arrows: true;
+        activate => { popup.show(); }
+        step(d) => { root.pick(root.current-index + d); }
+    }
+
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.shown * root.item-h + 10px;
+        close-policy: close-on-click-outside;
+        forward-focus: keys;
+        keys := FocusScope {
+            key-pressed(e) => {
+                if e.text == Key.UpArrow { root.pick(root.current-index - 1); return accept; }
+                if e.text == Key.DownArrow { root.pick(root.current-index + 1); return accept; }
+                if e.text == Key.Return || e.text == Key.Escape { popup.close(); return accept; }
+                reject
+            }
+            Rectangle {
+                background: Theme.popup;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+                border-radius: Theme.r-card;
+                AutoScrollView {
+                    x: 5px;
+                    y: 5px;
+                    width: parent.width - 10px;
+                    height: parent.height - 10px;
+                    zone-modal: true;
+                    content-width: self.visible-width;
+                    content-height: root.model.length * root.item-h;
+                    content-y: -max(0, root.current-index - root.shown + 1) * root.item-h;
+                    for item[i] in root.model: Rectangle {
+                        y: i * root.item-h;
+                        height: root.item-h;
+                        border-radius: Theme.r-row;
+                        background: item-ta.pressed ? Theme.pressed : item-ta.has-hover ? Theme.hover : transparent;
+                        accessible-role: list-item;
+                        accessible-label: item;
+                        accessible-item-selected: i == root.current-index;
+                        accessible-action-default => { root.pick(i); popup.close(); }
+                        Text {
+                            x: 10px;
+                            width: parent.width - 28px;
+                            text: item;
+                            font-size: Theme.fs-13;
+                            font-weight: i == root.current-index ? Theme.w-strong : Theme.w-text;
+                            color: i == root.current-index ? Theme.accent-label : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            accessible-role: none;
+                        }
+                        item-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.pick(i); popup.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -521,14 +521,15 @@ const ENSURED_TABLES: &[&str] = &[
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;",
     // Per-song start/end trim; validated against the real duration by the player.
-    "CREATE TABLE IF NOT EXISTS track_trim (
+    // `recording`: the chosen other recording it was set for (empty: the song's own).
+    "CREATE TABLE IF NOT EXISTS song_trim (
         provider TEXT NOT NULL,
         id TEXT NOT NULL,
+        recording TEXT NOT NULL,
         start_ms INTEGER NOT NULL,
         end_ms INTEGER,
         updated_at INTEGER NOT NULL,
-        recording TEXT NOT NULL DEFAULT '',
-        PRIMARY KEY (provider, id)
+        PRIMARY KEY (provider, id, recording)
     ) WITHOUT ROWID;",
     // Playlists whose listens must not shape the taste profile.
     "CREATE TABLE IF NOT EXISTS playlist_taste_off (
@@ -1528,19 +1529,19 @@ mod tests {
         {
             let mut conn = open();
             migrate(&mut conn).unwrap();
-            conn.execute_batch("DROP TABLE track_trim;").unwrap();
+            conn.execute_batch("DROP TABLE song_trim;").unwrap();
         }
         let mut conn = open();
         migrate(&mut conn).unwrap();
         conn.execute(
-            "INSERT INTO track_trim VALUES ('p', 'a', 1, NULL, 1, '')",
+            "INSERT INTO song_trim VALUES ('p', 'a', '', 1, NULL, 1)",
             [],
         )
         .unwrap();
         migrate(&mut conn).unwrap();
         let (rows, version): (i64, usize) = conn
             .query_row(
-                "SELECT (SELECT COUNT(*) FROM track_trim),
+                "SELECT (SELECT COUNT(*) FROM song_trim),
                         (SELECT user_version FROM pragma_user_version)",
                 [],
                 |r| Ok((r.get(0)?, r.get(1)?)),

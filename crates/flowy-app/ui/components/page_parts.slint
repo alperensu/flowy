@@ -1,8 +1,10 @@
+import { CoverLine } from "cover_line.slint";
 import { AutoFlickable } from "autoscroll.slint";
 import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
 import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
+import { Flowfy, SutunAdlari, Cip as FlowfyCip } from "../themes/flowfy/parcalar.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
@@ -89,9 +91,9 @@ export component ActionButton inherits Rectangle {
     height: 36px;
     min-width: row.preferred-width;
     border-radius: Theme.button-radius(self.height);
-    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.inverse-hover : Theme.text) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare ? transparent : Theme.text.with-alpha(0.039)));
-    border-width: root.primary || Theme.kind == 0 ? 0px : Theme.border-w;
-    border-color: Theme.glass-border;
+    background: !root.enabled ? (root.bare ? transparent : Theme.text.with-alpha(0.031)) : root.primary ? (Theme.kind == 0 && root.active ? Theme.accent : ta.has-hover ? Theme.primary-hover : Theme.primary-fill) : (ta.pressed ? Theme.pressed : (ta.has-hover ? Theme.hover : root.bare || Theme.siyah ? transparent : Theme.text.with-alpha(0.039)));
+    border-width: root.primary || (Theme.siyah ? root.bare : Theme.kind == 0) ? 0px : Theme.border-w;
+    border-color: Theme.siyah ? Theme.button-edge : Theme.glass-border;
     opacity: root.enabled ? 1 : 0.5;
     animate background, opacity { duration: Motion.fast; easing: Motion.ease; }
     transform-scale: ta.pressed && root.enabled ? 0.96 : 1.0;
@@ -115,7 +117,7 @@ export component ActionButton inherits Rectangle {
                 source: root.icon;
                 width: 18px;
                 height: 18px;
-                colorize: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : (root.active && Theme.kind != 0 ? Theme.accent-label : Theme.text);
+                colorize: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.primary-text) : (root.active && Theme.kind != 0 ? Theme.accent-label : Theme.text);
                 opacity: root.ring < 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate colorize, opacity { duration: Motion.fast; easing: Motion.ease; }
@@ -123,7 +125,7 @@ export component ActionButton inherits Rectangle {
             ProgressRing {
                 progress: max(0, root.ring);
                 indeterminate: root.ring >= 0 && root.ring <= 0.001;
-                tint: root.primary ? Theme.bg : Theme.accent-label;
+                tint: root.primary ? Theme.primary-text : Theme.accent-label;
                 opacity: root.ring >= 0 ? 1 : 0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -133,7 +135,7 @@ export component ActionButton inherits Rectangle {
             text: root.text;
             font-size: Theme.fs-13;
             font-weight: Theme.w-strong;
-            color: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.bg) : Theme.text;
+            color: root.primary ? (Theme.kind == 0 && root.active ? Theme.on-accent : Theme.primary-text) : Theme.text;
             animate color { duration: Motion.fast; easing: Motion.ease; }
             vertical-alignment: center;
             overflow: elide;
@@ -177,7 +179,9 @@ export component Chip inherits Rectangle {
     height: 32px;
     min-width: label.preferred-width + 28px;
     border-radius: Theme.chip-radius(self.height);
-    background: root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+    background: Theme.siyah ? (ta.has-hover && !root.selected ? Theme.hover : transparent) : root.selected ? (root.glide > 0 ? transparent : Theme.text) : (ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+    border-width: Theme.siyah ? 1px : 0px;
+    border-color: root.selected ? Theme.text : Theme.separator;
     animate background { duration: Phone.active && !(root.liquid && (root.selected || root.glide > 0)) ? Motion.fast : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.text;
@@ -191,7 +195,7 @@ export component Chip inherits Rectangle {
         overflow: elide;
         font-size: Theme.fs-13;
         font-weight: root.selected ? Theme.w-strong : Theme.w-text;
-        color: root.selected && root.glide == 0 ? Theme.bg : Theme.text;
+        color: root.selected && root.glide == 0 && !Theme.siyah ? Theme.bg : Theme.text;
         animate color { duration: root.liquid ? Motion.instant : Motion.fast; easing: Motion.ease; }
     }
     Rectangle {
@@ -212,7 +216,7 @@ export component Chip inherits Rectangle {
             overflow: elide;
             font-size: Theme.fs-13;
             font-weight: root.selected ? Theme.w-strong : Theme.w-text;
-            color: Theme.bg;
+            color: Theme.siyah ? Theme.text : Theme.bg;
             accessible-role: none;
         }
     }
@@ -241,10 +245,37 @@ export component EmptyState inherits VerticalLayout {
     in property <bool> top: false;
     callback act;
 
-    alignment: root.top ? start : center;
-    padding-top: root.top ? 96px : Theme.sp-32;
+    // Flowfy: sayfanın üstünde #1f1f1f kart; başlık, bir cümle, beyaz düğme.
+    property <bool> kart: Theme.kind == 7;
+    alignment: root.top || root.kart ? start : center;
+    padding-top: root.kart ? (Phone.active ? 16px : 12px) : root.top ? 96px : Theme.sp-32;
     spacing: Theme.sp-12;
-    padding: Theme.sp-32;
+    padding: root.kart ? (Phone.active ? 16px : 12px) : Theme.sp-32;
+
+    if root.kart: Rectangle {
+        height: kart-ic.preferred-height;
+        border-radius: Theme.r-panel;
+        background: Flowfy.el;
+        kart-ic := VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            Text { text: root.title; font-family: Theme.font-display; font-size: Flowfy.yazi(Phone.active ? 22px : 24px); font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            if root.body != "": Text { text: root.body; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+            if root.action != "": HorizontalLayout {
+                padding-top: 12px;
+                alignment: start;
+                FlowfyCip {
+                    text: root.action;
+                    kalin: true;
+                    secilir: false;
+                    sol: 16px;
+                    zemin: #ffffff;
+                    murekkep: #000000;
+                    clicked => { root.act(); }
+                }
+            }
+        }
+    }
 
     // Girişte simge büyüyerek, metinler sırayla belirir (hareket kapalıyken anında).
     property <bool> shown: Motion.level == 0;
@@ -253,11 +284,11 @@ export component EmptyState inherits VerticalLayout {
     init => { root.shown = true; }
     Timer {
         interval: 6s;
-        running: root.breathing;
+        running: root.breathing && !root.kart;
         triggered => { root.breathing = false; }
     }
 
-    HorizontalLayout {
+    if !root.kart: HorizontalLayout {
         alignment: center;
         Rectangle {
             width: 56px;
@@ -288,7 +319,7 @@ export component EmptyState inherits VerticalLayout {
             }
         }
     }
-    Text {
+    if !root.kart: Text {
         text: root.title;
         font-family: Theme.font-display;
         font-size: Theme.fs-20;
@@ -299,7 +330,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 3; duration: Motion.base; easing: Motion.enter; }
     }
-    if root.body != "": Text {
+    if !root.kart && root.body != "": Text {
         text: root.body;
         font-size: Theme.fs-13;
         color: Theme.text-2;
@@ -308,7 +339,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 6; duration: Motion.base; easing: Motion.enter; }
     }
-    if root.action != "": HorizontalLayout {
+    if !root.kart && root.action != "": HorizontalLayout {
         alignment: center;
         padding-top: Theme.sp-4;
         PillButton {
@@ -324,12 +355,12 @@ export component EmptyState inherits VerticalLayout {
 export component SkeletonCard inherits Rectangle {
     width: 168px;
     height: self.width + 52px;
-    property <float> phase;
+    property <length> pay: Theme.kind != 7 ? 8px : Phone.active ? 0px : 12px;
 
     Rectangle {
-        x: 8px;
-        y: 8px;
-        width: root.width - 16px;
+        x: root.pay;
+        y: root.pay;
+        width: root.width - 2 * root.pay;
         height: self.width;
         border-radius: Theme.r-cover-s;
         background: Theme.text.with-alpha(0.051);
@@ -341,17 +372,17 @@ export component SkeletonCard inherits Rectangle {
         }
     }
     Rectangle {
-        x: 8px;
-        y: root.width + 2px;
-        width: (root.width - 16px) * 0.8;
+        x: root.pay;
+        y: root.width - root.pay + 10px;
+        width: (root.width - 2 * root.pay) * 0.8;
         height: 10px;
         border-radius: Theme.corner(5px);
         background: Theme.text.with-alpha(0.051);
     }
     Rectangle {
-        x: 8px;
-        y: root.width + 20px;
-        width: (root.width - 16px) * 0.5;
+        x: root.pay;
+        y: root.width - root.pay + 28px;
+        width: (root.width - 2 * root.pay) * 0.5;
         height: 10px;
         border-radius: Theme.corner(5px);
         background: Theme.text.with-alpha(0.031);
@@ -563,6 +594,7 @@ export component ArtCard inherits Card {
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
     smart-id: root.item.kind == "smart" ? root.item.id : "";
+    pinned: root.item.pinned;
     play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist" || root.item.kind == "automatic"));
     playing: AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
     if Phone.active && root.playing: Rectangle {
@@ -596,7 +628,7 @@ export component ArtCard inherits Card {
     changed item => { root.ask(); }
     changed near => { root.ask(); }
     clicked => { Pages.open-card(root.item); }
-    context(x, y) => { Pages.card-menu(root.item, x, y); }
+    context(x, y) => { MenuState.next-art = root.item.art; Pages.card-menu(root.item, x, y); }
     // Albüm, liste ve şarkı kartları bir listeye, kuyruğa ya da çalar çubuğuna sürüklenir.
     press => {
         if root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local" || root.item.kind == "automatic"
@@ -613,10 +645,20 @@ export component ShelfView inherits VerticalLayout {
     // Kapağın üstünde duran ‹ › düğmeleri; dokunmayla kayan yerde kapatılabilir.
     in property <bool> arrows: true;
     in property <bool> plain;
+    // Flowfy: kart genişliği (telefonda rafa göre 148 ya da 108), kartların panel kenarına kadar
+    // kayabilmesi için içerideki pay ve başlığın sağındaki "Tümünü göster".
+    property <bool> duz: Theme.kind == 7;
+    in property <length> kart: Phone.active ? 148px : 208px;
+    in property <length> kenar: 0px;
+    in property <string> eylem;
+    callback eylem-secildi;
+    property <length> baslik-pay: !root.duz ? 0px : Phone.active ? root.kenar : root.kenar + 12px;
+    // Üstünde durulan kart: Flowfy'da kaydırma okları yalnız raf üstündeyken görünür.
+    property <int> sicak: -1;
     property <int> selected;
     property <int> columns: clamp(floor((root.width + 20px) / 160px), 2, 9);
-    property <length> gap: !root.plain ? 8px : Phone.active ? 16px : 20px;
-    property <length> tile: !root.plain ? 168px : Phone.active ? clamp((root.width - 48px) / 2, 140px, 180px) : (root.width + root.gap) / root.columns - root.gap;
+    property <length> gap: root.duz ? (Phone.active ? 14px : 0px) : !root.plain ? 8px : Phone.active ? 16px : 20px;
+    property <length> tile: root.duz ? root.kart : !root.plain ? 168px : Phone.active ? clamp((root.width - 48px) / 2, 140px, 180px) : (root.width + root.gap) / root.columns - root.gap;
     property <length> stride: root.tile + root.gap;
     changed items => { root.selected = 0; }
     function step(d: int) {
@@ -624,11 +666,34 @@ export component ShelfView inherits VerticalLayout {
         let offset = clamp(-shelf.content-x, (root.selected + 1) * root.stride - root.gap - shelf.width, root.selected * root.stride);
         shelf.scroll-to({ x: max(0px, offset), y: 0px }, ScrollBehavior.instant);
     }
-    spacing: Theme.sp-8;
+    spacing: root.duz ? (Phone.active ? 12px : 2px) : Theme.sp-8;
+    padding-bottom: root.duz ? (Phone.active ? 20px : 14px) : 0px;
 
     HorizontalLayout {
+        padding-left: root.baslik-pay;
+        padding-right: root.baslik-pay;
     SectionTitle {
         text: root.title;
+        horizontal-stretch: root.duz ? 1 : 0;
+        font-weight: root.duz ? 700 : Theme.heading-weight(600);
+        font-size: root.duz ? Flowfy.yazi(Phone.active ? 22px : 24px) : Theme.heading-size(Theme.fs-20);
+        vertical-alignment: root.duz ? center : top;
+    }
+    if root.duz && !Phone.active: Rectangle { width: 0px; height: 40px; }
+    if root.duz && root.eylem != "": Rectangle {
+        width: tumu.preferred-width;
+        accessible-role: button;
+        accessible-label: root.eylem + ": " + root.title;
+        accessible-action-default => { root.eylem-secildi(); }
+        tumu := Text {
+            text: root.eylem;
+            font-size: Flowfy.yazi(14px);
+            font-weight: 700;
+            color: tumu-ta.has-hover ? Theme.text : Theme.text-2;
+            vertical-alignment: center;
+        }
+        tumu-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.eylem-secildi(); } }
+        KeyFocus { radius: 4px; activate => { root.eylem-secildi(); } }
     }
     if root.plain && root.arrows && !Phone.active: IconButton {
         icon: @image-url("../icons/chevron-left.svg");
@@ -670,14 +735,19 @@ export component ShelfView inherits VerticalLayout {
         shelf := Flickable {
             width: 100%;
             height: 100%;
-            content-width: max(self.width, root.items.length * root.stride - root.gap);
+            content-width: max(self.width, root.items.length * root.stride - root.gap + 2 * root.kenar);
             interactive: true;
             // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek, dokunma ve ‹ › düğmeleri kaydırır).
             mouse-drag-pan-enabled: false;
             HorizontalLayout {
                 spacing: root.gap;
+                padding-left: root.kenar;
+                padding-right: root.kenar;
                 alignment: start;
                 for it[i] in root.items: ArtCard {
+                    changed hovered => {
+                        if self.hovered { root.sicak = i; } else if root.sicak == i { root.sicak = -1; }
+                    }
                     item: it;
                     width: root.tile;
                     plain: root.plain;
@@ -695,7 +765,7 @@ export component ShelfView inherits VerticalLayout {
             width: 56px;
             height: 100%;
             background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
-            opacity: frame.more-right && !root.plain ? 1 : 0;
+            opacity: frame.more-right && !root.plain && !root.duz ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
@@ -704,27 +774,27 @@ export component ShelfView inherits VerticalLayout {
             width: 32px;
             height: 100%;
             background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
-            opacity: frame.more-left && !root.plain ? 1 : 0;
+            opacity: frame.more-left && !root.plain && !root.duz ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
         if root.arrows && !root.plain: Rectangle {
-            x: 4px;
-            y: 76px;
+            x: root.duz ? root.kenar + 4px : 4px;
+            y: root.duz ? root.tile / 2 - 16px : 76px;
             width: 32px;
             height: 32px;
-            border-radius: Theme.r-panel;
+            border-radius: root.duz ? 16px : Theme.r-panel;
             background: Theme.popup;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            opacity: frame.more-left && !root.plain ? 1 : 0;
+            opacity: frame.more-left && !root.plain && (!root.duz || root.sicak >= 0 || sol-ok.hovered || sol-ok.focused) ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-left ? 1.0 : 0.85) : 1.0;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
-            IconButton {
+            sol-ok := IconButton {
                 icon: @image-url("../icons/chevron-left.svg");
                 icon-size: 18px;
                 enabled: frame.more-left;
@@ -741,20 +811,20 @@ export component ShelfView inherits VerticalLayout {
             }
         }
         if root.arrows && !root.plain: Rectangle {
-            x: parent.width - self.width - 4px;
-            y: 76px;
+            x: parent.width - self.width - (root.duz ? root.kenar + 4px : 4px);
+            y: root.duz ? root.tile / 2 - 16px : 76px;
             width: 32px;
             height: 32px;
-            border-radius: Theme.r-panel;
+            border-radius: root.duz ? 16px : Theme.r-panel;
             background: Theme.popup;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            opacity: frame.more-right && !root.plain ? 1 : 0;
+            opacity: frame.more-right && !root.plain && (!root.duz || root.sicak >= 0 || sag-ok.hovered || sag-ok.focused) ? 1 : 0;
             visible: self.opacity > 0.01;
             transform-scale: Animations.jelly ? (frame.more-right ? 1.0 : 0.85) : 1.0;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
-            IconButton {
+            sag-ok := IconButton {
                 // Döndürülmüş sol ok değil: yazılım çizicisi dönüşümü uygulamaz, ok ters bakardı.
                 icon: @image-url("../icons/chevron-right.svg");
                 icon-size: 18px;
@@ -779,16 +849,19 @@ export component CardGrid inherits AutoFlickable {
     // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek ve dokunma kaydırır).
     mouse-drag-pan-enabled: false;
     in property <bool> dense: false;
-    property <length> min-cell: root.dense ? 128px : 188px;
-    property <int> cols: Phone.active ? max(1, floor((self.width + 8px) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + 8px) / root.min-cell), 2, 9);
-    property <length> cell-w: Phone.active && !root.dense ? 176px : (self.width + 8px) / root.cols;
-    property <length> cell-h: root.cell-w + 52px;
+    // Flowfy: kartlar arasında 5 px vardır, kalan boşluk kartın kendi payından gelir.
+    property <bool> duz: Theme.kind == 7;
+    property <length> ara: !root.duz ? 8px : Phone.active ? 14px : 5px;
+    property <length> min-cell: root.dense ? 128px : root.duz ? 196px : 188px;
+    property <int> cols: Phone.active ? max(root.duz ? 2 : 1, floor((self.width + root.ara) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + root.ara) / root.min-cell), 2, 9);
+    property <length> cell-w: Phone.active && !root.dense && !root.duz ? 176px : (self.width + root.ara) / root.cols;
+    property <length> cell-h: root.cell-w + 52px - (root.duz && !Phone.active ? root.ara : 0px);
     content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
 
     for it[i] in root.items: ArtCard {
         x: mod(i, root.cols) * root.cell-w;
         y: floor(i / root.cols) * root.cell-h;
-        width: root.cell-w - 8px;
+        width: root.cell-w - root.ara;
         item: it;
         order: i;
         near: self.y + root.content-y < 2 * root.height
@@ -802,10 +875,19 @@ export component TableHeader inherits Rectangle {
     in property <bool> show-number: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
-    height: Phone.active ? 0px : 32px;
+    in property <bool> show-added: false;
+    property <bool> duz: Theme.kind == 7;
+    height: Phone.active ? 0px : root.duz ? Flowfy.boy(36px) : 32px;
     visible: !Phone.active;
 
+    if root.duz: SutunAdlari {
+        numara: root.show-number;
+        album: root.show-album;
+        eklenme: root.show-added;
+        dinlenme: root.show-plays;
+    }
     HorizontalLayout {
+        visible: !root.duz;
         padding-left: Theme.sp-8;
         padding-right: Theme.sp-12;
         spacing: Theme.sp-12;
@@ -933,12 +1015,20 @@ component TrackRowBody inherits Rectangle {
     in property <bool> show-album: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
+    in property <bool> show-added: false;
+    // Flowfy arama özeti: sıra sütunu yok, oynat düğmesi kapağın üstünde belirir.
+    in property <bool> numarasiz: false;
+    // Flowfy: sabit oranlı sütunlar (6/4/3), sağda 88 px'lik işlem alanı; `genis` masaüstü hâli.
+    property <bool> duz: Theme.kind == 7;
+    property <bool> genis: root.duz && !Phone.active;
+    property <length> fr: root.genis ? Flowfy.oran(root.width, root.show-album, root.show-added, root.show-plays) : 0px;
+    property <length> sure-sag: root.hot ? 68px : 88px;
     in property <bool> selectable;
     in property <bool> selected;
-    property <bool> phone-detail: Phone.active && root.list == "detail";
+    property <bool> phone-detail: Phone.active && (root.list == "detail" || root.duz);
     property <bool> playing: Pages.playing-key != "" && Pages.playing-key == root.track.key;
     // Klasik telefon listesi: süre ve ekleme sütunu çizilmez; tek işaret (çalan ya da beğenilen) ve ⋯.
-    property <bool> lean: root.phone-detail && Theme.kind == 0;
+    property <bool> lean: root.phone-detail && (Theme.kind == 0 || root.duz);
     property <bool> wide-klasik: !Phone.active && Theme.kind == 0;
     property <int> focus-tick: Pages.focus-tick;
     changed focus-tick => { root.take-focus(); }
@@ -1034,6 +1124,7 @@ component TrackRowBody inherits Rectangle {
             root.lp-armed = false;
             root.lp-fired = true;
             MenuState.keyboard = false;
+            MenuState.next-art = root.track.art;
             Pages.row-menu(root.list, root.index, root.track.key, root.lp-x, root.lp-y);
         }
     }
@@ -1089,6 +1180,7 @@ component TrackRowBody inherits Rectangle {
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
+                MenuState.next-art = root.track.art;
                 Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -1101,12 +1193,45 @@ component TrackRowBody inherits Rectangle {
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
-        padding-left: Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
-        padding-right: Phone.active ? Theme.sp-4 : Theme.sp-12;
-        spacing: Phone.active ? Theme.sp-8 : Theme.sp-12;
+        padding-left: root.duz ? (root.numarasiz ? 8px : 16px) : Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
+        padding-right: root.genis ? 16px : Phone.active ? Theme.sp-4 : Theme.sp-12;
+        spacing: root.duz ? 12px : Phone.active ? Theme.sp-8 : Theme.sp-12;
 
         // Numara; üzerine gelince oynat düğmesi; çalan satırda ses dalgası.
-        Rectangle {
+        if root.genis && !root.numarasiz: Rectangle {
+            width: 36px;
+            Text {
+                x: 0px;
+                width: 32px;
+                visible: !root.hot && !root.playing;
+                text: root.track.number;
+                font-size: Flowfy.yazi(16px);
+                color: root.colors.secondary;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            if root.playing && !root.hot: Image {
+                x: 16px;
+                width: 16px;
+                height: 16px;
+                source: @image-url("../icons/audio-lines.svg");
+                colorize: Theme.accent;
+            }
+            IconButton {
+                x: 10px;
+                size: 28px;
+                colors: Flowfy.simge;
+                visible: root.hot;
+                enabled: root.hot;
+                tab-stop: false;
+                icon: root.playing && AppState.now.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+                icon-size: 16px;
+                label: root.playing && AppState.now.playing ? @tr("Duraklat") : root.playing ? @tr("Devam et") : @tr("Çal");
+                changed pressed => { if self.pressed { root.note-press(); } }
+                clicked => { Pages.play-row(root.list, root.index, root.track.key); }
+            }
+        }
+        if !root.duz: Rectangle {
             width: Phone.active ? 0px : 28px;
             visible: !Phone.active;
             Text {
@@ -1145,10 +1270,10 @@ component TrackRowBody inherits Rectangle {
         }
 
         if root.show-art: Rectangle {
-            width: root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
+            width: root.duz ? (Phone.active ? 48px : 40px) : root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
             height: self.width;
             y: (parent.height - self.height) / 2;
-            border-radius: Theme.corner(6px);
+            border-radius: root.duz ? 4px : Theme.corner(6px);
             clip: !Theme.lite;
             background: Theme.text.with-alpha(0.051);
             // Telefon: kapağı olmayan parça (yerel dosya, Cihazlarımdan) gri kare yerine nota simgesi gösterir.
@@ -1168,23 +1293,37 @@ component TrackRowBody inherits Rectangle {
                 opacity: self.source.width > 0 ? 1 : 0;
                 animate opacity { duration: Motion.base; easing: Motion.ease; }
                 // Üzerine gelince kapak hafifçe yakınlaşır (hafif modda görüntü ölçeklenmez).
-                transform-scale: root.hot && !Theme.lite ? 1.08 : 1.0;
+                transform-scale: root.hot && !Theme.lite && !root.duz ? 1.08 : 1.0;
                 animate transform-scale { duration: Motion.base; easing: Motion.spring; }
             }
+            if root.genis && root.numarasiz && root.hot: Rectangle {
+                background: #00000099;
+                IconButton {
+                    size: 40px;
+                    icon-size: 18px;
+                    colors: Flowfy.simge;
+                    tab-stop: false;
+                    icon: root.playing && AppState.now.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+                    label: root.playing && AppState.now.playing ? @tr("Duraklat") : root.playing ? @tr("Devam et") : @tr("Çal");
+                    changed pressed => { if self.pressed { root.note-press(); } }
+                    clicked => { Pages.play-row(root.list, root.index, root.track.key); }
+                }
+            }
+            if Theme.siyah: CoverLine { border-radius: Theme.corner(6px); }
         }
 
         VerticalLayout {
             horizontal-stretch: 4;
-            min-width: 0px;
-            preferred-width: 0px;
+            min-width: root.genis ? max(0px, 6 * root.fr - (root.show-art ? 52px : 0px)) : 0px;
+            preferred-width: self.min-width;
             alignment: center;
             spacing: 2px;
             HorizontalLayout {
                 spacing: Theme.sp-4;
                 Text {
                     text: root.track.title;
-                    font-size: Theme.kind == 3 ? Theme.fs-17 : root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
-                    font-weight: root.lean || root.wide-klasik ? 600 : root.playing ? Theme.w-strong : Theme.w-text;
+                    font-size: root.duz ? Flowfy.yazi(16px) : Theme.kind == 3 ? Theme.fs-17 : root.phone-detail || root.wide-klasik ? Theme.fs-15 : Theme.fs-13;
+                    font-weight: root.duz ? 400 : root.lean || root.wide-klasik ? 600 : root.playing ? Theme.w-strong : Theme.w-text;
                     color: root.playing ? Theme.row-active-text : Theme.kind == 3 ? Theme.screen-text : Theme.text;
                     animate color { duration: Motion.fast; easing: Motion.ease; }
                     overflow: elide;
@@ -1251,6 +1390,7 @@ component TrackRowBody inherits Rectangle {
                             if e.kind == PointerEventKind.down { root.note-press(); }
                             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                                 MenuState.keyboard = false;
+                                MenuState.next-art = root.track.art;
                                 Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
@@ -1267,14 +1407,15 @@ component TrackRowBody inherits Rectangle {
                 }
             }
             ArtistLinks {
-                base-color: root.colors.secondary;
+                base-color: root.genis && root.hot ? Theme.text : root.colors.secondary;
                 hover-color: root.colors.normal;
                 artists: root.track.artists;
                 fallback: root.track.artist;
                 pressed => { root.note-press(); }
-                font-size: root.phone-detail ? Theme.fs-13 : Theme.fs-12;
+                font-size: root.duz ? Flowfy.yazi(14px) : root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
@@ -1283,41 +1424,60 @@ component TrackRowBody inherits Rectangle {
         // Metin kendi genişliğine büzülmesin diye sütun bir kutu: metin sola yaslı kalır.
         if root.show-album: Rectangle {
             horizontal-stretch: 3;
-            min-width: 0px;
-            max-width: 320px;
-            preferred-width: 0px;
+            min-width: root.genis ? 4 * root.fr + 4px : 0px;
+            max-width: root.genis ? 100000px : 320px;
+            preferred-width: self.min-width;
+            property <length> sol: root.genis ? 4px : 0px;
             if root.track.album-id == "" || Phone.active: Text {
-                width: 100%;
+                x: parent.sol;
+                width: parent.width - self.x;
                 text: root.track.album;
-                font-size: Theme.fs-13;
+                font-size: root.duz ? Flowfy.yazi(14px) : Theme.fs-13;
                 color: root.colors.secondary;
                 horizontal-alignment: left;
                 vertical-alignment: center;
                 overflow: elide;
             }
             if root.track.album-id != "" && !Phone.active: AlbumLink {
-                x: 0px;
+                x: parent.sol;
                 y: (parent.height - self.height) / 2;
-                width: min(self.preferred-width, parent.width);
+                width: min(self.preferred-width, parent.width - self.x);
                 height: 20px;
                 id: root.track.album-id;
                 text: root.track.album;
-                font-size: Theme.fs-13;
+                font-size: root.duz ? Flowfy.yazi(14px) : Theme.fs-13;
                 base-color: root.colors.secondary;
                 hover-color: root.colors.normal;
                 vertical-alignment: center;
                 pressed => { root.note-press(); }
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
         }
 
+        if root.genis && root.show-added: Rectangle {
+            horizontal-stretch: 2;
+            min-width: 3 * root.fr + 4px;
+            preferred-width: self.min-width;
+            Text {
+                x: 4px;
+                width: parent.width - self.x;
+                text: root.track.added;
+                font-size: Flowfy.yazi(14px);
+                color: root.colors.secondary;
+                horizontal-alignment: left;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
         if root.show-plays: Text {
-            width: 64px;
+            width: root.genis ? 68px : 64px;
             text: root.track.plays;
-            font-size: Theme.fs-12;
+            font-size: root.genis ? Flowfy.yazi(14px) : Theme.fs-12;
             color: root.colors.secondary;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -1326,7 +1486,7 @@ component TrackRowBody inherits Rectangle {
 
         // İndirme durumu: iniyor (halka), indirildi (onay), duraklatıldı, hata. Yuva her satırda
         // ayrılır (başlıkta da): simge olsa da olmasa da Albüm ve Dinlenme sütunları kaymaz.
-        Rectangle {
+        if !root.genis: Rectangle {
             width: Phone.active ? 0px : 16px;
             visible: !Phone.active;
             accessible-role: none;
@@ -1379,7 +1539,7 @@ component TrackRowBody inherits Rectangle {
             }
         }
 
-        if root.lean && root.playing: VerticalLayout {
+        if root.lean && !root.duz && root.playing: VerticalLayout {
             alignment: center;
             EqBars {
                 tint: Theme.accent;
@@ -1387,8 +1547,8 @@ component TrackRowBody inherits Rectangle {
             }
         }
         heart-slot := Rectangle {
-            width: root.lean ? (root.track.liked && !root.playing ? 32px : 0px) : root.phone-detail ? 48px : 32px;
-            visible: !root.lean || (root.track.liked && !root.playing);
+            width: root.duz ? 0px : root.lean ? (root.track.liked && !root.playing ? 32px : 0px) : root.phone-detail ? 48px : 32px;
+            visible: !root.duz && (!root.lean || (root.track.liked && !root.playing));
             property <bool> popping: false;
             property <float> p: 0;
             transform-scale: Animations.jelly ? 1 + 0.30 * sin(self.p * 180deg) : 1.0;
@@ -1450,7 +1610,7 @@ component TrackRowBody inherits Rectangle {
             }
         }
 
-        if !root.lean: Text {
+        if !root.lean && !root.genis: Text {
             width: Phone.active ? 40px : 44px;
             text: root.track.duration;
             font-size: Theme.fs-12;
@@ -1459,13 +1619,84 @@ component TrackRowBody inherits Rectangle {
             vertical-alignment: center;
         }
 
-        Rectangle {
+        // Flowfy: indirme işareti, beğeni, süre ve ⋯. Üstüne gelinince süre ⋯ için sola çekilir.
+        if root.genis: Rectangle {
+            // Gizli kalp yuvası da bir aralık harcadığından alan 8 px soldan başlar.
+            width: 80px;
+            property <length> kalp-x: root.sure-sag - 8px - 32px - 14px - 16px;
+            if root.track.dl == 1: ProgressRing {
+                x: parent.kalp-x - 20px;
+                y: (parent.height - self.height) / 2;
+                width: 14px;
+                height: 14px;
+                thickness: 1.5px;
+                progress: root.track.dl-progress;
+                indeterminate: root.track.dl-progress <= 0.001;
+                tint: Theme.accent;
+            }
+            if root.track.dl > 1: Image {
+                x: parent.kalp-x - 21px;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 16px;
+                source: root.track.dl == 2 ? @image-url("../icons/asagi-daire.svg") : root.track.dl == 3 ? @image-url("../icons/pause.svg") : @image-url("../icons/circle-alert.svg");
+                colorize: root.track.dl == 2 ? Theme.accent : root.track.dl == 3 ? Theme.text-2 : Theme.danger;
+            }
+            SaveButton {
+                x: parent.kalp-x - 8px;
+                y: (parent.height - self.height) / 2;
+                colors: Flowfy.simge;
+                size: 32px;
+                icon-size: 16px;
+                saved: root.track.liked;
+                visible: root.track.liked || root.hot;
+                enabled: root.track.liked || root.hot;
+                changed pressed => { if self.pressed { root.note-press(); } }
+                clicked => {
+                    if root.track.liked {
+                        PlaylistPicker.open-row(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y);
+                    } else {
+                        AppState.save-toast-key = root.track.key;
+                        AppState.save-toast-art = root.track.art;
+                        Pages.row-like(root.list, root.index, root.track.key);
+                    }
+                }
+            }
+            Text {
+                x: root.sure-sag - 8px - self.width;
+                width: self.preferred-width;
+                text: root.track.duration;
+                font-size: Flowfy.yazi(14px);
+                color: root.colors.secondary;
+                vertical-alignment: center;
+            }
+            IconButton {
+                x: 82px - 8px - 8px;
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                colors: Flowfy.simge;
+                icon: @image-url("../icons/ellipsis.svg");
+                icon-size: 16px;
+                label: @tr("Diğer seçenekler");
+                visible: root.hot;
+                enabled: root.hot;
+                tab-stop: false;
+                changed pressed => { if self.pressed { root.note-press(); } }
+                clicked => {
+                    MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
+                    Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
+                }
+            }
+        }
+
+        if !root.genis: Rectangle {
             width: root.phone-detail ? 48px : 32px;
             IconButton {
                 colors: root.colors;
                 size: root.phone-detail ? 48px : 32px;
                 icon: @image-url("../icons/ellipsis.svg");
-                icon-size: 16px;
+                icon-size: root.duz ? 22px : 16px;
                 label: @tr("Diğer seçenekler");
                 opacity: root.hot || Phone.active ? 1 : 0;
                 visible: self.opacity > 0.01;
@@ -1475,6 +1706,7 @@ component TrackRowBody inherits Rectangle {
                 changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
@@ -1549,6 +1781,7 @@ component TrackRowBody inherits Rectangle {
         menu => {
             root.note-press();
             MenuState.keyboard = true;
+            MenuState.next-art = root.track.art;
             Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
         step(d) => {
@@ -1586,6 +1819,15 @@ component TrackRowBody inherits Rectangle {
             reject
         }
     }
+    // Simsiyah: siyahta satır sınırı boşlukla yetmez, araya 1 px çizgi.
+    if Theme.siyah && root.index == 0: Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.row-line; }
+    if Theme.siyah: Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.row-line;
+    }
 }
 
 // Şarkı satırı (tablolar, arama sonuçları). Sürüklenen satır soluklaşır; sıralanabilir
@@ -1599,6 +1841,8 @@ export component TrackTableRow inherits Rectangle {
     in property <bool> show-album: true;
     in property <bool> show-art: true;
     in property <bool> show-plays: false;
+    in property <bool> show-added: false;
+    in property <bool> numarasiz: false;
     in property <bool> selectable;
     in property <bool> selected;
     in property <bool> reorderable: false;
@@ -1636,6 +1880,8 @@ export component TrackTableRow inherits Rectangle {
             show-album: root.show-album;
             show-art: root.show-art;
             show-plays: root.show-plays;
+            show-added: root.show-added;
+            numarasiz: root.numarasiz;
             selectable: root.selectable;
             selected: root.selected || (!Phone.active && !root.selectable && Pages.multi-list == root.list && root.index < Pages.multi-selected.length && Pages.multi-selected[root.index]);
         }
@@ -1663,8 +1909,22 @@ export component TextField inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     // Metin varken sağda silme düğmesi (arama kutuları).
     in property <bool> clearable;
+    // Temanın kendi kutusu başka ölçü isterse; varsayılanlar ortak ölçülerdir.
+    in property <length> icon-size: 18px;
+    in property <length> icon-x: 16px;
+    in property <length> text-x: root.icon.width > 0 ? 44px : 18px;
+    in property <length> end-pad: root.show-clear ? 44px : 18px;
+    in property <length> yazi-boyu: Theme.fs-15;
+    in property <color> ipucu-renk: Theme.text-3;
+    in property <color> yazi-renk: Theme.text;
+    in property <color> simge-renk: Theme.text-2;
+    // Metin saklı durur, kutu boş görünür (odaklanınca geri gelir).
+    in property <bool> bekler: false;
     callback edited(string);
     callback accepted(string);
+    // Kutuya gelen tuş, metne işlenmeden önce.
+    callback tus(KeyEvent) -> EventResult;
+    tus(e) => { reject }
     property <bool> show-clear: root.clearable && root.text != "";
     // Kullanıcının kutuda bıraktığı son metin: farklıysa metin dışarıdan değişmiştir.
     property <string> typed;
@@ -1702,9 +1962,9 @@ export component TextField inherits Rectangle {
 
     height: 44px;
     border-radius: Theme.corner(22px);
-    background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+    background: Theme.siyah ? transparent : input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
     border-width: Theme.border-w;
-    border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
+    border-color: Theme.siyah ? (input.has-focus ? Theme.text : Theme.button-edge) : input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     // Simgeye ve kenar boşluğuna basmak da kutuyu açar.
@@ -1714,30 +1974,30 @@ export component TextField inherits Rectangle {
     }
 
     if root.icon.width > 0: Image {
-        x: 16px;
+        x: root.icon-x;
         source: root.icon;
-        width: 18px;
-        height: 18px;
-        colorize: Theme.text-2;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: root.simge-renk;
     }
 
     Text {
         x: view.x;
         width: view.width;
         text: root.placeholder;
-        font-size: Theme.fs-15;
-        color: Theme.text-3;
+        font-size: root.yazi-boyu;
+        color: root.ipucu-renk;
         // Telefon klavyesinin henüz işlenmemiş harfleri de metindir.
-        visible: input.text == "" && input.preedit-text == "";
+        visible: root.bekler || (input.text == "" && input.preedit-text == "");
         vertical-alignment: center;
         overflow: elide;
     }
 
     // Kutudan uzun metin imleci izleyerek kayar, taşan kısım kırpılır.
     view := Rectangle {
-        x: root.icon.width > 0 ? 44px : 18px;
+        x: root.text-x;
         // En az 1px: tümüyle kırpılan kutu odak alamaz (açılırken genişleyen süzgeçler).
-        width: max(1px, root.width - self.x - (root.show-clear ? 44px : 18px));
+        width: max(1px, root.width - self.x - root.end-pad);
         height: 100%;
         clip: true;
         // Telefonda boş kutuda imleç tutamacı gösterilmez (altındaki yazının üstüne biner): Slint
@@ -1762,10 +2022,11 @@ export component TextField inherits Rectangle {
                             self.scroll = self.x;
                         }
                     }
-                    font-size: Theme.fs-15;
-                    color: Theme.text;
+                    font-size: root.yazi-boyu;
+                    color: root.bekler ? transparent : root.yazi-renk;
+                    key-pressed(e) => { root.tus(e) }
                     selection-background-color: Theme.accent.with-alpha(0.40);
-                    selection-foreground-color: Theme.text;
+                    selection-foreground-color: root.yazi-renk;
                     vertical-alignment: center;
                     single-line: true;
                     accessible-role: AccessibleRole.text-input;
@@ -1794,7 +2055,7 @@ export component TextField inherits Rectangle {
             source: @image-url("../icons/x.svg");
             width: 18px;
             height: 18px;
-            colorize: clear-ta.has-hover ? Theme.text : Theme.text-2;
+            colorize: clear-ta.has-hover ? root.yazi-renk : root.simge-renk;
         }
     }
 }

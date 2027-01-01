@@ -246,7 +246,7 @@ fn restore(ui: &AppWindow, choices: &Choices) {
     let s = ui.global::<SettingsState>();
     let state = ui.global::<SetupState>();
     select_language(ui, choices.language);
-    if ui.global::<Theme>().get_kind() != choices.theme {
+    if ui.global::<Theme>().get_chosen() != choices.theme {
         s.invoke_select_theme(choices.theme);
     }
     if s.get_theme_mode() != choices.mode {
@@ -286,7 +286,7 @@ fn from_settings(ui: &AppWindow, store: &Store) -> Choices {
     let s = ui.global::<SettingsState>();
     Choices {
         language: s.get_language(),
-        theme: ui.global::<Theme>().get_kind(),
+        theme: ui.global::<Theme>().get_chosen(),
         mode: s.get_theme_mode(),
         accent: s.get_accent(),
         preset: s.get_preset(),

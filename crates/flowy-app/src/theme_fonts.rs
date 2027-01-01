@@ -1,4 +1,4 @@
-//! Bitmiş temaların (Plakçı, Sinema, Hi-Fi) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
+//! Bitmiş temaların (Plakçı, Sinema, Hi-Fi, Flowfy) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -22,7 +22,11 @@ const NOTICES: &str = concat!(
     "\n",
     include_str!("../fonts/exo2-OFL.txt"),
     "\n",
-    include_str!("../fonts/handjet-OFL.txt")
+    include_str!("../fonts/handjet-OFL.txt"),
+    "\n",
+    include_str!("../fonts/wixmadefordisplay-OFL.txt"),
+    "\n",
+    include_str!("../fonts/wixmadefortext-OFL.txt")
 );
 #[cfg(feature = "theme-preview")]
 const NOTICES: &str = concat!(
@@ -36,7 +40,11 @@ const NOTICES: &str = concat!(
     "\n",
     include_str!("../fonts/alumnisans-OFL.txt"),
     "\n",
-    include_str!("../fonts/nunito-OFL.txt")
+    include_str!("../fonts/nunito-OFL.txt"),
+    "\n",
+    include_str!("../fonts/wixmadefordisplay-OFL.txt"),
+    "\n",
+    include_str!("../fonts/wixmadefortext-OFL.txt")
 );
 
 /// Temanın yazı tiplerini bu iş parçacığının koleksiyonuna ekler (bir kez).
@@ -75,6 +83,15 @@ pub(crate) fn register(kind: i32) {
             &[
                 include_bytes!("../fonts/Nunito-SemiBold.ttf"),
                 include_bytes!("../fonts/Nunito-ExtraBold.ttf"),
+            ],
+        )],
+        7 => &[(
+            64,
+            &[
+                include_bytes!("../fonts/WixMadeforDisplay-Bold.ttf"),
+                include_bytes!("../fonts/WixMadeforDisplay-ExtraBold.ttf"),
+                include_bytes!("../fonts/WixMadeforText-Regular.ttf"),
+                include_bytes!("../fonts/WixMadeforText-Bold.ttf"),
             ],
         )],
         _ => &[],
@@ -123,5 +140,36 @@ mod tests {
             assert!(font.windows(wide.len()).any(|w| w == wide));
         }
         assert!(include_str!("../../../THIRD_PARTY_NOTICES.md").contains(copyright));
+    }
+
+    #[test]
+    fn wix_madefor_licences_match_the_font_name_tables() {
+        let notices = include_str!("../../../THIRD_PARTY_NOTICES.md");
+        for (licence, fonts) in [
+            (
+                include_str!("../fonts/wixmadefordisplay-OFL.txt"),
+                [
+                    &include_bytes!("../fonts/WixMadeforDisplay-Bold.ttf")[..],
+                    include_bytes!("../fonts/WixMadeforDisplay-ExtraBold.ttf"),
+                ],
+            ),
+            (
+                include_str!("../fonts/wixmadefortext-OFL.txt"),
+                [
+                    &include_bytes!("../fonts/WixMadeforText-Regular.ttf")[..],
+                    include_bytes!("../fonts/WixMadeforText-Bold.ttf"),
+                ],
+            ),
+        ] {
+            let copyright = licence.lines().next().unwrap().trim();
+            // Lisans dosyası 2023, yazı tipinin ad tablosu 2021 yazar; sahip aynıdır.
+            let owner = "The Wix Madefor Project Authors";
+            assert!(copyright.contains(owner));
+            let wide: Vec<u8> = owner.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            for font in fonts {
+                assert!(font.windows(wide.len()).any(|w| w == wide));
+            }
+            assert!(notices.contains(copyright));
+        }
     }
 }

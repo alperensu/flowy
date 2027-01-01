@@ -1,0 +1,472 @@
+import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, SearchState, LibraryState, Pages, CardItem, SidebarItem } from "../../state.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { AutoFlickable } from "../../components/autoscroll.slint";
+import { ShelfView, TrackTableRow } from "../../components/page_parts.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Flowfy, Simge, Cip, Cal } from "parcalar.slint";
+import { Kapak } from "kitaplik.slint";
+
+struct Tur { ad: string, sorgu: string, renk: color }
+
+// Göz atma karoları: tür ve ruh hâli. Kapak yerine eğik duran nota karesi çizilir.
+export component GozAt inherits Rectangle {
+    in property <length> kenar: 24px;
+    property <[Tur]> turler: [
+        { ad: @tr("Türkçe rap"), sorgu: @tr("Türkçe rap"), renk: #0d7a5f },
+        { ad: @tr("Türkçe pop"), sorgu: @tr("Türkçe pop"), renk: #b83876 },
+        { ad: @tr("Türk rock"), sorgu: @tr("Türk rock"), renk: #8a4b12 },
+        { ad: @tr("Arabesk"), sorgu: @tr("Arabesk"), renk: #4527a8 },
+        { ad: @tr("Anadolu rock"), sorgu: @tr("Anadolu rock"), renk: #1f6fb8 },
+        { ad: @tr("Elektronik"), sorgu: @tr("Elektronik"), renk: #a83232 },
+        { ad: @tr("Yabancı pop"), sorgu: @tr("Yabancı pop"), renk: #54633a },
+        { ad: @tr("Yabancı rap"), sorgu: @tr("Yabancı rap"), renk: #29305e },
+        { ad: @tr("Lo-fi"), sorgu: @tr("Lo-fi"), renk: #9a4d00 },
+        { ad: @tr("Caz"), sorgu: @tr("Caz"), renk: #0f6b7d },
+        { ad: @tr("Klasik"), sorgu: @tr("Klasik"), renk: #0d7a5f },
+        { ad: @tr("Metal"), sorgu: @tr("Metal"), renk: #29305e },
+        { ad: @tr("Sakin"), sorgu: @tr("sakin şarkılar"), renk: #1f6fb8 },
+        { ad: @tr("Enerjik"), sorgu: @tr("enerjik şarkılar"), renk: #a83232 },
+        { ad: @tr("Odaklanma"), sorgu: @tr("odaklanma müziği"), renk: #54633a },
+        { ad: @tr("Parti"), sorgu: @tr("parti şarkıları"), renk: #b83876 },
+        { ad: @tr("Hüzünlü"), sorgu: @tr("hüzünlü şarkılar"), renk: #4527a8 },
+        { ad: @tr("Spor"), sorgu: @tr("spor müzikleri"), renk: #9a4d00 },
+        { ad: @tr("Romantik"), sorgu: @tr("romantik şarkılar"), renk: #8a4b12 },
+        { ad: @tr("Uyku"), sorgu: @tr("uyku müziği"), renk: #0f6b7d },
+    ];
+    property <length> ara: 14px;
+    property <int> sutun: Phone.active ? max(2, floor((root.width - 2 * root.kenar + root.ara) / 180px)) : clamp(floor((root.width - 2 * root.kenar + root.ara) / 200px), 2, 6);
+    property <length> kw: (root.width - 2 * root.kenar + root.ara) / root.sutun - root.ara;
+    property <length> kh: Flowfy.boy(92px);
+    height: ceil(root.turler.length / root.sutun) * (root.kh + root.ara) - root.ara;
+    for t[i] in root.turler: Rectangle {
+        x: root.kenar + mod(i, root.sutun) * (root.kw + root.ara);
+        y: floor(i / root.sutun) * (root.kh + root.ara);
+        width: root.kw;
+        height: root.kh;
+        border-radius: 6px;
+        clip: true;
+        background: t.renk;
+        accessible-role: button;
+        accessible-label: t.ad;
+        accessible-action-default => { self.ac(); }
+        function ac() {
+            SearchState.text = t.sorgu;
+            SearchState.run(t.sorgu);
+        }
+        Rectangle {
+            x: parent.width - 52px;
+            y: parent.height - 56px;
+            width: 64px;
+            height: 64px;
+            border-radius: 4px;
+            background: #0000003d;
+            transform-rotation: 25deg;
+            Image {
+                width: 30px;
+                height: 30px;
+                source: mod(i, 3) == 0 ? @image-url("../../icons/disc-3.svg") : mod(i, 3) == 1 ? @image-url("../../icons/music-2.svg") : @image-url("../../icons/audio-lines.svg");
+                colorize: #ffffff;
+            }
+        }
+        Text {
+            x: 12px;
+            y: 12px;
+            width: parent.width - 24px;
+            text: t.ad;
+            font-size: Flowfy.yazi(16px);
+            font-weight: 700;
+            color: #ffffff;
+            wrap: word-wrap;
+            overflow: elide;
+        }
+        Rectangle { background: ta.pressed ? #00000033 : ta.has-hover ? #ffffff14 : transparent; }
+        ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { parent.ac(); } }
+        KeyFocus { radius: 6px; activate => { parent.ac(); } }
+    }
+}
+
+export component AraBaslik inherits Text {
+    height: Flowfy.boy(40px);
+    font-family: Theme.font-display;
+    font-size: Flowfy.yazi(24px);
+    font-weight: 700;
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// Sonuç sekmeleri. `kitapta`: yalnız kendi kitaplığında arar (sayfa içinde süzülür).
+export component AraCipleri inherits Flickable {
+    in property <length> sol: 24px;
+    in-out property <bool> kitapta;
+    height: Flowfy.boy(32px);
+    content-width: max(self.width, ic.preferred-width);
+    content-height: self.height;
+    interactive: self.content-width > self.width;
+    ic := HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        padding-left: root.sol;
+        padding-right: root.sol;
+        spacing: 8px;
+        // Telefonda en iyi sonuç "Şarkılar"ın başındadır, ayrı özet yoktur.
+        if !Phone.active: Cip {
+            text: @tr("Tümü");
+            selected: !root.kitapta && SearchState.tab == 5;
+            clicked => { root.kitapta = false; SearchState.tab = 5; }
+        }
+        for ad[i] in [@tr("Şarkılar"), @tr("Sanatçılar"), @tr("Albümler"), @tr("Listeler")]: Cip {
+            text: ad;
+            selected: !root.kitapta && SearchState.tab == i;
+            clicked => { root.kitapta = false; SearchState.tab = i; }
+        }
+        Cip {
+            text: @tr("Kitaplığımda");
+            selected: root.kitapta;
+            clicked => { root.kitapta = true; }
+        }
+        if SearchState.local-count > 0: Cip {
+            text: @tr("Bu bilgisayar");
+            selected: !root.kitapta && SearchState.tab == 4;
+            clicked => { root.kitapta = false; SearchState.tab = 4; }
+        }
+    }
+}
+
+// Kitaplıkta adı ya da alt yazısı arananla eşleşenler.
+export component KitaptaBulunan inherits AutoFlickable {
+    in property <length> kenar: 16px;
+    content-height: max(ic.preferred-height, bos.visible ? 120px : 0px);
+    ic := VerticalLayout {
+        alignment: start;
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        for it in AppState.library: VerticalLayout {
+            if LibraryState.sidebar-matches(it.title, it.subtitle, SearchState.result-query): satir := Rectangle {
+                height: Flowfy.boy(64px);
+                border-radius: 6px;
+                background: ta.pressed ? #ffffff0d : ta.has-hover ? #ffffff1a : transparent;
+                accessible-role: button;
+                accessible-label: it.title + ", " + it.subtitle;
+                accessible-action-default => { Plakci.ac(it); }
+                init => { if it.art-url != "" && it.art.width == 0 { Pages.want-art-sticky(it.art-url, 96); } }
+                Kapak { x: 8px; width: 48px; height: 48px; it: it; }
+                VerticalLayout {
+                    x: 68px;
+                    width: parent.width - 84px;
+                    alignment: center;
+                    Text { text: it.title; font-size: Flowfy.yazi(16px); color: Plakci.caliyor(it) ? Theme.accent : Theme.text; overflow: elide; }
+                    Text { text: it.subtitle; font-size: Flowfy.yazi(14px); color: Theme.text-2; overflow: elide; }
+                }
+                ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { Plakci.ac(it); }
+                    pointer-event(e) => {
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                            Plakci.menu(it, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                        }
+                    }
+                }
+                KeyFocus {
+                    radius: 6px;
+                    has-menu: true;
+                    activate => { Plakci.ac(it); }
+                    menu => { Plakci.menu(it, satir.absolute-position.x + 16px, satir.absolute-position.y + 44px, true); }
+                }
+            }
+        }
+    }
+    bos := Text {
+        visible: ic.preferred-height < 1px;
+        x: root.kenar + 8px;
+        y: 16px;
+        width: root.width - 2 * self.x;
+        text: @tr("Kitaplığında eşleşen yok.");
+        font-size: Flowfy.yazi(16px);
+        color: Theme.text-2;
+        wrap: word-wrap;
+    }
+}
+
+// En iyi sonuç kartı: 228 px, sağ altta çal düğmesi.
+component EnIyi inherits Rectangle {
+    in property <bool> kart;
+    in property <CardItem> item;
+    property <image> kapak: root.kart ? root.item.art : SearchState.tracks[0].art;
+    property <string> ad: root.kart ? root.item.title : SearchState.tracks[0].title;
+    property <string> alt: !root.kart ? @tr("Şarkı") + " • " + SearchState.tracks[0].artist
+        : root.item.kind == "artist" ? @tr("Sanatçı")
+        : (root.item.kind == "album" ? @tr("Albüm") : @tr("Çalma listesi")) + (root.item.subtitle != "" ? " • " + root.item.subtitle : "");
+    property <bool> caliyor: !root.kart && Pages.playing-key != "" && Pages.playing-key == SearchState.tracks[0].key && AppState.now.playing;
+    height: max(228px, ic.preferred-height);
+    border-radius: 8px;
+    background: ta.has-hover ? #333333 : Theme.popup;
+    animate background { duration: ta.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: @tr("En iyi sonuç") + ": " + root.ad + ", " + root.alt;
+    accessible-action-default => { root.ac(); }
+    function iste() {
+        if root.kart && root.item.art-url != "" && root.item.art.width == 0 { Pages.want-art(root.item.art-url, 160); }
+    }
+    init => { root.iste(); }
+    changed item => { root.iste(); }
+    function cal() {
+        SearchState.touched = true;
+        if root.kart { Pages.play-card(root.item); } else { Pages.play-row("search", 0, SearchState.tracks[0].key); }
+    }
+    function ac() {
+        SearchState.touched = true;
+        if root.kart { Pages.open-card(root.item); } else { root.cal(); }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        changed pressed => { if self.pressed { SearchState.touched = true; } }
+        clicked => { root.ac(); }
+        pointer-event(e) => {
+            if root.kart && e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                Pages.card-menu(root.item, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    ic := VerticalLayout {
+        padding: 20px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            Rectangle {
+                width: 92px;
+                height: 92px;
+                border-radius: root.kart && root.item.round ? 46px : 6px;
+                clip: true;
+                background: Flowfy.el;
+                if root.kapak.width == 0: Image {
+                    width: 40px;
+                    height: 40px;
+                    source: root.kart && root.item.kind == "artist" ? @image-url("../../icons/user-round.svg") : @image-url("../../icons/music-2.svg");
+                    colorize: Theme.text-2;
+                }
+                Image { width: 100%; height: 100%; source: root.kapak; image-fit: cover; }
+            }
+        }
+        Rectangle { height: 20px; }
+        Text {
+            height: Flowfy.boy(44px);
+            text: root.ad;
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(32px);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        HorizontalLayout {
+            padding-right: 60px;
+            Text { text: root.alt; font-size: Flowfy.yazi(14px); color: Theme.text-2; overflow: elide; }
+        }
+    }
+    KeyFocus { radius: 8px; activate => { root.ac(); } }
+    Cal {
+        x: parent.width - 68px;
+        y: parent.height - 68px;
+        caliyor: root.caliyor;
+        label: root.caliyor ? @tr("Duraklat") : @tr("Oynat") + ": " + root.ad;
+        clicked => { root.cal(); }
+    }
+}
+
+// "Tümü" sekmesi: en iyi sonuç, ilk dört şarkı, raflar.
+export component AraOzet inherits AutoFlickable {
+    in property <bool> en-iyi-kart;
+    in property <CardItem> en-iyi;
+    property <length> ic-w: root.width - 48px;
+    property <bool> yan: root.ic-w >= 720px;
+    property <bool> sarkili: SearchState.tracks.length > 0;
+    content-height: govde.preferred-height;
+    changed content-y => { if abs(self.content-y) > 1px { SearchState.touched = true; } }
+    govde := VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 16px;
+        spacing: 12px;
+        if root.sarkili || root.en-iyi-kart: ust := Rectangle {
+            height: root.yan ? max(sol.preferred-height, sag.preferred-height) + 10px : sol.preferred-height + (root.sarkili ? sag.preferred-height + 12px : 0px);
+            sol := VerticalLayout {
+                x: 24px;
+                y: 0;
+                width: root.yan ? 350px : root.ic-w;
+                height: self.preferred-height;
+                AraBaslik { text: @tr("En iyi sonuç"); }
+                EnIyi { kart: root.en-iyi-kart; item: root.en-iyi; }
+            }
+            sag := VerticalLayout {
+                x: root.yan ? 398px : 24px;
+                y: root.yan ? 0px : sol.height + 12px;
+                width: root.yan ? root.ic-w - 374px : root.ic-w;
+                height: self.preferred-height;
+                if root.sarkili: AraBaslik { text: @tr("Şarkılar"); }
+                for i in min(4, SearchState.tracks.length): TrackTableRow {
+                    track: SearchState.tracks[i];
+                    list: "search";
+                    index: i;
+                    count: min(4, SearchState.tracks.length);
+                    show-album: false;
+                    numarasiz: true;
+                }
+            }
+        }
+        // Yalnız kendi şarkıların listeleniyor: ağ bekleniyor ya da yanıt vermedi.
+        if root.sarkili && SearchState.more-status >= 2: HorizontalLayout {
+            padding-left: 24px;
+            alignment: start;
+            spacing: 12px;
+            Text {
+                text: SearchState.more-status == 2 ? @tr("Daha fazla şarkı aranıyor…") : @tr("Daha fazla sonuç alınamadı.");
+                font-size: Flowfy.yazi(14px);
+                color: Theme.text-2;
+                vertical-alignment: center;
+            }
+            if SearchState.more-status == 3: Cip {
+                text: @tr("Yeniden dene");
+                kalin: true;
+                secilir: false;
+                clicked => { SearchState.more(); }
+            }
+        }
+        if SearchState.artists.length > 0: ShelfView {
+            title: @tr("Sanatçılar");
+            items: SearchState.artists;
+            kart: 184px;
+            kenar: 12px;
+            eylem: @tr("Tümünü göster");
+            eylem-secildi => { SearchState.tab = 1; }
+        }
+        if SearchState.albums.length > 0: ShelfView {
+            title: @tr("Albümler");
+            items: SearchState.albums;
+            kart: 184px;
+            kenar: 12px;
+            eylem: @tr("Tümünü göster");
+            eylem-secildi => { SearchState.tab = 2; }
+        }
+        if SearchState.playlists.length > 0: ShelfView {
+            title: @tr("Listeler");
+            items: SearchState.playlists;
+            kart: 184px;
+            kenar: 12px;
+            eylem: @tr("Tümünü göster");
+            eylem-secildi => { SearchState.tab = 3; }
+        }
+    }
+}
+
+component SonArama inherits Rectangle {
+    in property <string> text;
+    in property <int> index;
+    in property <int> count;
+    property <int> tik: Pages.focus-tick;
+    changed tik => { root.odak-al(); }
+    init => { root.odak-al(); }
+    function odak-al() {
+        if Pages.wants-focus("recent", root.index) {
+            Pages.focus-pending = false;
+            kf.focus();
+        }
+    }
+    height: Flowfy.boy(Phone.active ? 48px : 40px);
+    border-radius: 4px;
+    background: ta.has-hover && !Phone.active ? #ffffff1a : ta.pressed ? #ffffff0d : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { SearchState.run(root.text); }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { SearchState.run(root.text); } }
+    kf := KeyFocus {
+        radius: 4px;
+        arrows: true;
+        activate => { SearchState.run(root.text); }
+        step(d) => {
+            if root.index + d >= 0 && root.index + d < root.count { Pages.request-focus("recent", root.index + d); }
+        }
+        other(e) => {
+            if e.text == Key.Delete { SearchState.remove-recent(root.text); return accept; }
+            reject
+        }
+    }
+    Image { x: 8px; width: 18px; height: 18px; source: @image-url("../../icons/history.svg"); colorize: Theme.text-2; }
+    Text {
+        x: 38px;
+        width: parent.width - 86px;
+        text: root.text;
+        font-size: Flowfy.yazi(16px);
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Simge {
+        x: parent.width - self.width - (Phone.active ? 0px : 4px);
+        size: Phone.active ? 48px : 32px;
+        icon: @image-url("../../icons/x.svg");
+        icon-size: 16px;
+        show-dot: false;
+        label: @tr("Kaldır");
+        tip: "";
+        clicked => { SearchState.remove-recent(root.text); }
+    }
+}
+
+// Aranmadan önce: son aramalar ve göz atma karoları.
+export component AraBos inherits AutoFlickable {
+    in property <length> kenar: 24px;
+    in property <length> ust: 16px;
+    in property <length> alt: 24px;
+    property <bool> onay;
+    property <int> gosterilen: min(Phone.active ? 5 : 6, SearchState.recent.length);
+    content-height: govde.preferred-height;
+    govde := VerticalLayout {
+        padding-top: root.ust;
+        padding-bottom: root.alt;
+        alignment: start;
+        if SearchState.recent.length > 0: VerticalLayout {
+            padding-bottom: 20px;
+            HorizontalLayout {
+                padding-left: root.kenar;
+                padding-right: root.kenar;
+                spacing: 8px;
+                AraBaslik {
+                    horizontal-stretch: 1;
+                    font-size: Flowfy.yazi(Phone.active ? 16px : 24px);
+                    text: root.onay ? @tr("Tüm aramalar silinsin mi?") : @tr("Son aramalar");
+                }
+                if root.onay: VerticalLayout {
+                    alignment: center;
+                    Cip { text: @tr("Vazgeç"); secilir: false; clicked => { root.onay = false; } }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Cip {
+                        text: root.onay ? @tr("Temizle") : @tr("Tümünü temizle");
+                        secilir: false;
+                        clicked => {
+                            if root.onay { root.onay = false; SearchState.clear-recent(); } else { root.onay = true; }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-left: root.kenar - 8px;
+                padding-right: root.kenar - 8px;
+                for i in root.gosterilen: SonArama { text: SearchState.recent[i]; index: i; count: root.gosterilen; }
+            }
+        }
+        HorizontalLayout {
+            padding-left: root.kenar;
+            padding-bottom: Phone.active ? 0px : 8px;
+            AraBaslik {
+                height: Flowfy.boy(Phone.active ? 34px : 40px);
+                font-size: Flowfy.yazi(Phone.active ? 16px : 24px);
+                vertical-alignment: Phone.active ? top : center;
+                text: @tr("Göz atmaya başla");
+            }
+        }
+        GozAt { kenar: root.kenar; }
+    }
+}

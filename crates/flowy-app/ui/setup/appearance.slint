@@ -92,11 +92,11 @@ component Modes inherits VerticalLayout {
     in property <bool> stacked;
     alignment: start;
     spacing: 16px;
-    if root.stacked && Theme.kind != 2: VerticalLayout {
+    if root.stacked && Theme.kind != 2 && !Theme.siyah: VerticalLayout {
         spacing: 6px;
         for i in 2: ModeButton { index: i; }
     }
-    if !root.stacked && Theme.kind != 2: HorizontalLayout {
+    if !root.stacked && Theme.kind != 2 && !Theme.siyah: HorizontalLayout {
         spacing: 8px;
         alignment: start;
         for i in 2: ModeButton { index: i; }
@@ -115,7 +115,7 @@ component Modes inherits VerticalLayout {
                 label: "";
                 description: @tr("Renk ") + (i + 1);
                 checkbox: true;
-                selected: SettingsState.accent == i + 1;
+                selected: SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0);
                 check: false;
                 paper: sw;
                 quiet: true;
@@ -136,7 +136,7 @@ export component ThemePicker inherits Rectangle {
     in property <bool> compact;
     in property <bool> landscape;
     in property <length> available;
-    property <int> selected: SetupState.theme-index(Theme.kind);
+    property <int> selected: SetupState.theme-index(Theme.chosen);
     property <SetupTheme> item: SetupState.themes[root.selected];
     property <bool> mobile: Phone.active;
     property <bool> wide: !root.narrow && !root.compact;
@@ -230,6 +230,14 @@ export component ThemePicker inherits Rectangle {
         height: tiles.preferred-height;
         content-width: max(self.width, tiles.preferred-width);
         content-height: self.height;
+        // Seçili kart dar pencerede görünür alanın dışında kalmasın.
+        function reveal(left: length, right: length) {
+            if left + self.content-x < 0px {
+                self.content-x = -left;
+            } else if right + self.content-x > self.width {
+                self.content-x = self.width - right;
+            }
+        }
         tiles := HorizontalLayout {
             x: 0;
             y: 0;
@@ -245,13 +253,15 @@ export component ThemePicker inherits Rectangle {
                 label: "";
                 description: item.name + ". " + item.detail;
                 radio: true;
-                selected: item.kind == Theme.kind;
+                selected: item.kind == Theme.chosen;
                 start: true;
                 check: false;
                 quiet: true;
                 paper: transparent;
                 radius: 6px;
                 ink: self.ring;
+                init => { if self.selected { strip.reveal(self.x, self.x + self.width); } }
+                changed selected => { if self.selected { strip.reveal(self.x, self.x + self.width); } }
                 clicked => { SetupState.choose-theme(item.kind); }
                 arrow(d) => { SetupState.choose-theme(SetupState.themes[mod(i + d + SetupState.themes.length, SetupState.themes.length)].kind); }
                 Preview {

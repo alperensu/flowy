@@ -1,3 +1,4 @@
+import { CoverLine } from "cover_line.slint";
 import { Theme, Motion } from "../theme.slint";
 import { AppState, DetailState } from "../state.slint";
 import { LikedTile } from "cards.slint";
@@ -47,6 +48,7 @@ export component DetailCover inherits Rectangle {
         height: 100%;
         border-radius: Theme.r-cover-l;
         icon-ratio: 0.34;
+        if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
     }
     if !DetailState.has-art && DetailState.kind != "liked": Image {
         source: DetailState.kind == "artist" ? @image-url("../icons/user-round.svg") : DetailState.kind == "smart" ? @image-url("../icons/sparkles.svg") : DetailState.kind == "locallib" ? @image-url("../icons/folder-open.svg") : DetailState.kind == "lanhost" ? @image-url("../icons/monitor.svg") : @image-url("../icons/list-music.svg");
@@ -68,4 +70,5 @@ export component DetailCover inherits Rectangle {
         list-id: AppState.route-id;
         badge: 34px;
     }
+    if Theme.siyah: CoverLine { border-radius: DetailState.kind == "artist" ? root.size / 2 : Theme.r-cover-l; }
 }

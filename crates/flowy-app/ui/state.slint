@@ -110,6 +110,8 @@ export struct TrackRow {
     rating: int,
     // Kişisel notun ilk satırı (kısaltılmış); boşsa nottan söz edilmez, doluysa satırda not simgesi çıkar.
     note: string,
+    // Yerel listeye eklenme zamanı ("3 gün önce", "12 Ara 2026"); bilinmiyorsa boş.
+    added: string,
 }
 
 // Etiket çipi / ayar satırı: ad, kaç şarkıda olduğu, süzgeçte seçili mi.
@@ -480,6 +482,8 @@ export global SearchState {
     callback more();
     // Rust arama kutusuna odak ister (sayfa açılınca).
     in-out property <int> focus-seq;
+    // Arama kutusu üst çubukta duruyorsa (Flowfy) odağı oradan bildirilir.
+    in-out property <bool> ust-odak;
     callback edited(string);
     callback submit(string);
     // Kullanıcı aramayı başlattı: telefonda klavye kapanır ki sonuçlar görünsün.
@@ -516,6 +520,8 @@ export global LibraryState {
     in-out property <int> offline-status;
     callback toggle-offline();
     in-out property <int> density: 3;
+    // Görünüm bir kez seçilmiş mi (kayıtlı değer var); yoksa tema kendi varsayılanını kullanabilir.
+    in-out property <bool> density-chosen;
     callback density-committed(int);
     in-out property <bool> filter-open;
     in-out property <string> query;
@@ -595,6 +601,8 @@ export global DetailState {
     in-out property <bool> has-album;
     // Şarkılardan en az birinin dinlenme sayısı biliniyor ("Dinlenme" sütunu).
     in-out property <bool> has-plays;
+    // Satırların eklenme zamanı biliniyor (yalnız yerel liste).
+    in-out property <bool> has-added;
     in-out property <[Shelf]> shelves;
     // Sanatçı sayfası: herkesin sayıları (YouTube, Spotify, Flowy) ve kullanıcının kendi sayıları.
     in-out property <[StatChip]> audience;
@@ -706,6 +714,8 @@ export global NowState {
     // --- Şimdi çalan paneli; Rust: src/pages/controller/panel_ctl.rs ---
     // "<liste adı> çalınıyor"; kaynak bilinmiyorsa boş.
     in-out property <string> context-title;
+    // Aynı kaynağın yalın adı ("Gece yolu").
+    in-out property <string> context-name;
     // Sanatçı hakkında kartı (tembel yüklenir, önbelleğe alınır).
     in-out property <string> about-id;
     in-out property <string> about-name;
@@ -759,6 +769,11 @@ export global MenuState {
     in-out property <length> x;
     in-out property <length> y;
     in-out property <string> title;
+    // Telefon menüsünün başlığı: şarkının sanatçısı ve albümü, kapağı. Menüyü açan satır kapağını
+    // `next-art`a koyar; Rust menüyü açarken `art`a taşır (koymayan satırda kapak çizilmez).
+    in-out property <string> subtitle;
+    in-out property <image> art;
+    in-out property <image> next-art;
     in-out property <[MenuEntry]> entries;
     // Menü klavyeyle açıldı: ilk etkin giriş odak alır.
     in-out property <bool> keyboard;
@@ -1200,6 +1215,13 @@ export global SettingsState {
     in-out property <int> category: 0;
     // Telefon: açık ayar bölümü (-1 liste, 100 Hesap, 101 Performans, 0.. kategori).
     in-out property <int> phone-section: -1;
+    // Sayfa açılırken gösterilecek bölüm (-1: liste). Ayarlar sayfası okuyunca sıfırlar.
+    in-out property <int> phone-target: -1;
+    // Ayarlar'a belli bir kategoriden başlayarak gitmeden önce çağrılır (telefon ve masaüstü).
+    public function aim(cat: int) {
+        self.category = cat;
+        self.phone-target = cat;
+    }
     // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
     in-out property <string> query;
     in-out property <bool> searching;

@@ -469,6 +469,24 @@ fn sinema_shots() {
         s.cek(&format!("masa-ana-{ad}"), 1280, 800);
     }
     s.calan();
+    // Kişinin kendi resmi: şarkı kapağının yerine zemini doldurur, yazılar okunur kalır.
+    let mut px = SharedPixelBuffer::<Rgba8Pixel>::new(1200, 800);
+    for (i, p) in px.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (i % 1200, i / 1200);
+        let parlak = if (x / 60 + y / 60) % 2 == 0 { 255 } else { 150 };
+        *p = Rgba8Pixel::new(parlak, (x * 255 / 1200) as u8, (y * 255 / 800) as u8, 255);
+    }
+    s.ui.global::<Sinema>()
+        .set_user_background(Image::from_rgba8(px));
+    s.cek("masa-kendi-resmin", 1280, 800);
+    let phone = s.ui.global::<flowy_app::Phone>();
+    phone.set_enabled(true);
+    phone.set_active(true);
+    s.cek("telefon-kendi-resmin", 390, 844);
+    phone.set_enabled(false);
+    phone.set_active(false);
+    s.ui.global::<Sinema>()
+        .set_user_background(Image::default());
     pages.set_offline(true);
     s.cek("masa-cevrimdisi", 1280, 800);
     pages.set_offline(false);

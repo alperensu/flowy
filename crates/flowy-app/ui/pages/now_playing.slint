@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { PillButton, IconButton } from "../components/buttons.slint";
 import { LayoutSlots, Theme, Motion, Animations, Settings } from "../theme.slint";
 import { NowState, AppState, Page, SettingsState, Pages } from "../state.slint";
@@ -51,6 +52,7 @@ export component NowPlayingPage inherits Rectangle {
                 drop-shadow-color: Theme.shadow-80;
                 art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
                 track-key: AppState.now.track-key;
+                if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
             }
 
             VerticalLayout {
@@ -59,7 +61,7 @@ export component NowPlayingPage inherits Rectangle {
                     SongIdentity {
                         large: true;
                         horizontal-stretch: 1;
-                        title-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        title-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                         secondary-color: root.on-board ? root.board-text : self.colors.secondary;
                         album: Theme.kind == 0 ? NowState.album : "";
                         album-id: NowState.album-id;
@@ -72,6 +74,7 @@ export component NowPlayingPage inherits Rectangle {
                         spacing: Theme.sp-4;
                         alignment: start;
                         if !AppState.now.recommended: IconButton {
+                            colors: Theme.siyah && AppState.now.liked ? { normal: Theme.accent, secondary: Theme.accent, muted: Theme.text-3, active: Theme.accent, hover: Theme.hover, pressed: Theme.pressed } : Theme.controls;
                             icon: AppState.now.liked ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg");
                             label: AppState.now.liked ? @tr("Beğenilenlerden kaldır") : @tr("Beğenilenlere ekle");
                             clicked => { AppState.toggle-like(); }
@@ -151,6 +154,7 @@ export component NowPlayingPage inherits Rectangle {
             max-width: 600px;
             property <bool> entered: Animations.panels-ms == 0;
             init => { self.entered = true; }
+            if Theme.siyah: Rectangle { x: -58px; y: 0px; width: 1px; height: parent.height; background: Theme.separator; }
             LyricsPanel {
                 x: parent.entered ? 0px : 38px;
                 width: parent.width;

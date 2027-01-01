@@ -4,6 +4,7 @@ import { AppState, Page, SettingsState } from "../../state.slint";
 export global Sinema {
     in-out property <image> perde;
     in-out property <image> onceki;
+    in-out property <image> user-background;
     in-out property <bool> bekliyor;
     in-out property <bool> gecis;
     in-out property <int> istek;
@@ -18,6 +19,11 @@ export global Sinema {
     callback radyo(string, string);
     callback hazirla(string, image, float, int, bool);
     callback temizle();
+    callback pick-background();
+    callback remove-background();
+    public pure function background(cover: image) -> image {
+        return self.user-background.width > 0 ? self.user-background : cover;
+    }
     public function kapat() -> bool {
         if self.logo || self.araclar || self.ses || self.ray || self.secici {
             self.logo = false;
@@ -42,8 +48,8 @@ export component Perde inherits Rectangle {
     property <float> son-oran: 0;
     property <bool> boyutlandi;
     property <int> son-tik;
-    property <bool> kapakli: AppState.now.has-track && AppState.has-cover && SettingsState.cover-bg != 0;
-    property <image> kapak: root.kapakli ? AppState.cover : @image-url("");
+    property <bool> kapakli: Sinema.user-background.width > 0 || (AppState.now.has-track && AppState.has-cover && SettingsState.cover-bg != 0);
+    property <image> kapak: Sinema.background(root.kapakli ? AppState.cover : @image-url(""));
     property <string> anahtar: AppState.now.track-key;
     property <bool> bekle: !root.kapakli && Sinema.bekliyor && SettingsState.cover-bg != 0;
     property <bool> gecis: Motion.cards > 0ms && Motion.ambient && !Theme.lite && !AppState.window-minimized && AppState.now.playing;

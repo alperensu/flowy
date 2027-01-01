@@ -40,6 +40,7 @@ export component Slider inherits Rectangle {
         return root.detent >= 0 && abs(bounded - root.detent) <= root.detent-distance ? root.detent : bounded;
     }
     out property <bool> dragging: ta.pressed;
+    out property <bool> hovered: root.hot;
     out property <float> shown: ta.pressed ? root.drag-value : max(0, min(1, root.value));
     property <float> drag-value;
     // Basış görüldü (iptal yalnız basış sonrası değer uygular).

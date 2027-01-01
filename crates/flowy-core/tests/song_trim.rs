@@ -216,7 +216,7 @@ fn set_to_now_stores_the_trim_and_refuses_less_than_ten_seconds() {
     r.toasts();
     r.send(AppCommand::SetSongTrimEndNow);
     assert_eq!(r.toasts(), ["Kırpmada en az 10 saniye müzik kalmalı"]);
-    let stored = |r: &Rig| r.store.song_trim("fake", "a").unwrap().map(|t| t.0);
+    let stored = |r: &Rig| r.store.song_trim("fake", "a", "").unwrap();
     let start_only = SongTrim {
         start_ms: 20_000,
         end_ms: None,
@@ -254,7 +254,11 @@ fn a_shared_session_plays_the_whole_song_and_leaving_it_restores_the_trim() {
     assert!(r.end_cuts().is_empty());
     r.send(AppCommand::SetSongTrimStartNow);
     assert_eq!(
-        r.store.song_trim("fake", "a").unwrap().unwrap().0.start_ms,
+        r.store
+            .song_trim("fake", "a", "")
+            .unwrap()
+            .unwrap()
+            .start_ms,
         12_000
     );
     r.send(AppCommand::SetHosting(false));

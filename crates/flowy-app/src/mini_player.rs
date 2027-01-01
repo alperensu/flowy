@@ -613,9 +613,11 @@ impl Mini {
         let from = main.global::<Settings>();
         let to = self.ui.global::<Settings>();
         to.set_light_theme(from.get_light_theme());
-        self.ui
-            .global::<crate::Theme>()
-            .set_kind(main.global::<crate::Theme>().get_kind());
+        let theme = main.global::<crate::Theme>();
+        let to_theme = self.ui.global::<crate::Theme>();
+        to_theme.set_kind(theme.get_kind());
+        to_theme.set_siyah(theme.get_siyah());
+        to_theme.set_fixed_accent(theme.get_fixed_accent());
         to.set_light_mode(from.get_light_mode());
         to.set_motion_level(from.get_motion_level());
         to.set_text_scale(from.get_text_scale());
@@ -811,13 +813,37 @@ impl Mini {
             brand: rgb(p.brand),
             border: rgb(p.border()),
         };
+        // Simsiyah: kapaktan renk yok, zemin siyah, kenar çizgisi açılır pencerelerinki.
+        let theme = self.ui.global::<crate::Theme>();
+        let (colors, border) = if theme.get_siyah() {
+            let accent = theme.get_fixed_accent();
+            let gray = |v| slint::Color::from_rgb_u8(v, v, v);
+            (
+                MiniColors {
+                    ground: gray(0x00),
+                    ink: slint::Color::from_rgb_u8(0xf2, 0xf1, 0xee),
+                    secondary: slint::Color::from_rgb_u8(0xa8, 0xa7, 0xa4),
+                    remaining: gray(0x5c),
+                    played: accent,
+                    hover: gray(0x14),
+                    plate: gray(0x14),
+                    brand: accent,
+                    border: gray(0x33),
+                },
+                [0x33; 3],
+            )
+        } else {
+            (colors, p.border())
+        };
         #[cfg(windows)]
-        if self.border != Some(p.border())
+        if self.border != Some(border)
             && let Some(h) = hwnd(&self.ui)
         {
-            native::border_color(h, p.border());
-            self.border = Some(p.border());
+            native::border_color(h, border);
+            self.border = Some(border);
         }
+        #[cfg(not(windows))]
+        let _ = border;
         self.ui.set_colors(colors);
     }
 

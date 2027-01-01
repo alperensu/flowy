@@ -15,35 +15,30 @@ pub struct SongTrim {
 }
 
 impl Store {
-    /// The trim and the recording it was set for (empty: the song's own). Broken rows
+    /// The trim set for this recording of the song (empty: the song's own). Broken rows
     /// (negative numbers, text) read as no trim.
     pub fn song_trim(
         &self,
         provider: &str,
         id: &str,
-    ) -> anyhow::Result<Option<(SongTrim, String)>> {
+        recording: &str,
+    ) -> anyhow::Result<Option<SongTrim>> {
         let row = self
             .conn()
             .query_row(
-                "SELECT start_ms, end_ms, recording FROM track_trim
-                 WHERE provider = ?1 AND id = ?2",
-                params![provider, id],
-                |r| {
-                    Ok((
-                        r.get::<_, i64>(0).ok(),
-                        r.get::<_, Option<i64>>(1).ok(),
-                        r.get::<_, String>(2).ok(),
-                    ))
-                },
+                "SELECT start_ms, end_ms FROM song_trim
+                 WHERE provider = ?1 AND id = ?2 AND recording = ?3",
+                params![provider, id, recording],
+                |r| Ok((r.get::<_, i64>(0).ok(), r.get::<_, Option<i64>>(1).ok())),
             )
             .optional()?;
-        Ok(row.and_then(|(start, end, recording)| {
+        Ok(row.and_then(|(start, end)| {
             let start_ms = u64::try_from(start?).ok()?;
             let end_ms = match end? {
                 Some(end) => Some(u64::try_from(end).ok()?),
                 None => None,
             };
-            Some((SongTrim { start_ms, end_ms }, recording?))
+            Some(SongTrim { start_ms, end_ms })
         }))
     }
 
@@ -58,11 +53,11 @@ impl Store {
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         tx.execute(
-            "INSERT INTO track_trim (provider, id, start_ms, end_ms, updated_at, recording)
+            "INSERT INTO song_trim (provider, id, start_ms, end_ms, updated_at, recording)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT (provider, id) DO UPDATE SET
+             ON CONFLICT (provider, id, recording) DO UPDATE SET
                 start_ms = excluded.start_ms, end_ms = excluded.end_ms,
-                updated_at = excluded.updated_at, recording = excluded.recording",
+                updated_at = excluded.updated_at",
             params![
                 provider,
                 id,
@@ -72,7 +67,7 @@ impl Store {
                 recording
             ],
         )?;
-        let count: i64 = tx.query_row("SELECT COUNT(*) FROM track_trim", [], |r| r.get(0))?;
+        let count: i64 = tx.query_row("SELECT COUNT(*) FROM song_trim", [], |r| r.get(0))?;
         anyhow::ensure!(
             count <= MAX_SONG_TRIMS as i64,
             "kırpılan şarkı sınırına ulaşıldı"
@@ -81,10 +76,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn forget_song_trim(&self, provider: &str, id: &str) -> anyhow::Result<()> {
+    pub fn forget_song_trim(
+        &self,
+        provider: &str,
+        id: &str,
+        recording: &str,
+    ) -> anyhow::Result<()> {
         self.conn().execute(
-            "DELETE FROM track_trim WHERE provider = ?1 AND id = ?2",
-            params![provider, id],
+            "DELETE FROM song_trim WHERE provider = ?1 AND id = ?2 AND recording = ?3",
+            params![provider, id, recording],
         )?;
         Ok(())
     }
@@ -95,19 +95,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn song_trim_is_stored_replaced_and_forgotten_per_song() {
+    fn song_trim_is_stored_replaced_and_forgotten_per_song_and_recording() {
         let store = Store::open_in_memory().unwrap();
         let trim = SongTrim {
             start_ms: 12_000,
             end_ms: Some(80_000),
         };
-        assert_eq!(store.song_trim("ytmusic", "a").unwrap(), None);
-        let read = |p: &str| store.song_trim(p, "a").unwrap().map(|t| t.0);
+        let read = |p: &str, rec: &str| store.song_trim(p, "a", rec).unwrap();
+        assert_eq!(read("ytmusic", ""), None);
         store.set_song_trim("ytmusic", "a", "", trim).unwrap();
-        assert_eq!(
-            store.song_trim("ytmusic", "a").unwrap(),
-            Some((trim, String::new()))
-        );
+        assert_eq!(read("ytmusic", ""), Some(trim));
         let replacement = SongTrim {
             start_ms: 20_000,
             end_ms: None,
@@ -116,13 +113,17 @@ mod tests {
             .set_song_trim("ytmusic", "a", "ytmusic:b", replacement)
             .unwrap();
         store.set_song_trim("local", "a", "", trim).unwrap();
-        assert_eq!(
-            store.song_trim("ytmusic", "a").unwrap(),
-            Some((replacement, "ytmusic:b".into()))
-        );
-        assert_eq!(read("local"), Some(trim));
-        store.forget_song_trim("ytmusic", "a").unwrap();
-        assert_eq!(read("ytmusic"), None);
+        // Another recording never replaces the trim of the song's own.
+        assert_eq!(read("ytmusic", "ytmusic:b"), Some(replacement));
+        assert_eq!(read("ytmusic", ""), Some(trim));
+        store
+            .set_song_trim("ytmusic", "a", "", replacement)
+            .unwrap();
+        assert_eq!(read("ytmusic", ""), Some(replacement));
+        assert_eq!(read("local", ""), Some(trim));
+        store.forget_song_trim("ytmusic", "a", "").unwrap();
+        assert_eq!(read("ytmusic", ""), None);
+        assert_eq!(read("ytmusic", "ytmusic:b"), Some(replacement));
     }
 
     #[test]
@@ -136,10 +137,10 @@ mod tests {
             store
                 .conn()
                 .execute_batch(&format!(
-                    "INSERT INTO track_trim VALUES ('p', '{id}', {start}, {end}, 1, '')"
+                    "INSERT INTO song_trim VALUES ('p', '{id}', '', {start}, {end}, 1)"
                 ))
                 .unwrap();
-            assert_eq!(store.song_trim("p", id).unwrap(), None, "{id}");
+            assert_eq!(store.song_trim("p", id, "").unwrap(), None, "{id}");
         }
     }
 
@@ -150,7 +151,7 @@ mod tests {
             .conn()
             .execute_batch(&format!(
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {MAX_SONG_TRIMS})
-                 INSERT INTO track_trim SELECT 'p', 's' || i, 1, NULL, 1, '' FROM n"
+                 INSERT INTO song_trim SELECT 'p', 's' || i, '', 1, NULL, 1 FROM n"
             ))
             .unwrap();
         let trim = SongTrim {
@@ -158,7 +159,7 @@ mod tests {
             end_ms: None,
         };
         assert!(store.set_song_trim("p", "new", "", trim).is_err());
-        assert_eq!(store.song_trim("p", "new").unwrap(), None);
+        assert_eq!(store.song_trim("p", "new", "").unwrap(), None);
         store.set_song_trim("p", "s1", "", trim).unwrap();
     }
 }

@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
@@ -34,7 +35,7 @@ component NavItem inherits Rectangle {
 
     height: Theme.kind == 0 ? 40px : 36px;
     border-radius: Theme.corner(10px);
-    background: root.active ? (root.glide > 0 ? transparent : Theme.pressed) : (ta.has-hover ? Theme.hover : transparent);
+    background: root.active ? (root.glide > 0 || Theme.siyah ? transparent : Theme.pressed) : (ta.has-hover ? Theme.hover : transparent);
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.label;
@@ -45,7 +46,7 @@ component NavItem inherits Rectangle {
         x: 0px;
         width: 3px;
         height: root.active ? 16px : 0px;
-        visible: Theme.kind != 0 && root.glide == 0;
+        visible: (Theme.kind != 0 || Theme.siyah) && root.glide == 0;
         border-radius: Theme.corner(1.5px);
         background: Theme.control-fill;
         animate height { duration: Motion.sidebar; easing: Motion.ease; }
@@ -116,7 +117,7 @@ component LibraryRowBody inherits Rectangle {
 
     height: Theme.kind == 0 || root.compact || root.dense ? root.thumb + 12px : 64px;
     border-radius: Theme.corner(8px);
-    background: root.active ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
+    background: root.active && !Theme.siyah ? Theme.pressed : (ta.pressed && !Drag.active ? Theme.pressed : (ta.has-hover && !Drag.active ? Theme.hover : transparent));
     animate background { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
     accessible-label: root.item.title + (root.item.subtitle != "" ? ", " + root.item.subtitle : "") + (root.item.pinned ? @tr(", sabitlendi") : "");
@@ -137,7 +138,7 @@ component LibraryRowBody inherits Rectangle {
         height: root.active ? root.thumb * 0.5 : 0px;
         border-radius: Theme.corner(1.5px);
         background: Theme.control-fill;
-        opacity: root.active && Theme.kind != 0 ? 1 : 0;
+        opacity: root.active && (Theme.kind != 0 || Theme.siyah) ? 1 : 0;
         animate height { duration: Motion.sidebar; easing: Motion.spring; }
         animate opacity { duration: Phone.active ? Motion.quick(Motion.sidebar) : Motion.instant; easing: Motion.ease; }
     }
@@ -159,7 +160,7 @@ component LibraryRowBody inherits Rectangle {
             border-radius: Theme.corner(4px);
         }
         if root.item.kind == "liked" && Theme.kind == 0: Image {
-            source: @image-url("../icons/heart-fill.svg"); width: 20px; height: 20px; colorize: Theme.text;
+            source: @image-url("../icons/heart-fill.svg"); width: Theme.siyah ? 16px : 20px; height: self.width; colorize: Theme.siyah ? Theme.accent : Theme.text;
         }
         if root.item.kind != "liked": Rectangle {
             border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
@@ -188,6 +189,7 @@ component LibraryRowBody inherits Rectangle {
                 badge: 12px;
             }
         }
+        if Theme.siyah: CoverLine { border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.r-cover-s; }
     }
 
     if !root.compact && root.playing: EqBars {
@@ -416,11 +418,13 @@ export component Sidebar inherits GlassPanel {
 
     side-pill := LiquidPill {
         span: Motion.sidebar;
-        fill: Theme.kind == 0 ? Theme.hover : Theme.pressed;
+        fill: Theme.siyah ? transparent : Theme.kind == 0 ? Theme.hover : Theme.pressed;
         radius: Theme.corner(10px);
-        bar: Theme.kind != 0;
+        bar: Theme.kind != 0 || Theme.siyah;
         springy: true;
     }
+
+    if Theme.siyah: Rectangle { x: parent.width - 1px; y: 0px; width: 1px; height: parent.height; background: Theme.glass-border; }
 
     VerticalLayout {
         padding: Theme.sp-12;
@@ -528,7 +532,10 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.statistics, ""); }
         }
 
-        Rectangle { height: root.compact ? Theme.sp-8 : Theme.sp-16; }
+        Rectangle {
+            height: root.compact ? Theme.sp-8 : Theme.sp-16;
+            if Theme.siyah: Rectangle { height: 1px; background: Theme.glass-border; }
+        }
 
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
         if !root.compact: HorizontalLayout {
@@ -588,7 +595,7 @@ export component Sidebar inherits GlassPanel {
         side-list := ListView {
             vertical-stretch: 1;
             // Klasik: kaydırma çubuğu raptiye ve nota simgelerinin üstüne binmesin.
-            vertical-scrollbar-policy: Theme.kind == 0 && root.compact ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+            bar-off: Theme.kind == 0 && root.compact;
             for item[i] in AppState.library: VerticalLayout {
               padding-right: Theme.kind == 0 && !root.compact ? 10px : 0px;
               if AppState.sidebar-query == "" || LibraryState.sidebar-matches(item.title, item.subtitle, AppState.sidebar-query): LibraryRow {
@@ -630,6 +637,10 @@ export component Sidebar inherits GlassPanel {
             compact: root.compact;
             active: FeedbackState.open;
             clicked => { FeedbackState.request(); }
+        }
+        if Theme.siyah: Rectangle {
+            height: 9px;
+            Rectangle { height: 1px; background: Theme.glass-border; }
         }
         HorizontalLayout {
             NavItem {

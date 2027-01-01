@@ -12,7 +12,7 @@ import { ListView } from "../components/autoscroll.slint";
 // çekmeceye bırakılınca sıranın sonuna eklenir.
 export component QueueDrawer inherits GlassPanel {
     elevated: true;
-    background: !Phone.active ? Theme.popup : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
+    background: !Phone.active ? (Theme.kind == 7 ? Theme.surface : Theme.popup) : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
     property <bool> recent;
 
     VerticalLayout {
