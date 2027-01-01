@@ -8,8 +8,8 @@ use std::rc::{Rc, Weak};
 use flowy_app::{
     AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, Flowfy, HomeState,
     LayoutSlots, LibraryState, MenuEntry, MenuState, NowPlayingView, NowState, OptionSheet, Page,
-    Pages, Phone, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem, Theme,
-    TrackRow, UpdateState,
+    Pages, Phone, QueueItem, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem,
+    Theme, TrackRow, UpdateState,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -741,6 +741,33 @@ pub fn siralama(s: &Sahne, tema: i32, on: &str) {
     tekerlek(3000.0);
     d.set_sort_field(0);
     d.set_sort_descending(false);
+}
+
+/// Çalandan sonra gelecek on şarkı.
+pub fn sira(s: &Sahne) {
+    let app = s.ui.global::<AppState>();
+    app.set_queue(model(
+        (0..10)
+            .map(|i| {
+                let p = SARKILAR[(i + 1) % 12];
+                QueueItem {
+                    title: p.0.into(),
+                    artist: p.1.into(),
+                    art: kapak(p.4),
+                    duration: p.3.into(),
+                    ..Default::default()
+                }
+            })
+            .collect(),
+    ));
+    app.set_queue_selected(model(vec![false; 10]));
+    app.set_queue_hidden(model(vec![false; 10]));
+    app.set_queue_liked(model(vec![false; 10]));
+    app.set_queue_keys(model(
+        (0..10)
+            .map(|i| format!("sira{i}").into())
+            .collect::<Vec<SharedString>>(),
+    ));
 }
 
 pub fn arama(s: &Sahne) {

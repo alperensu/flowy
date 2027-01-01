@@ -1182,18 +1182,33 @@ pub(crate) mod tests {
             }
             assert_eq!(
                 slots.get_ana_govde(),
-                if matches!(kind, 1..=3 | 7) { kind } else { 0 }
+                if matches!(kind, 1..=3 | 7 | 9) {
+                    kind
+                } else {
+                    0
+                }
             );
             assert_eq!(
                 slots.get_zemin(),
-                if matches!(kind, 2 | 3 | 7) { kind } else { 0 }
+                if matches!(kind, 2 | 3 | 7 | 9) {
+                    kind
+                } else {
+                    0
+                }
             );
             for slot in [
                 slots.get_tel_ana(),
                 slots.get_tel_calan(),
                 slots.get_tel_liste_basligi(),
             ] {
-                assert_eq!(slot, if matches!(kind, 1..=3 | 7) { kind } else { 0 });
+                assert_eq!(
+                    slot,
+                    if matches!(kind, 1..=3 | 7 | 9) {
+                        kind
+                    } else {
+                        0
+                    }
+                );
             }
             // Satırı bütün temalarda ortak bileşen çizer; başka değer satırları gizler.
             assert_eq!(slots.get_satir(), 0);
@@ -1202,18 +1217,40 @@ pub(crate) mod tests {
                 slots.get_oynatici(),
                 slots.get_kitaplik_sutunu(),
             ] {
-                assert_eq!(slot, if matches!(kind, 1..=3 | 7) { kind } else { 0 });
+                assert_eq!(
+                    slot,
+                    if matches!(kind, 1..=3 | 7 | 9) {
+                        kind
+                    } else {
+                        0
+                    }
+                );
             }
             assert_eq!(
                 slots.get_liste_basligi(),
-                if matches!(kind, 1..=3 | 7) { kind } else { 0 }
+                if matches!(kind, 1..=3 | 7 | 9) {
+                    kind
+                } else {
+                    0
+                }
             );
             assert_eq!(
                 slots.get_calan_govde(),
-                if matches!(kind, 1..=3 | 7) { kind } else { 0 }
+                if matches!(kind, 1..=3 | 7 | 9) {
+                    kind
+                } else {
+                    0
+                }
             );
             for slot in [slots.get_tel_gezinme(), slots.get_tel_mini()] {
-                assert_eq!(slot, if matches!(kind, 1 | 3 | 7) { kind } else { 0 });
+                assert_eq!(
+                    slot,
+                    if matches!(kind, 1 | 3 | 7 | 9) {
+                        kind
+                    } else {
+                        0
+                    }
+                );
             }
             assert_eq!(settings.get_light_theme(), light);
             if kind == 1 || kind == 2 {

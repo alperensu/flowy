@@ -355,6 +355,26 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     stopped("Flowfy telefonda çalan ekranı");
     g.set_motion_level(0);
     stopped("Flowfy hareket kapalı");
+
+    // Flowtube: kapağın ışığı durağan bir görseldir; çalarken de telefonda da sürekli çizim yoktur.
+    g.set_motion_level(2);
+    phone.set_now_open(false);
+    theme.set_kind(9);
+    stopped("Flowtube mini çalar");
+    phone.set_now_open(true);
+    stopped("Flowtube telefonda çalan ekranı");
+    phone.set_now_open(false);
+    phone.set_enabled(false);
+    window.set_size(PhysicalSize::new(1280, 800));
+    stopped("Flowtube çalarken");
+    a.set_window_minimized(true);
+    stopped("Flowtube arka planda");
+    a.set_window_minimized(false);
+    g.set_light_mode(true);
+    stopped("Flowtube hafif mod");
+    g.set_light_mode(false);
+    g.set_motion_level(0);
+    stopped("Flowtube hareket kapalı");
 }
 
 #[test]
