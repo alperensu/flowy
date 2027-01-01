@@ -224,7 +224,8 @@ export component SearchPage inherits Rectangle {
     // Flowfy telefon: başlık ve kutu temanın ölçüsündedir; şarkı satırları kenardan kenara uzanır.
     property <bool> tel: Phone.active && Theme.kind == 7;
     property <length> tel-pay: root.typing ? 4px : SearchState.status == 0 ? 0px
-        : SearchState.status == 2 && (root.kitapta || SearchState.tab == 0 || SearchState.tab == 4) ? 0px : 16px;
+        : SearchState.status == 2 && (root.kitapta || SearchState.tab == 0 || SearchState.tab == 4) ? 0px
+        : SearchState.status >= 3 ? 0px : 16px;
     property <bool> typing: ((root.ustte ? SearchState.ust-odak : field.has-focus) || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
 
 

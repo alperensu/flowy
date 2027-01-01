@@ -249,7 +249,7 @@ export component LibraryPage inherits Rectangle {
     // Flowfy telefon: başlık, süzgeçler ve satırlar temanındır; satırlar kenardan kenara uzanır.
     property <bool> tel: Theme.kind == 7 && Phone.active;
     property <int> gorunum: root.tel ? Flowfy.kitap-gorunum : LibraryState.density;
-    property <length> tel-pay: root.offline-view ? 0px : root.downloads ? 8px : root.tagview ? 8px : LibraryState.status == 1 && root.gorunum < 2 ? 0px : 16px;
+    property <length> tel-pay: root.offline-view ? 0px : root.downloads ? 8px : root.tagview ? 8px : LibraryState.status != 1 || root.gorunum < 2 ? 0px : 16px;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;

@@ -3,7 +3,7 @@ import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
 import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
 import { Card } from "cards.slint";
-import { Flowfy, SutunAdlari } from "../themes/flowfy/parcalar.slint";
+import { Flowfy, SutunAdlari, Cip as FlowfyCip } from "../themes/flowfy/parcalar.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "save_button.slint";
@@ -242,10 +242,37 @@ export component EmptyState inherits VerticalLayout {
     in property <bool> top: false;
     callback act;
 
-    alignment: root.top ? start : center;
-    padding-top: root.top ? 96px : Theme.sp-32;
+    // Flowfy: sayfanın üstünde #1f1f1f kart; başlık, bir cümle, beyaz düğme.
+    property <bool> kart: Theme.kind == 7;
+    alignment: root.top || root.kart ? start : center;
+    padding-top: root.kart ? (Phone.active ? 16px : 12px) : root.top ? 96px : Theme.sp-32;
     spacing: Theme.sp-12;
-    padding: Theme.sp-32;
+    padding: root.kart ? (Phone.active ? 16px : 12px) : Theme.sp-32;
+
+    if root.kart: Rectangle {
+        height: kart-ic.preferred-height;
+        border-radius: Theme.r-panel;
+        background: Flowfy.el;
+        kart-ic := VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            Text { text: root.title; font-family: Theme.font-display; font-size: Flowfy.yazi(Phone.active ? 22px : 24px); font-weight: 700; color: Theme.text; wrap: word-wrap; }
+            if root.body != "": Text { text: root.body; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+            if root.action != "": HorizontalLayout {
+                padding-top: 12px;
+                alignment: start;
+                FlowfyCip {
+                    text: root.action;
+                    kalin: true;
+                    secilir: false;
+                    sol: 16px;
+                    zemin: #ffffff;
+                    murekkep: #000000;
+                    clicked => { root.act(); }
+                }
+            }
+        }
+    }
 
     // Girişte simge büyüyerek, metinler sırayla belirir (hareket kapalıyken anında).
     property <bool> shown: Motion.level == 0;
@@ -254,11 +281,11 @@ export component EmptyState inherits VerticalLayout {
     init => { root.shown = true; }
     Timer {
         interval: 6s;
-        running: root.breathing;
+        running: root.breathing && !root.kart;
         triggered => { root.breathing = false; }
     }
 
-    HorizontalLayout {
+    if !root.kart: HorizontalLayout {
         alignment: center;
         Rectangle {
             width: 56px;
@@ -289,7 +316,7 @@ export component EmptyState inherits VerticalLayout {
             }
         }
     }
-    Text {
+    if !root.kart: Text {
         text: root.title;
         font-family: Theme.font-display;
         font-size: Theme.fs-20;
@@ -300,7 +327,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 3; duration: Motion.base; easing: Motion.enter; }
     }
-    if root.body != "": Text {
+    if !root.kart && root.body != "": Text {
         text: root.body;
         font-size: Theme.fs-13;
         color: Theme.text-2;
@@ -309,7 +336,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 6; duration: Motion.base; easing: Motion.enter; }
     }
-    if root.action != "": HorizontalLayout {
+    if !root.kart && root.action != "": HorizontalLayout {
         alignment: center;
         padding-top: Theme.sp-4;
         PillButton {

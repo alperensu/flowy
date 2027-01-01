@@ -153,7 +153,7 @@ export component TelMini inherits Rectangle {
             x: deck.dx;
             width: parent.width;
             title: deck.holding ? deck.hold-title : AppState.now.title;
-            artist: deck.holding ? deck.hold-artist : AppState.now.artist;
+            artist: (Pages.offline ? @tr("Çevrimdışı") + " • " : "") + (deck.holding ? deck.hold-artist : AppState.now.artist);
         }
         if deck.dx != 0px: MiniAd {
             x: deck.dx + (deck.dx < 0px ? parent.width : -parent.width);

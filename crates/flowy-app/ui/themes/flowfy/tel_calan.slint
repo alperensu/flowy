@@ -179,16 +179,6 @@ component TelTuslar inherits Rectangle {
 component TelAraclar inherits Rectangle {
     // Yatayda söz kartı yoktur: sözler buradan açılır.
     in property <bool> sozlu;
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.phone-section = 14;
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     HorizontalLayout {
         x: -13px;
         width: self.preferred-width;
@@ -267,7 +257,7 @@ component CalanUst inherits Rectangle {
         width: parent.width - 88px;
         alignment: center;
         Text {
-            text: AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı"))
+            text: Pages.offline ? @tr("Çevrimdışı") : AppState.sleep-active ? (AppState.sleep-end-of-track ? @tr("Şarkı bitince duracak.") : AppState.sleep-text != "" ? @tr("Kalan: ") + AppState.sleep-text : @tr("Uyku zamanlayıcısı"))
                 : NowState.context-name != "" ? @tr("Listeden çalıyor") : @tr("Şimdi çalıyor");
             font-size: Flowfy.yazi(13px);
             color: #ffffff;
@@ -714,6 +704,17 @@ export component TelCalanSayfa inherits Rectangle {
     property <bool> open: Phone.now-open;
     property <float> p: 0;
     property <bool> instant: false;
+    // Cihaz seçimi mini çalardan da açılır: seçimi her zaman yaşayan bu konak işler.
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => {
+        if OptionSheet.pick-owner == "handoff" {
+            if HandoffState.sheet-pick(OptionSheet.pick-index) {
+                Phone.now-open = false;
+                SettingsState.phone-section = 14;
+                AppState.navigate(Page.settings, "");
+            }
+        }
+    }
     animate p { duration: root.instant ? 0ms : Motion.panels; easing: root.open ? Motion.enter : Motion.exit; }
     changed open => { root.p = root.open ? 1 : 0; }
     init => { root.p = root.open ? 1 : 0; }
