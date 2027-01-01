@@ -77,6 +77,7 @@ component MenuItemRow inherits Rectangle {
         colorize: root.entry.active && root.enabled ? Theme.accent-label : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
         source: root.entry.icon == "list-plus" ? @image-url("../icons/list-plus.svg")
             : root.entry.icon == "skip-forward" ? @image-url("../icons/skip-forward.svg")
+            : root.entry.icon == "scissors" ? @image-url("../icons/scissors.svg")
             : root.entry.icon == "plus" ? @image-url("../icons/plus.svg")
             : root.entry.icon == "heart" ? @image-url("../icons/heart.svg")
             : root.entry.icon == "heart-fill" ? @image-url("../icons/heart-fill.svg")

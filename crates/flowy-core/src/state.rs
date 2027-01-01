@@ -446,10 +446,6 @@ impl AppCommand {
                 | Self::ResetTune
                 | Self::SetSongTune(_)
                 | Self::SetRememberTune(_)
-                | Self::SetSongTrimStartNow
-                | Self::SetSongTrimEndNow
-                | Self::ListenToSongTrim
-                | Self::ResetSongTrim
         )
     }
 }
@@ -609,9 +605,8 @@ pub struct AudioSettings {
     pub remember_tune: bool,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
-    pub song_trim_start_ms: u64,
-    pub song_trim_end_ms: u64,
-    pub song_trim_active: bool,
+    /// The current song's trim (none in a shared session).
+    pub song_trim: Option<flowy_store::SongTrim>,
     pub song_trim_allowed: bool,
 }
 
@@ -633,9 +628,7 @@ impl Default for AudioSettings {
             remember_tune: false,
             loop_a_ms: None,
             loop_b_ms: None,
-            song_trim_start_ms: 0,
-            song_trim_end_ms: 0,
-            song_trim_active: false,
+            song_trim: None,
             song_trim_allowed: true,
         }
     }

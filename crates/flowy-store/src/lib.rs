@@ -36,8 +36,8 @@ mod stats;
 mod sync;
 mod taste;
 mod text;
-mod track_tune;
 mod track_trim;
+mod track_tune;
 mod worker;
 mod yt_sync;
 
@@ -137,8 +137,8 @@ pub use sync::{
 };
 pub use taste::{TasteProfile, normalize_name};
 pub use text::{MAX_PLAYLIST_NAME_CHARS, clean_playlist_name, safe_text};
-pub use track_tune::{MAX_SONG_TUNES, SongTune, SongTuneEntry};
 pub use track_trim::SongTrim;
+pub use track_tune::{MAX_SONG_TUNES, SongTune, SongTuneEntry};
 pub use worker::{JobError, JobResult, StoreWorker};
 pub use yt_sync::{LikeMerge, PlaylistMerge};
 

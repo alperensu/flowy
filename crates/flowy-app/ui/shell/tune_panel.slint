@@ -65,44 +65,44 @@ component TuneRule inherits Rectangle {
     background: Theme.text.with-alpha(0.078);
 }
 
-component SongTrimPanel inherits VerticalLayout {
+component TrimBoundary inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label;
+    callback set;
     spacing: Theme.sp-8;
     Text {
-        text: @tr("Şarkı kırpma");
-        color: Theme.text;
+        text: root.text;
+        color: Theme.text-2;
         font-size: Theme.fs-13;
-        font-weight: Theme.w-strong;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    PillButton {
+        text: @tr("Şimdiye ayarla");
+        accessible-label: root.label;
+        enabled: AppState.now.has-track && AudioState.song-trim-allowed;
+        clicked => { root.set(); }
+    }
+}
+
+component SongTrimPanel inherits VerticalLayout {
+    spacing: Theme.sp-8;
+    TrimBoundary {
+        text: @tr("Başlangıç: {}", AudioState.song-trim-start-text);
+        label: @tr("Başlangıcı şimdiye ayarla");
+        set => { AudioState.set-song-trim-start-now(); }
+    }
+    TrimBoundary {
+        text: AudioState.song-trim-end-text == ""
+            ? @tr("Bitiş: şarkının sonu")
+            : @tr("Bitiş: {}", AudioState.song-trim-end-text);
+        label: @tr("Bitişi şimdiye ayarla");
+        set => { AudioState.set-song-trim-end-now(); }
     }
     HorizontalLayout {
         spacing: Theme.sp-8;
-        Text {
-            text: @tr("Başlangıç") + ": " + AudioState.song-trim-start-text;
-            color: Theme.text-2;
-            font-size: Theme.fs-12;
-            horizontal-stretch: 1;
-        }
-        PillButton {
-            text: @tr("Başlangıcı şimdiye ayarla");
-            enabled: AppState.now.has-track && AudioState.song-trim-allowed;
-            clicked => { AudioState.set-song-trim-start-now(); }
-        }
-    }
-    HorizontalLayout {
-        spacing: Theme.sp-8;
-        Text {
-            text: @tr("Bitiş") + ": " + AudioState.song-trim-end-text;
-            color: Theme.text-2;
-            font-size: Theme.fs-12;
-            horizontal-stretch: 1;
-        }
-        PillButton {
-            text: @tr("Bitişi şimdiye ayarla");
-            enabled: AppState.now.has-track && AudioState.song-trim-allowed;
-            clicked => { AudioState.set-song-trim-end-now(); }
-        }
-    }
-    HorizontalLayout {
-        spacing: Theme.sp-8;
+        alignment: start;
         PillButton {
             text: @tr("Kırpmayı dinle");
             enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
@@ -115,8 +115,8 @@ component SongTrimPanel inherits VerticalLayout {
         }
     }
     if !AudioState.song-trim-allowed: Text {
-        text: @tr("Birlikte dinleme veya telefon kumandasında kullanılamaz.");
-        color: Theme.text-3;
+        text: @tr("Birlikte dinlerken şarkılar kırpılmadan çalar.");
+        color: Theme.text-2;
         font-size: Theme.fs-12;
         wrap: word-wrap;
     }
@@ -201,6 +201,11 @@ component TuneContent inherits VerticalLayout {
         toggled(v) => { AudioState.set-remember-tune(v); }
     }
     TuneRule { }
+    Text {
+        text: @tr("Şarkı kırpma");
+        color: Theme.text;
+        font-size: Theme.fs-13;
+    }
     SongTrimPanel { }
     TuneRule { }
     Text {
@@ -409,7 +414,7 @@ component ToolRule inherits HorizontalLayout {
 component ClassicTune inherits VerticalLayout {
     // Çubuk dar: Sözler, Cihazlar ve şarkı menüsü çubukta değil, buradadır.
     in property <bool> short;
-    // Açık bölüm: 0 yok, 1 ses efekti, 2 A-B döngü, 3 hız seçenekleri.
+    // Açık bölüm: 0 yok, 1 ses efekti, 2 A-B döngü, 3 hız seçenekleri, 4 şarkı kırpma.
     property <int> section;
     property <[string]> effects: [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi"), @tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")];
     function flip(n: int) {
@@ -419,6 +424,12 @@ component ClassicTune inherits VerticalLayout {
     padding-top: Theme.sp-16;
     padding-bottom: Theme.sp-12;
     spacing: 0px;
+    init => {
+        if AudioState.show-trim {
+            root.section = 4;
+            AudioState.show-trim = false;
+        }
+    }
 
     // Odak panelin içine alınır; halka yalnız Tab ile bir satıra geçilince görünür.
     FocusScope {
@@ -520,7 +531,7 @@ component ClassicTune inherits VerticalLayout {
     ToolRow {
         text: @tr("Şarkı kırpma");
         value: AudioState.song-trim-active
-            ? AudioState.song-trim-start-text + " – " + AudioState.song-trim-end-text
+            ? AudioState.song-trim-start-text + (AudioState.song-trim-end-text == "" ? " →" : " → " + AudioState.song-trim-end-text)
             : @tr("Kapalı");
         arrow: true;
         open: root.section == 4;

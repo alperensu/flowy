@@ -1006,9 +1006,12 @@ export global AudioState {
     in-out property <bool> song-tune-offered;
     callback set-song-tune(bool);
     in-out property <string> song-trim-start-text: "0:00";
-    in-out property <string> song-trim-end-text: "0:00";
+    // Boş: bitiş kırpılmadı.
+    in-out property <string> song-trim-end-text;
     in-out property <bool> song-trim-active;
     in-out property <bool> song-trim-allowed: true;
+    // Şarkı menüsünden gelindi: panel kırpma bölümü açık başlar.
+    in-out property <bool> show-trim;
     callback set-song-trim-start-now();
     callback set-song-trim-end-now();
     callback listen-to-song-trim();

@@ -412,7 +412,7 @@ pub struct AudioView {
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
     pub song_trim_start_ms: u64,
-    pub song_trim_end_ms: u64,
+    pub song_trim_end_ms: Option<u64>,
     pub song_trim_active: bool,
     pub song_trim_allowed: bool,
 }
@@ -442,9 +442,9 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
             .map_or(0, |i| i as i32 + 1),
         loop_a_ms: s.loop_a_ms,
         loop_b_ms: s.loop_b_ms,
-        song_trim_start_ms: s.song_trim_start_ms,
-        song_trim_end_ms: s.song_trim_end_ms,
-        song_trim_active: s.song_trim_active,
+        song_trim_start_ms: s.song_trim.map_or(0, |t| t.start_ms),
+        song_trim_end_ms: s.song_trim.and_then(|t| t.end_ms),
+        song_trim_active: s.song_trim.is_some(),
         song_trim_allowed: s.song_trim_allowed,
     }
 }
@@ -591,8 +591,12 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_loop_b_ms(v.loop_b_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
     st.set_loop_text(loop_label(v.loop_a_ms, v.loop_b_ms).into());
     st.set_loop_active(v.loop_a_ms.is_some() && v.loop_b_ms.is_some());
-    st.set_song_trim_start_text(time_text(v.song_trim_start_ms).into());
-    st.set_song_trim_end_text(time_text(v.song_trim_end_ms).into());
+    st.set_song_trim_start_text(crate::bridge::format_ms(v.song_trim_start_ms));
+    st.set_song_trim_end_text(
+        v.song_trim_end_ms
+            .map(crate::bridge::format_ms)
+            .unwrap_or_default(),
+    );
     st.set_song_trim_active(v.song_trim_active);
     st.set_song_trim_allowed(v.song_trim_allowed);
     // Seçici adları yalnız değiştiyse yeniden kurulur (kaydırıcı sürüklerken boşuna yenilenmez).
@@ -604,15 +608,6 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     if !same {
         let names: Vec<SharedString> = v.preset_names.iter().map(|n| n.as_str().into()).collect();
         st.set_presets(ModelRc::new(VecModel::from(names)));
-    }
-
-    fn time_text(ms: u64) -> String {
-        let seconds = ms / 1000;
-        if seconds >= 3600 {
-            format!("{}:{:02}:{:02}", seconds / 3600, seconds % 3600 / 60, seconds % 60)
-        } else {
-            format!("{}:{:02}", seconds / 60, seconds % 60)
-        }
     }
 }
 

@@ -828,8 +828,12 @@ pub struct TrackSource {
     dev_rate: u32,
     dev_ch: usize,
     duration_ms: Option<u64>,
+    /// Per-song end cut (only below the duration).
     trim_end_ms: Option<u64>,
-    trim_end_active: bool,
+    /// The end cut applies: playback is before it and came there from inside.
+    trim_end_armed: bool,
+    /// An A-B loop that reaches beyond the end cut wins over it.
+    loop_b_ms: Option<u64>,
     loudness_db: Option<f32>,
     gain: f32,
     base_ms: u64,
@@ -1085,7 +1089,8 @@ impl TrackSource {
             dev_ch,
             duration_ms,
             trim_end_ms: None,
-            trim_end_active: false,
+            trim_end_armed: false,
+            loop_b_ms: None,
             loudness_db,
             gain: 1.0,
             base_ms,
@@ -1132,24 +1137,46 @@ impl TrackSource {
         self.duration_ms
     }
 
-    /// Applies a per-song endpoint. A seek into the cut tail arms it again only when seeking
-    /// back before the endpoint.
+    /// Ends the track at `end_ms`. A position already past it keeps playing to the natural end;
+    /// seeking back before it arms the cut again.
     pub fn set_trim_end_ms(&mut self, end_ms: Option<u64>) {
-        self.trim_end_ms = end_ms;
-        self.trim_end_active = end_ms.is_some_and(|end| self.position_ms() < end);
+        self.trim_end_ms = end_ms.filter(|end| self.duration_ms.is_none_or(|d| *end < d));
+        self.arm_trim(self.position_ms());
     }
 
-    fn trim_remaining_frames(&self) -> Option<u64> {
-        let end = self.trim_end_ms.filter(|_| self.trim_end_active)?;
-        Some(
-            end.saturating_sub(self.position_ms())
-                .saturating_mul(self.dev_rate as u64)
-                / 1000,
-        )
+    /// The B point of a running A-B loop (`None`: no loop).
+    pub fn set_loop_b_ms(&mut self, b_ms: Option<u64>) {
+        if self.loop_b_ms != b_ms {
+            self.loop_b_ms = b_ms;
+            self.arm_trim(self.position_ms());
+        }
+    }
+
+    fn arm_trim(&mut self, pos_ms: u64) {
+        self.trim_end_armed = self
+            .trim_end_ms
+            .is_some_and(|end| pos_ms < end && self.loop_b_ms.is_none_or(|b| b < end));
+    }
+
+    /// Where this pass ends: the armed end cut, else the duration.
+    pub fn end_ms(&self) -> Option<u64> {
+        self.trim_end_ms
+            .filter(|_| self.trim_end_armed)
+            .or(self.duration_ms)
+    }
+
+    /// Frames left until the armed end cut.
+    fn trim_frames_left(&self) -> Option<u64> {
+        let end = self.trim_end_ms.filter(|_| self.trim_end_armed)?;
+        let total = end.saturating_sub(self.base_ms) * u64::from(self.dev_rate) / 1000;
+        Some(total.saturating_sub(self.frames_out))
     }
 
     pub(crate) fn eof_frames(&self) -> Option<usize> {
-        self.eof_frames
+        // The end cut is as known an end as the decoder's: the last frames get faded too.
+        self.trim_frames_left()
+            .map(|left| left as usize)
+            .or(self.eof_frames)
     }
 
     /// Capacity of the PCM queue in samples (stays bounded: tests use this).
@@ -1186,7 +1213,7 @@ impl TrackSource {
         };
         self.base_ms = ms;
         self.frames_out = 0;
-        self.trim_end_active = self.trim_end_ms.is_some_and(|end| ms < end);
+        self.arm_trim(ms);
         self.eof_frames = None;
         let mut g = self.pipe.st.lock().unwrap();
         g.q.clear();
@@ -1211,7 +1238,7 @@ impl FrameSource for TrackSource {
     fn read(&mut self, out: &mut [f32]) -> usize {
         let mut g = self.pipe.st.lock().unwrap();
         let mut n = out.len().min(g.q.len());
-        if let Some(left) = self.trim_remaining_frames() {
+        if let Some(left) = self.trim_frames_left() {
             n = n.min(left as usize * self.dev_ch);
         }
         n -= n % self.dev_ch;
@@ -1231,34 +1258,32 @@ impl FrameSource for TrackSource {
 
     fn available(&self) -> usize {
         let available = self.pipe.st.lock().unwrap().q.len();
-        self.trim_remaining_frames()
+        self.trim_frames_left()
             .map_or(available, |left| available.min(left as usize * self.dev_ch))
     }
 
     fn finished(&self) -> bool {
         let g = self.pipe.st.lock().unwrap();
-        (g.eof && g.q.is_empty() && g.seek.is_none())
-            || self.trim_remaining_frames() == Some(0)
+        (g.eof && g.q.is_empty() && g.seek.is_none()) || self.trim_frames_left() == Some(0)
     }
 
     fn remaining_frames(&self) -> Option<u64> {
-        let natural = self.duration_ms.map(|d| {
+        if let Some(left) = self.trim_frames_left() {
+            return Some(left);
+        }
+        self.duration_ms.map(|d| {
             d.saturating_sub(self.position_ms())
                 .saturating_mul(self.dev_rate as u64)
                 / 1000
-        });
-        match (self.trim_remaining_frames(), natural) {
-            (Some(trim), Some(natural)) => Some(trim.min(natural)),
-            (Some(trim), None) => Some(trim),
-            (None, natural) => natural,
-        }
+        })
     }
 
     fn tail_envelope(&self, tail_frames: usize, block_frames: usize, out: &mut Vec<f32>) -> bool {
         let g = self.pipe.st.lock().unwrap();
         // Only when the decoder has reached the end and nothing is pending: the queue then
         // holds exactly the rest of the track.
-        if !g.eof || g.seek.is_some() || g.failure.is_some() {
+        // With an end cut the queue's tail is not what will be heard.
+        if self.trim_end_armed || !g.eof || g.seek.is_some() || g.failure.is_some() {
             return false;
         }
         let ch = self.dev_ch;
@@ -1274,6 +1299,10 @@ impl FrameSource for TrackSource {
 
     fn take_failure(&mut self) -> Option<SourceFailure> {
         let f = self.pipe.st.lock().unwrap().failure.take()?;
+        // A failure behind the end cut is not heard.
+        if self.trim_frames_left() == Some(0) {
+            return None;
+        }
         Some(match f {
             DecodeError::Expired => SourceFailure::Expired {
                 at_ms: self.position_ms(),
