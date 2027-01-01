@@ -52,7 +52,7 @@ fn rig(trims: &[(&str, u64, Option<u64>)]) -> Rig {
 
 /// The controller runs on its own thread: give it time to act.
 fn settle() {
-    std::thread::sleep(Duration::from_millis(100));
+    std::thread::sleep(Duration::from_millis(300));
 }
 
 impl Rig {
@@ -62,6 +62,8 @@ impl Rig {
             start: 0,
             source: QueueSource::Search,
         });
+        self.sink
+            .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
         settle();
     }
 
@@ -152,6 +154,8 @@ fn a_song_without_a_trim_sends_nothing_new() {
     let r = rig(&[]);
     r.play(&["a", "b"]);
     r.hear(PlayerEvent::NearEnd { remaining_ms: 1 });
+    r.sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
     assert_eq!(r.starts(), [0]);
     assert!(r.end_cuts().is_empty());
     assert!(r.next_trims().is_empty());
@@ -235,6 +239,9 @@ fn the_preloaded_song_carries_its_own_trim() {
     let r = rig(&[("b", 15_000, Some(60_000))]);
     r.play(&["a", "b"]);
     r.hear(PlayerEvent::NearEnd { remaining_ms: 1 });
+    r.sink.wait_for("next trim", |c| {
+        matches!(c, PlayerCommand::SetNextTrim { .. })
+    });
     assert_eq!(r.next_trims(), [(15_000, Some(60_000))]);
 }
 
