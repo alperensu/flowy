@@ -226,6 +226,16 @@ fn flowfy_desktop_home_and_side_library_come_back_where_they_were() {
         .collect();
     ui.global::<AppState>()
         .set_library(ModelRc::new(VecModel::from(library)));
+    let rows: Vec<Sirt> = (0..60)
+        .map(|i| Sirt {
+            index: i,
+            ad: format!("Plak {i:02}").into(),
+            sira: -1,
+            ..Default::default()
+        })
+        .collect();
+    ui.global::<Plakci>()
+        .set_raf(ModelRc::new(VecModel::from(rows)));
     settle();
     stays(&ui, "Kart 02-00", (800.0, 500.0), (0.0, -400.0));
     stays(&ui, "Plak 12", (150.0, 500.0), (0.0, -400.0));
