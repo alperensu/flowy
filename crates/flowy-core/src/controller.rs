@@ -4218,6 +4218,11 @@ impl Controller {
             audible: false,
             taste_off: self.cur_taste_off,
             length_ms: None,
+            source: self
+                .queue
+                .current_from_context()
+                .then(|| self.queue.source().and_then(QueueSource::played_key))
+                .flatten(),
         });
         let shown = (self.ax.tune, self.ax.song.remembered);
         self.begin_song_tune(Some(&track));
@@ -5813,6 +5818,13 @@ impl Controller {
             })
             .flatten();
         // Synchronous like the other store writes; this runs on the core thread, not the UI's.
+        // Counted whether or not listening statistics are kept: it only orders the library.
+        if counted
+            && let Some((kind, key)) = &s.source
+            && let Err(e) = self.store.count_source_play(kind, key)
+        {
+            eprintln!("[uyarı] flowy-core: dinlenme sayılamadı: {e:#}");
+        }
         if matches!(self.store.record_listen_with(ev, s.taste_off), Ok(true))
             && let Some((artist_id, track_id)) = target
         {

@@ -38,6 +38,22 @@ pub enum QueueSource {
 }
 
 impl QueueSource {
+    /// The `(kind, key)` under which listens of this source are kept
+    /// (`flowy_store::PlayedSource`): albums, artists and playlists. Keys that have no
+    /// recorded source (liked songs, smart lists) are harmless: counting only updates rows.
+    pub fn played_key(&self) -> Option<(&'static str, String)> {
+        let (kind, key) = match self {
+            QueueSource::Album(id) => ("album", id.clone()),
+            QueueSource::Artist(id) => ("artist", id.clone()),
+            QueueSource::Playlist(id) => match crate::local_playlist_id(id) {
+                Some(n) => ("local", n.to_string()),
+                None => ("playlist", id.clone()),
+            },
+            _ => return None,
+        };
+        (!key.is_empty()).then_some((kind, key))
+    }
+
     /// Public YouTube Music sources that another account can resolve.
     pub fn from_shared_id(id: &str) -> Option<Self> {
         if id.len() > 40
