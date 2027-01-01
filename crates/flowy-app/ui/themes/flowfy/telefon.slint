@@ -357,6 +357,7 @@ export component TelKitaplikUst inherits VerticalLayout {
                 size: 44px;
                 icon-size: 22px;
                 show-dot: false;
+                colors: Flowfy.ak;
                 icon: @image-url("../../icons/grafik.svg");
                 label: @tr("İstatistikler");
                 clicked => { AppState.navigate(Page.statistics, ""); }
@@ -369,6 +370,7 @@ export component TelKitaplikUst inherits VerticalLayout {
                 size: 44px;
                 icon-size: 25px;
                 show-dot: false;
+                colors: Flowfy.ak;
                 enabled: root.kartli;
                 icon: @image-url("../../icons/search.svg");
                 label: @tr("Kitaplığı filtrele");
@@ -379,6 +381,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             alignment: center;
             Simge {
                 size: 44px;
+                colors: Flowfy.ak;
                 icon-size: 28px;
                 show-dot: false;
                 icon: @image-url("../../icons/plus.svg");
@@ -436,6 +439,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             content-width: max(self.width, cipler.preferred-width);
             content-height: self.height;
             cipler := HorizontalLayout {
+                x: 0;
                 width: self.preferred-width;
                 padding-left: 16px;
                 padding-right: 16px;

@@ -209,8 +209,11 @@ export component SagPanel inherits Panel {
                         padding-top: 14px;
                         spacing: 8px;
                         KartBasligi { text: @tr("Söz önizlemesi"); }
+                        // Söylenen satır tek başına durur; yeri iki satırlıktır, satır değişince kart oynamaz.
                         if root.synced || NowState.lyrics-kind == 2: VerticalLayout {
-                            for k in 4: VerticalLayout {
+                            min-height: Flowfy.yazi(56px);
+                            alignment: start;
+                            for k in (root.synced ? 1 : 2): VerticalLayout {
                                 if root.satir(k) != "": Text {
                                     text: root.satir(k);
                                     font-family: Theme.font-display;

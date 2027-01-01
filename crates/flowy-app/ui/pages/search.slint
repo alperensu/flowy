@@ -298,7 +298,7 @@ export component SearchPage inherits Rectangle {
         // Flowfy: kart ızgarası 12, satırlar 24 px içeriden başlar (kartın kendi payı 12 px).
         padding-left: root.tel ? root.tel-pay : root.ustte ? ((root.sonuclu && (SearchState.tab == 5 || root.kitapta)) || (!root.typing && SearchState.status == 0) ? 0px : root.sonuclu && SearchState.tab >= 1 && SearchState.tab <= 3 ? 12px : 24px) : Theme.sp-32;
         padding-right: root.ustte || root.tel ? self.padding-left : Theme.sp-16;
-        padding-top: root.tel ? 0px : root.ustte ? (root.sonuclu ? 16px + Flowfy.boy(32px) + 16px : 16px) : Theme.sp-32;
+        padding-top: root.tel ? 0px : root.ustte ? (root.sonuclu ? 16px + Flowfy.boy(32px) : 0px) : Theme.sp-32;
         spacing: root.tel ? 12px : Theme.sp-16;
 
         if root.tel: TelUst { text: @tr("Ara"); padding-left: 16px - root.tel-pay; }
@@ -313,7 +313,7 @@ export component SearchPage inherits Rectangle {
             padding-right: root.tel ? 16px - root.tel-pay : Phone.active ? 0px : Theme.sp-16;
             field := TextField {
                 // Flowfy telefon: beyaz, 4 px köşeli 48 px kutu.
-                height: root.tel ? 48px : 44px;
+                height: root.ustte ? 0px : root.tel ? 48px : 44px;
                 border-radius: root.tel ? 4px : Theme.corner(22px);
                 border-width: root.tel ? 0px : Theme.border-w;
                 background: root.tel ? #ffffff : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);

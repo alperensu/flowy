@@ -75,6 +75,7 @@ export component Calma inherits Rectangle {
         width: 32px;
         height: 32px;
         colors: Flowfy.simge;
+        glyph-size: 17px;
         kind: "repeat";
         state: AppState.now.repeat;
         badge: AppState.now.repeat == 2 ? "1" : "";
@@ -118,7 +119,7 @@ export component Konum inherits HorizontalLayout {
     }
     // Tıklama kalan süre ile toplam süre arasında geçer, tercih saklanır.
     Sure {
-        property <bool> kalan: SettingsState.time-remaining(true);
+        property <bool> kalan: SettingsState.time-remaining(false);
         property <bool> acik: !Phone.active && AppState.now.has-track;
         text: root.sure <= 0 ? "0:00" : self.kalan ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : AppState.now.duration-text;
         accessible-role: button;

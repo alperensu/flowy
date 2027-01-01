@@ -17,8 +17,8 @@ use slint::platform::{
     Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
 };
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, PhysicalSize, Rgba8Pixel, SharedPixelBuffer,
-    SharedString, VecModel, Window, WindowSize,
+    Color, ComponentHandle, Image, ModelRc, PhysicalSize, SharedString, VecModel, Window,
+    WindowSize,
 };
 
 struct Yuzey {
@@ -63,85 +63,206 @@ fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(v))
 }
 
-/// Düz renkli, geometrik örnek kapak.
+/// Taslaklardaki örnek kapaklar (bu proje için çizilmiş düz renkli şekiller), satır başına bir SVG.
 fn kapak(i: usize) -> Image {
-    let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(320, 320);
-    let colors = [
-        [0x201c48, 0x48468b, 0x9570af],
-        [0xe96836, 0xf4bd4a, 0x271860],
-        [0x008a83, 0xf3ac27, 0xfff3de],
-        [0x112850, 0xc91c3b, 0x9bd5dc],
-        [0xf9a7bd, 0xbb1452, 0x77385e],
-        [0x323862, 0x98a9ed, 0xffdda3],
-        [0xda9617, 0xf05d24, 0x2437a0],
-        [0x7bacdb, 0x155296, 0xedd691],
-        [0x465829, 0x9ace3e, 0xd4e1a2],
-    ];
-    for (n, p) in pixels.make_mut_slice().iter_mut().enumerate() {
-        let x = n % 320;
-        let y = n / 320;
-        let j = if i == 0 {
-            if x + y > 400 {
-                1
-            } else if y > 200 {
-                2
-            } else {
-                0
-            }
-        } else if (x as f32 - 160.0).hypot(y as f32 - 160.0) < 82.0 {
-            2
-        } else {
-            usize::from((x + y) / (80 + i * 10) % 2 == 1)
-        };
-        let v = colors[i % colors.len()][j];
-        *p = Rgba8Pixel::new((v >> 16) as u8, (v >> 8) as u8, v as u8, 255);
-    }
-    Image::from_rgba8(pixels)
+    let govde = include_str!("ornek/kapaklar.txt")
+        .lines()
+        .nth(i % 16)
+        .expect("örnek kapak");
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 100 100">{govde}</svg>"#
+    );
+    Image::load_from_svg_data(svg.as_bytes()).expect("örnek kapak")
 }
 
+/// Ad, sanatçı, albüm, süre, kapak, beğeni, eklenme: taslaklardaki örnek şarkılar.
+type Parca = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    usize,
+    bool,
+    &'static str,
+);
+const SARKILAR: [Parca; 12] = [
+    (
+        "Her Şeyi Yak",
+        "Duman",
+        "Belki Alışman Lazım",
+        "4:05",
+        0,
+        true,
+        "3 gün önce",
+    ),
+    (
+        "Dönence",
+        "Barış Manço",
+        "Sözüm Meclisten Dışarı",
+        "5:18",
+        1,
+        false,
+        "3 gün önce",
+    ),
+    (
+        "Ele Güne Karşı Yapayalnız (Canlı, Harbiye Açıkhava Konseri, 2013)",
+        "MFÖ",
+        "Ele Güne Karşı",
+        "3:52",
+        2,
+        true,
+        "1 hafta önce",
+    ),
+    (
+        "Группа крови",
+        "Кино",
+        "Группа крови",
+        "4:46",
+        4,
+        false,
+        "2 hafta önce",
+    ),
+    (
+        "Geri Dön",
+        "Sezen Aksu",
+        "Sezen Aksu Söylüyor",
+        "4:21",
+        3,
+        false,
+        "12 Ara 2026",
+    ),
+    (
+        "夜に駆ける",
+        "YOASOBI",
+        "THE BOOK",
+        "4:21",
+        10,
+        true,
+        "12 Ara 2026",
+    ),
+    (
+        "Paramparça",
+        "Teoman",
+        "Teoman",
+        "4:32",
+        6,
+        false,
+        "4 Ara 2026",
+    ),
+    (
+        "Sil Baştan",
+        "Şebnem Ferah",
+        "Can Kırıkları",
+        "4:49",
+        7,
+        true,
+        "28 Kas 2026",
+    ),
+    (
+        "Cambaz",
+        "mor ve ötesi",
+        "Dünya Yalan Söylüyor",
+        "4:12",
+        11,
+        false,
+        "20 Kas 2026",
+    ),
+    (
+        "Arsız Gönül",
+        "Athena",
+        "Her Şey Yolunda",
+        "3:46",
+        12,
+        false,
+        "9 Kas 2026",
+    ),
+    (
+        "Bir Derdim Var",
+        "mor ve ötesi",
+        "Dünya Yalan Söylüyor",
+        "3:58",
+        11,
+        false,
+        "9 Kas 2026",
+    ),
+    (
+        "Senden Daha Güzel",
+        "Duman",
+        "Seni Kendime Sakladım",
+        "3:41",
+        5,
+        true,
+        "9 Kas 2026",
+    ),
+];
+
+/// Ad, alt yazı, tür, kapak: taslaklardaki örnek kitaplık.
+const KITAPLIK: [(&str, &str, &str, usize); 16] = [
+    ("Beğenilenler", "Çalma listesi • 312 şarkı", "liked", 11),
+    ("Gece yolu", "Çalma listesi • 48 şarkı", "local", 10),
+    ("Yolculuk", "Klasör • 6 liste", "folder", 7),
+    ("Rock", "Çalma listesi • 126 şarkı", "local", 12),
+    ("Sabah kahvesi", "Çalma listesi • 32 şarkı", "local", 8),
+    ("Halı saha", "Çalma listesi • 41 şarkı", "local", 9),
+    ("90lar Türkçe", "Çalma listesi • 210 şarkı", "local", 3),
+    ("Duman", "Sanatçı", "artist", 0),
+    ("Yağmur", "Çalma listesi • 27 şarkı", "local", 4),
+    ("Arabada", "Çalma listesi • 88 şarkı", "local", 6),
+    ("Anadolu rock", "Çalma listesi • 64 şarkı", "local", 2),
+    ("Spor", "Çalma listesi • 53 şarkı", "local", 9),
+    ("Uyku", "Çalma listesi • 19 şarkı", "local", 1),
+    ("Şebnem Ferah", "Sanatçı", "artist", 7),
+    ("Eski kasetler", "Çalma listesi • 73 şarkı", "local", 13),
+    ("Teoman", "Sanatçı", "artist", 15),
+];
+
 fn raflar() -> ModelRc<Shelf> {
-    let titles = [
-        "Tekrar dinle",
-        "Sana özel",
-        "Yeni çıkanlar",
-        "Türkiye’de popüler",
+    let ozel = [
+        ("Günün karışımı 1", "Duman, Athena, Teoman", 12),
+        ("Günün karışımı 2", "MFÖ, Barış Manço, Sezen Aksu", 2),
+        ("Keşif haftası", "Her pazartesi yenilenir", 9),
+        ("Yeni çıkanlar", "Takip ettiklerinden", 14),
+        ("Can Kırıkları", "Şebnem Ferah", 7),
+        ("THE BOOK", "YOASOBI", 13),
     ];
-    let albums = [
-        ("Belki Alışman Lazım", "Duman"),
-        ("Sezen Aksu Söylüyor", "Sezen Aksu"),
-        ("Ele Güne Karşı", "MFÖ"),
-        ("Группа крови", "Кино"),
-        ("Can Kırıkları", "Şebnem Ferah"),
-        ("Dünya Yalan Söylüyor", "mor ve ötesi"),
-        ("Gece yolu", "Çalıyor"),
-        ("Teoman", "Teoman"),
-        ("Her Şey Yolunda", "Athena"),
-        ("Sabah kahvesi", "Çalma listesi"),
+    let son = [
+        ("Dünya Yalan Söylüyor", "mor ve ötesi", 11),
+        ("Can Kırıkları", "Şebnem Ferah", 7),
+        ("Teoman", "Sanatçı", 15),
+        ("THE BOOK", "YOASOBI", 13),
+        ("Ele Güne Karşı", "MFÖ", 2),
+        ("Группа крови", "Кино", 4),
     ];
     model(
-        titles
-            .into_iter()
-            .enumerate()
-            .map(|(n, title)| Shelf {
-                title: title.into(),
-                items: model(
-                    (0..48)
-                        .map(|i| {
-                            let j = (i + n) % albums.len();
-                            let (t, a) = albums[j];
-                            CardItem {
-                                kind: if j == 6 { "local" } else { "album" }.into(),
-                                id: (if j == 6 { 1 } else { j + 10 }).to_string().into(),
-                                title: t.into(),
-                                subtitle: a.into(),
-                                art: kapak(j + 1),
-                                ..Default::default()
-                            }
-                        })
-                        .collect(),
-                ),
-            })
-            .collect(),
+        [
+            "Sana özel",
+            "Son çalınanlar",
+            "Yeni çıkanlar",
+            "Türkiye’de popüler",
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(n, title)| Shelf {
+            title: title.into(),
+            items: model(
+                (0..48)
+                    .map(|i| {
+                        let (t, a, k) = if n % 2 == 0 { ozel[i % 6] } else { son[i % 6] };
+                        let sanatci = a == "Sanatçı";
+                        CardItem {
+                            kind: if sanatci { "artist" } else { "album" }.into(),
+                            id: format!("{n}-{i}").into(),
+                            title: t.into(),
+                            subtitle: a.into(),
+                            round: sanatci,
+                            art: kapak(k),
+                            ..Default::default()
+                        }
+                    })
+                    .collect(),
+            ),
+        })
+        .collect(),
     )
 }
 
@@ -184,7 +305,7 @@ impl Sahne {
         now.set_context_name("Gece yolu".into());
         self.ui
             .global::<Theme>()
-            .set_cover_color(Color::from_rgb_u8(0xe9, 0x68, 0x36));
+            .set_cover_color(Color::from_rgb_u8(0xe4, 0x57, 0x2e));
         now.set_lyrics_kind(1);
         now.set_lines(model(
             [
@@ -193,11 +314,22 @@ impl Sahne {
                 "Sıradaki satır",
                 "Ondan sonraki satır",
                 "Uzun bir söz satırı ekrana sığmazsa ikinci satıra iner",
+                "Bölümün son satırı",
+                "Yeni bölümün ilk satırı",
+                "Bir sonraki satır",
             ]
             .map(SharedString::from)
             .to_vec(),
         ));
-        now.set_line_times(model(vec![96_000, 100_000, 105_000, 110_000, 115_000]));
+        now.set_line_times(model(vec![
+            96_000, 100_000, 105_000, 110_000, 115_000, 120_000, 125_000, 130_000,
+        ]));
+        now.set_offset_ready(true);
+        now.set_about_id("ornek-sanatci".into());
+        now.set_about_name("Duman".into());
+        now.set_about_art(kapak(0));
+        now.set_about_can_follow(true);
+        app.set_can_go_back(true);
         now.set_current(1);
         now.set_word_timed(true);
         now.set_beat(flowy_app::LyricBeat {
@@ -214,9 +346,11 @@ impl Sahne {
         d.set_eyebrow("Çalma listesi".into());
         d.set_title("Gece yolu".into());
         d.set_meta("48 şarkı, 3 sa 12 dk".into());
-        d.set_art(kapak(5));
+        d.set_art(kapak(10));
+        d.set_automatic_status("Uzun yol için sakin parçalar.".into());
+        d.set_has_added(true);
         d.set_has_art(true);
-        d.set_tint(Color::from_rgb_u8(0x98, 0xa9, 0xed));
+        d.set_tint(Color::from_rgb_u8(0x8f, 0xa2, 0xe8));
         d.set_local(true);
         d.set_selectable(true);
         d.set_has_album(true);
@@ -226,80 +360,68 @@ impl Sahne {
         d.set_dl_visible(true);
         d.set_tracks(model(
             (0..18)
-                .map(|i| TrackRow {
-                    key: format!("ornek{i}").into(),
-                    number: (i + 1).to_string().into(),
-                    title: [
-                        "Her Şeyi Yak",
-                        "Dönence",
-                        "Ele Güne Karşı Yapayalnız",
-                        "Группа крови",
-                        "Geri Dön",
-                        "夜に駆ける",
-                        "Paramparça",
-                        "Sil Baştan",
-                    ][i % 8]
-                        .into(),
-                    artist: [
-                        "Duman",
-                        "Barış Manço",
-                        "MFÖ",
-                        "Кино",
-                        "Sezen Aksu",
-                        "YOASOBI",
-                        "Teoman",
-                        "Şebnem Ferah",
-                    ][i % 8]
-                        .into(),
-                    album: "Örnek albüm".into(),
-                    duration: "4:05".into(),
-                    liked: i % 2 == 0,
-                    art: kapak(i + 1),
-                    ..Default::default()
+                .map(|i| {
+                    let (ad, sanatci, album, sure, k, begeni, tarih) = SARKILAR[i % 12];
+                    TrackRow {
+                        key: format!("ornek{i}").into(),
+                        number: (i + 1).to_string().into(),
+                        title: ad.into(),
+                        artist: sanatci.into(),
+                        album: album.into(),
+                        duration: sure.into(),
+                        liked: begeni,
+                        added: tarih.into(),
+                        art: kapak(k),
+                        ..Default::default()
+                    }
                 })
                 .collect(),
         ));
         d.set_selected(model(vec![false; 18]));
         self.ui.global::<Pages>().set_playing_key("ornek0".into());
+        // Klasörün kendisi satır değildir: içindeki listelerden kurulur.
+        let klasorde = (0..6).map(|i| SidebarItem {
+            id: format!("local:{}", i + 50).into(),
+            menu_id: (i + 50).to_string().into(),
+            kind: "playlist".into(),
+            title: format!("Yol {}", i + 1).into(),
+            subtitle: "Çalma listesi • 12 şarkı".into(),
+            art: kapak(7),
+            folder: 1,
+            folder_name: "Yolculuk".into(),
+            ..Default::default()
+        });
         self.ui.global::<AppState>().set_library(model(
-            (0..12)
-                .map(|i| SidebarItem {
-                    id: format!("local:{i}").into(),
+            KITAPLIK
+                .iter()
+                .enumerate()
+                .filter(|(_, k)| k.2 != "folder")
+                .map(|(i, &(ad, alt, tur, k))| SidebarItem {
+                    id: if tur == "artist" {
+                        format!("sanatci{i}")
+                    } else {
+                        format!("local:{i}")
+                    }
+                    .into(),
                     menu_id: i.to_string().into(),
-                    kind: if i == 0 { "liked" } else { "playlist" }.into(),
-                    title: [
-                        "Beğenilenler",
-                        "Gece yolu",
-                        "Yolculuk",
-                        "Rock",
-                        "Sabah kahvesi",
-                        "Halı saha",
-                        "Yaz",
-                        "Kış",
-                    ][i % 8]
-                        .into(),
-                    subtitle: "Çalma listesi".into(),
-                    art: kapak(i + 1),
-                    pinned: i < 2,
+                    kind: if tur == "local" { "playlist" } else { tur }.into(),
+                    title: ad.into(),
+                    subtitle: alt.into(),
+                    art: kapak(k),
+                    pinned: i < 1,
                     ..Default::default()
                 })
+                .chain(klasorde)
                 .collect(),
         ));
-        self.ui.global::<AppState>().set_library_pinned(2);
+        self.ui.global::<AppState>().set_library_pinned(1);
         self.ui.global::<AppState>().set_library_fixed(1);
         flowy_app::plakci::raf_tazele(&self.ui);
     }
 
     fn sayfa(&self, p: Page) {
         let app = self.ui.global::<AppState>();
-        app.set_route_id(
-            if p == Page::Playlist {
-                "local:Gece yolu"
-            } else {
-                ""
-            }
-            .into(),
-        );
+        app.set_route_id(if p == Page::Playlist { "local:1" } else { "" }.into());
         app.set_page(p);
     }
 
@@ -355,38 +477,68 @@ impl Sahne {
     }
 
     fn kartlar(&self, n: usize) -> ModelRc<CardItem> {
-        let adlar = [
-            "Gece yolu",
-            "Duman",
-            "Can Kırıkları",
-            "Yolculuk",
-            "Rock",
-            "Kış",
-        ];
-        let turler = ["local", "artist", "album", "local", "folder", "local"];
         model(
             (0..n)
-                .map(|i| CardItem {
-                    kind: turler[i % 6].into(),
-                    id: i.to_string().into(),
-                    title: adlar[i % 6].into(),
-                    subtitle: if i % 6 == 1 {
-                        "Sanatçı"
-                    } else {
-                        "Çalma listesi • 48 şarkı"
+                .map(|i| {
+                    let (ad, alt, tur, k) = KITAPLIK[i % 16];
+                    CardItem {
+                        kind: tur.into(),
+                        id: i.to_string().into(),
+                        title: ad.into(),
+                        subtitle: alt.into(),
+                        round: tur == "artist",
+                        pinned: i < 1,
+                        art: if matches!(tur, "folder" | "liked") {
+                            Image::default()
+                        } else {
+                            kapak(k)
+                        },
+                        ..Default::default()
                     }
-                    .into(),
-                    round: i % 6 == 1,
-                    pinned: i < 2,
-                    art: if i % 6 == 4 {
-                        Image::default()
-                    } else {
-                        kapak(i + 1)
-                    },
+                })
+                .collect(),
+        )
+    }
+
+    fn sanatcilar(&self) -> ModelRc<CardItem> {
+        let adlar = [
+            ("Duman", 0),
+            ("Teoman", 15),
+            ("Şebnem Ferah", 7),
+            ("Athena", 12),
+            ("mor ve ötesi", 11),
+            ("Sezen Aksu", 3),
+            ("MFÖ", 2),
+            ("YOASOBI", 13),
+        ];
+        model(
+            adlar
+                .into_iter()
+                .map(|(ad, k)| CardItem {
+                    kind: "artist".into(),
+                    id: ad.into(),
+                    title: ad.into(),
+                    subtitle: "Sanatçı".into(),
+                    round: true,
+                    art: kapak(k),
                     ..Default::default()
                 })
                 .collect(),
         )
+    }
+
+    /// Akor sayfasının örnek hâli: La minör dizisi, gitar çizimi.
+    fn akorlar(&self) {
+        let now = self.ui.global::<NowState>();
+        now.set_chords_state(2);
+        now.set_chord_strip(model(
+            ["Am", "F", "C", "G"].map(SharedString::from).to_vec(),
+        ));
+        now.set_chord_index(0);
+        now.set_chord_name("Am".into());
+        now.set_chord_key_text("Ton: La minör".into());
+        now.set_chord_has_diagram(true);
+        now.set_chord_frets(model(vec![-1, 0, 2, 2, 1, 0]));
     }
 
     fn cek(&self, ad: &str, w: u32, h: u32) {
@@ -450,9 +602,9 @@ fn flowfy_shots() {
     now.set_related(model(
         (0..6)
             .map(|i| RelatedItem {
-                title: "Benzer şarkı".into(),
-                artist: "Örnek sanatçı".into(),
-                art: kapak(i + 2),
+                title: SARKILAR[i + 1].0.into(),
+                artist: SARKILAR[i + 1].1.into(),
+                art: kapak(SARKILAR[i + 1].4),
                 ..Default::default()
             })
             .collect(),
@@ -468,6 +620,7 @@ fn flowfy_shots() {
     s.ui.global::<AudioState>().set_speed_text("1,0×".into());
     s.calan();
     s.liste();
+    s.akorlar();
 
     masaustu(&s);
     telefon(&s);
@@ -657,6 +810,8 @@ fn masaustu(s: &Sahne) {
     ev.set_status(1);
 
     s.sayfa(Page::Playlist);
+    s.cek("masa-liste-panel", 1280, 800);
+    app.set_panel_open(false);
     for w in [640, 900, 1280, 1920] {
         s.cek(&format!("masa-liste-{w}"), w, 800);
         assert!(s.var("Dönence, Barış Manço"), "listede şarkı satırı yok");
@@ -682,15 +837,18 @@ fn masaustu(s: &Sahne) {
     assert!(s.var("Yeniden dene"));
     s.liste();
 
+    app.set_panel_open(true);
+    now.set_chords_enabled(true);
     s.sayfa(Page::NowPlaying);
     s.cek("masa-soz", 1280, 800);
     now.set_lyrics_kind(2);
     now.set_plain_lines(model(vec!["Zamansız sözler".into(), "İkinci satır".into()]));
     s.cek("masa-soz-zamansiz", 1280, 800);
     now.set_lyrics_kind(1);
-    now.set_chords_enabled(true);
     now.set_panel_tab(1);
+    s.ui.global::<AudioState>().set_tune_open(true);
     s.cek("masa-akor", 1280, 800);
+    s.ui.global::<AudioState>().set_tune_open(false);
     now.set_panel_tab(0);
     now.set_chords_enabled(false);
     now.set_fullscreen(true);
@@ -699,7 +857,11 @@ fn masaustu(s: &Sahne) {
 
     arama(s);
     s.sayfa(Page::Search);
+    s.cek("masa-arama-panel", 1280, 800);
+    app.set_panel_open(false);
+    s.ui.global::<SearchState>().set_text("duman".into());
     s.cek("masa-arama", 1280, 800);
+    s.ui.global::<SearchState>().set_text("".into());
     s.ui.global::<SearchState>().set_status(0);
     s.cek("masa-arama-bos", 1280, 800);
     for (p, ad) in [
@@ -722,10 +884,11 @@ fn arama(s: &Sahne) {
     a.set_result_query("duman".into());
     a.set_recent(model(vec!["duman".into(), "sezen aksu".into()]));
     a.set_tracks(s.ui.global::<DetailState>().get_tracks());
-    a.set_artists(s.kartlar(8));
+    a.set_artists(s.sanatcilar());
     a.set_albums(s.kartlar(8));
     a.set_playlists(s.kartlar(8));
     a.set_tab_counts(model(vec![18, 8, 8, 8]));
+    a.set_local_count(3);
     a.set_tab(5);
     a.set_status(2);
 }
@@ -734,16 +897,22 @@ fn menu(s: &Sahne, x: f32, y: f32) {
     let m = s.ui.global::<MenuState>();
     m.set_title("Dönence".into());
     m.set_subtitle("Barış Manço • Sözüm Meclisten Dışarı".into());
-    m.set_art(kapak(2));
+    m.set_art(kapak(1));
     m.set_icons(true);
     m.set_entries(model(
         [
             ("Listeye ekle", "plus", 0, true),
-            ("Beğenilenlere ekle", "heart", 0, false),
-            ("Kuyruğa ekle", "list-plus", 1, false),
-            ("İndir", "download", 1, false),
-            ("Sanatçıya git", "user-round", 2, false),
+            ("Bu listeden kaldır", "trash-2", 0, false),
+            ("Beğen", "heart", 0, false),
+            ("Sıraya ekle", "list-plus", 0, false),
+            ("Sonra çal", "list-plus", 0, false),
+            ("Radyo başlat", "radio", 1, false),
+            ("Sanatçıya git", "user-round", 1, false),
+            ("Albüme git", "disc-album", 1, false),
+            ("Şarkı ayrıntıları", "audio-lines", 1, false),
+            ("İndir", "download", 2, false),
             ("Paylaş", "share-2", 2, true),
+            ("Bunu önerme", "ban", 2, false),
         ]
         .into_iter()
         .enumerate()
@@ -787,11 +956,11 @@ fn telefon(s: &Sahne) {
         phone.set_now_open(true);
         s.cek(&format!("tel-calan-{w}"), w, h);
         assert!(s.var("Hız ve ton"), "{w}: hız düğmesi yok");
-        now.set_fullscreen(true);
-        s.cek(&format!("tel-sozler-{w}"), w, h);
         s.ui.global::<AudioState>().set_tune_open(true);
         s.cek(&format!("tel-hiz-{w}"), w, h);
         s.ui.global::<AudioState>().set_tune_open(false);
+        now.set_fullscreen(true);
+        s.cek(&format!("tel-sozler-{w}"), w, h);
         now.set_panel_tab(1);
         s.cek(&format!("tel-akor-{w}"), w, h);
         now.set_panel_tab(0);
@@ -865,15 +1034,19 @@ fn telefon(s: &Sahne) {
     let ayar = s.ui.global::<SettingsState>();
     phone.set_now_open(false);
     s.sayfa(Page::Library);
+    s.otur();
     ayar.invoke_aim(10);
     s.sayfa(Page::Settings);
+    s.otur();
     assert_eq!((ayar.get_phone_section(), ayar.get_category()), (10, 10));
     s.cek("tel-ayar-baglantilar", 390, 844);
     ayar.invoke_aim(14);
     s.otur();
     assert_eq!(ayar.get_phone_section(), 14);
     s.sayfa(Page::Library);
+    s.otur();
     s.sayfa(Page::Settings);
+    s.otur();
     assert_eq!(ayar.get_phone_section(), -1);
     // Tema çipleri dar ekranda ve büyük yazıda pencerenin içinde kalır.
     ayar.set_theme_picker(true);

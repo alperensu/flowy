@@ -23,7 +23,7 @@ global CalanTonu {
 component Ak inherits Simge {
     size: 48px;
     show-dot: false;
-    colors: { normal: #ffffff, secondary: #ffffffe6, muted: #ffffff66, active: Theme.accent, hover: transparent, pressed: transparent };
+    colors: Flowfy.ak;
 }
 
 // Koyu yuvarlak üstünde simge: söz sayfası ve söz kartı. Dokunma alanı 44 px.
@@ -132,7 +132,7 @@ component TelTuslar inherits Rectangle {
         width: 48px;
         height: 48px;
         glyph-size: 24px;
-        colors: Flowfy.simge;
+        colors: Flowfy.ak;
         mode: AppState.now.shuffle-mode;
         enabled: root.var;
         tip: AppState.now.shuffle-mode == 2 ? @tr("Akıllı karıştır") : AppState.now.shuffle-mode == 1 ? @tr("Karıştırma açık") : @tr("Karıştırma kapalı");
@@ -165,7 +165,7 @@ component TelTuslar inherits Rectangle {
         width: 48px;
         height: 48px;
         glyph-size: 24px;
-        colors: Flowfy.simge;
+        colors: Flowfy.ak;
         kind: "repeat";
         state: AppState.now.repeat;
         badge: AppState.now.repeat == 2 ? "1" : "";

@@ -13,11 +13,13 @@ component Surgu inherits VerticalLayout {
     in property <float> key-step;
     in property <length> punto: 14px;
     callback moved(float);
-    padding: 8px;
+    padding-top: 8px;
+    padding-bottom: 2px;
     padding-left: 12px;
     padding-right: 12px;
     spacing: 3px;
     HorizontalLayout {
+        height: Flowfy.boy(20px);
         Text { horizontal-stretch: 1; text: root.text; font-size: Flowfy.yazi(root.punto); color: Theme.text; }
         Text { text: root.deger; font-size: Flowfy.yazi(root.punto); font-weight: 700; color: Theme.text; }
     }

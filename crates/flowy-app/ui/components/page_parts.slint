@@ -674,6 +674,7 @@ export component ShelfView inherits VerticalLayout {
     SectionTitle {
         text: root.title;
         horizontal-stretch: root.duz ? 1 : 0;
+        font-weight: root.duz ? 700 : Theme.heading-weight(600);
         font-size: root.duz ? Flowfy.yazi(Phone.active ? 22px : 24px) : Theme.heading-size(Theme.fs-20);
         vertical-alignment: root.duz ? center : top;
     }

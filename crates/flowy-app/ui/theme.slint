@@ -317,7 +317,7 @@ export global Theme {
         normal: bar-text, secondary: bar-text-2, muted: bar-text-2, active: bar-active,
         hover: bar-text.with-alpha(0.06), pressed: bar-text.with-alpha(0.10)
     };
-    out property <ControlColors> active-controls: kind == 0 ? controls : {
+    out property <ControlColors> active-controls: kind == 0 || kind == 7 ? controls : {
         normal: row-active-text, secondary: row-active-text, muted: row-active-text, active: row-active-text,
         hover: row-active-text.with-alpha(0.06), pressed: row-active-text.with-alpha(0.10)
     };

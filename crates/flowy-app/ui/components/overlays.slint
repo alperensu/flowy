@@ -306,7 +306,8 @@ component MenuPanel inherits JellyPopup {
             for e[i] in root.entries: VerticalLayout {
                 // Grup değişince ince ayırıcı.
                 if i > 0 && root.entries[i - 1].group != e.group: Rectangle {
-                    height: root.duz ? 1px : 9px;
+                    visible: !(root.duz && Phone.active);
+                    height: !self.visible ? 0px : root.duz ? 1px : 9px;
                     Rectangle {
                         x: root.duz ? 0px : 8px;
                         width: parent.width - 2 * self.x;

@@ -77,6 +77,8 @@ export global Flowfy {
         normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.accent,
         hover: transparent, pressed: transparent
     };
+    // Telefonda renkli zemin ve sayfa başlığı üstünde: simgeler düz beyaz.
+    out property <ControlColors> ak: { normal: #ffffff, secondary: #ffffff, muted: #ffffff66, active: Theme.accent, hover: transparent, pressed: transparent };
 }
 
 component SutunAdi inherits Text {

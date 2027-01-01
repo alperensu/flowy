@@ -178,11 +178,13 @@ export component Kitaplik inherits Panel {
     if !root.dar: Flickable {
         x: 16px;
         y: 60px;
-        width: root.width - 32px;
+        // Sığmayan çip panelin kenarında kesilir, kaydırınca sonda 16 px pay kalır.
+        width: root.width - 16px;
         height: Flowfy.boy(36px);
-        content-width: max(self.width, cipler.preferred-width);
+        content-width: max(self.width, cipler.preferred-width + 16px);
         content-height: self.height;
         cipler := HorizontalLayout {
+            x: 0;
             y: (parent.height - Flowfy.boy(32px)) / 2;
             width: self.preferred-width;
             height: Flowfy.boy(32px);

@@ -259,7 +259,8 @@ export component Card inherits Rectangle {
     }
 
     // Telefon: masaüstünde sağ tıkla açılan menü için görünür "⋯" düğmesi (44 dp dokunma alanı).
-    if Phone.active && !root.cover-only: Rectangle {
+    // Flowfy'de kapak temiz kalır: aynı menü uzun basınca açılır.
+    if Phone.active && !root.cover-only && !root.duz: Rectangle {
         x: art.x + art.width - 44px;
         y: art.y;
         width: 44px;
