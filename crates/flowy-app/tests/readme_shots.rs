@@ -685,6 +685,7 @@ fn coklu_dil_bas_siz() {
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(W, H));
     let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
     let settings = ui.global::<Settings>();
     settings.set_motion_level(0);
     settings.set_titlebar(true);
@@ -775,6 +776,7 @@ fn readme_shots() {
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     window.set_size(PhysicalSize::new(W, H));
     let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
     let st = ui.global::<Settings>();
     st.set_motion_level(0);
     st.set_titlebar(true);

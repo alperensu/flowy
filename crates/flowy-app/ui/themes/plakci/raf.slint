@@ -1,3 +1,4 @@
+import { CoverPlay } from "../../components/cover_play.slint";
 import { Theme, Motion, Phone, Settings } from "../../theme.slint";
 import { AppState, LibraryState, MenuState, Pages, SidebarItem, Places } from "../../state.slint";
 import { ListView } from "../../components/autoscroll.slint";
@@ -744,6 +745,14 @@ export component YatikRaf inherits Rectangle {
                     interval: 600ms;
                     running: s.tur == 1 && !s.acik && Drag.inside(satir.absolute-position.x, satir.absolute-position.y, satir.width, satir.height);
                     triggered => { Plakci.klasor-degistir(s.klasor); }
+                }
+                // Sinema: satırı kapağı tanıtır, çal düğmesi kapağın ortasında.
+                if Theme.kind == 2 && s.tur != 1: CoverPlay {
+                    x: govde.x + 12px;
+                    y: 12px;
+                    item: satir.it;
+                    row-hover: ta.has-hover;
+                    playing: satir.caliyor && AppState.now.playing;
                 }
                 if Drag.active && satir.kabul: DropZone {
                     width: 100%;

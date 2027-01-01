@@ -318,13 +318,13 @@ pub fn wire(ui: &AppWindow) {
     let weak = ui.as_weak();
     g.on_kur(move |boy, olcek| {
         let Some(ui) = weak.upgrade() else { return };
-        if !matches!(ui.global::<crate::Theme>().get_kind(), 1..=3) {
-            return;
-        }
         let p = ui.global::<Plakci>();
+        // Süzgeç ve sıralama yalnız raf temalarında seçilir; Klasik kenar çubuğu temadan kalan
+        // seçimi uygulamaz (orada kaldıracak düğme yok).
+        let raf_temasi = matches!(ui.global::<crate::Theme>().get_kind(), 1..=3);
         let girdi = Girdi {
-            suzgec: p.get_suzgec(),
-            sirala: p.get_sirala(),
+            suzgec: if raf_temasi { p.get_suzgec() } else { 0 },
+            sirala: if raf_temasi { p.get_sirala() } else { 0 },
             acik_klasor: p.get_acik_klasor(),
             boy,
             olcek,
@@ -368,9 +368,6 @@ pub fn klasorleri_yaz(klasorler: Vec<flowy_store::Folder>) {
 
 /// Kitaplık yenilendi: raf ekrandaysa (en az bir kez kurulduysa) yeniden kurulur.
 pub fn yenile(ui: &AppWindow) {
-    if !matches!(ui.global::<crate::Theme>().get_kind(), 1..=3) {
-        return;
-    }
     if let Some(girdi) = HAL.with_borrow(|h| h.girdi) {
         kur(ui, girdi);
     }
