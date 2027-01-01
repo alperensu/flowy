@@ -1085,6 +1085,19 @@ fn open_waiting_setup(ui: &AppWindow) {
     }
 }
 
+/// Aramadan açılan öğenin kartı; kapağı satır görününce istenir.
+fn opened_card(o: flowy_store::OpenedSearch) -> CardItem {
+    CardItem {
+        round: o.kind == "artist",
+        kind: o.kind.into(),
+        id: o.id.into(),
+        title: super::ui_text(&o.title),
+        subtitle: super::ui_text(&o.subtitle),
+        art_url: o.art_url.into(),
+        ..Default::default()
+    }
+}
+
 impl PagesCtl {
     pub fn install(
         ui: &AppWindow,
@@ -1858,6 +1871,7 @@ impl PagesCtl {
             cards(s.get_artists());
             cards(s.get_albums());
             cards(s.get_playlists());
+            cards(s.get_opened());
             shelves(ui.global::<DetailState>().get_shelves());
             shelves(ui.global::<HomeState>().get_shelves());
             cards(ui.global::<LibraryState>().get_items());
@@ -1936,6 +1950,7 @@ impl PagesCtl {
                 strip_cards(&s.get_artists());
                 strip_cards(&s.get_albums());
                 strip_cards(&s.get_playlists());
+                strip_cards(&s.get_opened());
             }
             Page::Library => {
                 strip_cards(&ui.global::<LibraryState>().get_items());
@@ -3072,8 +3087,12 @@ impl PagesCtl {
     fn load_recent_searches(&self) {
         self.store(|st| {
             let recent = st.recent_searches().unwrap_or_default();
+            let opened = st.opened_searches();
             post_pages(move |p| {
                 if let Some(ui) = p.ui() {
+                    ui.global::<SearchState>().set_opened(vec_model(
+                        opened.into_iter().map(opened_card).collect(),
+                    ));
                     ui.global::<SearchState>().set_recent(vec_model(
                         recent
                             .into_iter()
@@ -3324,6 +3343,17 @@ impl PagesCtl {
         if mode != 0 && !matches!(target, PaletteTarget::Play(_)) {
             return;
         }
+        // Kapanınca satırlar boşalır: açılanın adı ve kapağı önceden alınır.
+        let shown = self
+            .ui()
+            .zip(usize::try_from(i).ok())
+            .and_then(|(ui, i)| ui.global::<PaletteState>().get_items().row_data(i))
+            .map(|row| CardItem {
+                title: row.title,
+                subtitle: row.subtitle,
+                art_url: row.art_url,
+                ..Default::default()
+            });
         self.palette_close();
         let query = std::mem::take(&mut self.palette_query);
         match target {
@@ -3333,6 +3363,16 @@ impl PagesCtl {
             }
             PaletteTarget::Open(page, id) => {
                 self.remember_opened(&query, page, &id);
+                if let Some(mut card) = shown {
+                    card.id = id.as_str().into();
+                    card.kind = match page {
+                        Page::Artist => "artist",
+                        Page::Album => "album",
+                        _ => "playlist",
+                    }
+                    .into();
+                    self.note_opened_search(&query, &card);
+                }
                 self.navigate(page, &id)
             }
             // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
@@ -8193,7 +8233,9 @@ fn wire(ui: &AppWindow) {
                 }
             } else if let Some((page, id)) = card_route(&card.kind, &card.id) {
                 if matches!(card.kind.as_str(), "artist" | "album" | "playlist") {
-                    p.remember_opened(&p.shown_search_query(), page, &id);
+                    let query = p.shown_search_query();
+                    p.remember_opened(&query, page, &id);
+                    p.note_opened_search(&query, &card);
                 }
                 p.navigate(page, &id);
             }
@@ -8226,6 +8268,17 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             p.store(move |st| {
                 if let Err(e) = st.remove_search(&q) {
+                    warn(format!("arama geçmişi silinemedi: {e:#}"));
+                }
+                post_pages(|p| p.load_recent_searches());
+            });
+        })
+    });
+
+    s.on_remove_opened(|kind, id| {
+        with_pages(|p| {
+            p.store(move |st| {
+                if let Err(e) = st.remove_opened_search(&kind, &id) {
                     warn(format!("arama geçmişi silinemedi: {e:#}"));
                 }
                 post_pages(|p| p.load_recent_searches());

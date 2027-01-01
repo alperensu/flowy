@@ -458,6 +458,8 @@ export global SearchState {
     in-out property <string> text;
     in-out property <[string]> suggestions;
     in-out property <[string]> recent;
+    // Aramadan açılan sanatçı, albüm ve listeler; yazılan aramaların üstünde durur.
+    in-out property <[CardItem]> opened;
     // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
     in-out property <int> status: 0;
     in-out property <string> result-query;
@@ -492,6 +494,7 @@ export global SearchState {
     }
     callback clear-recent();
     callback remove-recent(string);
+    callback remove-opened(string, string);
 }
 
 export global PaletteState {

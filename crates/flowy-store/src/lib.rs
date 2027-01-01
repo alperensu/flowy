@@ -9,6 +9,7 @@ mod chords;
 mod downloads;
 mod headphone_index;
 mod history;
+pub use history::OpenedSearch;
 mod home;
 mod images;
 mod lan;

@@ -7,6 +7,19 @@ use crate::Store;
 use crate::library::track_from_json;
 
 const MAX_SEARCHES: i64 = 20;
+/// Aramadan açılan sanatçı, albüm ve listeler (kapağıyla son aramalarda durur).
+const OPENED_KEY: &str = "search.opened";
+const MAX_OPENED: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OpenedSearch {
+    /// "artist", "album" ya da "playlist".
+    pub kind: String,
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: String,
+}
 /// Retention: only the most recent plays are kept.
 pub(crate) const MAX_PLAYS: i64 = 10_000;
 /// Upper bound for `recent_plays`.
@@ -264,8 +277,29 @@ impl Store {
     }
 
     pub fn clear_searches(&self) -> anyhow::Result<()> {
-        self.conn()
-            .execute_batch("DELETE FROM searches; DELETE FROM search_choices;")?;
+        self.conn().execute_batch(&format!(
+            "DELETE FROM searches; DELETE FROM search_choices;
+             DELETE FROM settings WHERE key = '{OPENED_KEY}';"
+        ))?;
         Ok(())
+    }
+
+    /// En yeni başta.
+    pub fn opened_searches(&self) -> Vec<OpenedSearch> {
+        self.get(OPENED_KEY).unwrap_or_default()
+    }
+
+    pub fn add_opened_search(&self, item: OpenedSearch) -> anyhow::Result<()> {
+        let mut all = self.opened_searches();
+        all.retain(|o| (&o.kind, &o.id) != (&item.kind, &item.id));
+        all.insert(0, item);
+        all.truncate(MAX_OPENED);
+        self.set(OPENED_KEY, &all)
+    }
+
+    pub fn remove_opened_search(&self, kind: &str, id: &str) -> anyhow::Result<()> {
+        let mut all = self.opened_searches();
+        all.retain(|o| o.kind != kind || o.id != id);
+        self.set(OPENED_KEY, &all)
     }
 }
