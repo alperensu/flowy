@@ -85,9 +85,22 @@ component BlackScrollBar inherits Rectangle {
     property <length> travel: max(1px, root.track - root.thumb-h);
     property <length> start-y;
     property <length> start-mouse;
+    // Telefonda çubuk yalnız kaydırırken ve hemen ardından görünür; gizliyken dokunuş da almaz.
+    property <bool> recent: false;
+    changed content-y => {
+        if Phone.active {
+            root.recent = true;
+            hide.restart();
+        }
+    }
+    hide := Timer {
+        interval: 900ms;
+        running: root.recent;
+        triggered => { root.recent = false; }
+    }
     width: 14px;
     height: root.visible-h;
-    visible: root.range > 1px;
+    visible: root.range > 1px && (!Phone.active || root.recent || ta.pressed);
     thumb := Rectangle {
         width: ta.has-hover || ta.pressed ? 6px : 3px;
         x: parent.width - self.width - 3px;

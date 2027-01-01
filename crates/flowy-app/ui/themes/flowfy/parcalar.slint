@@ -173,6 +173,9 @@ export component Cip inherits Rectangle {
             font-size: Flowfy.yazi(14px);
             font-weight: root.kalin ? 700 : 400;
             color: root.selected ? #000000 : root.murekkep;
+            // İnce siyah yazı açık zeminde soluk çizilir; aynı renkte kıl payı kenar onu düz siyah gösterir.
+            stroke: root.selected ? #000000 : transparent;
+            stroke-width: root.selected ? 0.3px : 0px;
             vertical-alignment: center;
             overflow: elide;
         }
