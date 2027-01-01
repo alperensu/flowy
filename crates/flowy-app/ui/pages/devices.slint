@@ -1445,7 +1445,7 @@ export component DeviceApprovalDialog inherits Rectangle {
             y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
             animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);
@@ -1579,7 +1579,7 @@ export component MigrationDialog inherits Rectangle {
             y: Phone.active ? root.height - self.height + (root.sheet-in ? 0px : self.height) : (root.height - self.height) / 2;
             animate y { duration: Phone.active ? Motion.menus : 0ms; easing: Motion.enter; }
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);

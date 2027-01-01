@@ -247,7 +247,7 @@ export component HomePage inherits Rectangle {
 
         if HomeState.status == 1: ListView {
             vertical-stretch: 1;
-            vertical-scrollbar-policy: Theme.kind == 0 && Phone.active ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+            bar-off: Theme.kind == 0 && Phone.active;
             for shelf[i] in HomeState.shelves: VerticalLayout {
                 max-width: Theme.kind == 0 ? (root.inner-margin ? 1472px : 1440px) : 10000px;
                 padding-right: root.inner-margin ? 32px : 0px;

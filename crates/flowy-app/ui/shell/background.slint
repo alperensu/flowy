@@ -11,11 +11,11 @@ export component Background inherits Rectangle {
     in property <bool> show-b;
     in property <bool> has-image;
 
-    background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.kind == 1 || Theme.kind == 5 ? @linear-gradient(180deg, Theme.bg-2 0%, Theme.bg 50%, Theme.bg-3 100%) : Theme.bg;
+    background: Theme.kind == 0 && !Theme.siyah && Settings.backdrop-active && !Theme.light ? transparent : Theme.kind == 1 || Theme.kind == 5 ? @linear-gradient(180deg, Theme.bg-2 0%, Theme.bg 50%, Theme.bg-3 100%) : Theme.bg;
 
     // Hafif modda (Skia software) kapak zemini ve büyük degrade ışığı hiç kurulmaz: her karede
     // pencere boyunda degrade çizmek kaydırmayı yavaşlatır.
-    if ((Theme.kind == 0 && Settings.cover-blur) || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle {
+    if ((Theme.kind == 0 && !Theme.siyah && Settings.cover-blur) || Theme.kind == 2) && !Theme.lite && !Theme.light: layers := Rectangle {
         opacity: root.has-image ? (Settings.backdrop-active ? 0.6 : 1.0) : 0;
         animate opacity { duration: Motion.background; easing: Motion.ease; }
 
@@ -42,7 +42,7 @@ export component Background inherits Rectangle {
     }
 
     // Tek ışık kaynağı: vurgu renginde sol üst. Kapak varken de zayıf bir ton olarak kalır.
-    if Theme.kind == 0 && Settings.cover-blur && !Theme.lite && Settings.ambient-background: Rectangle {
+    if Theme.kind == 0 && !Theme.siyah && Settings.cover-blur && !Theme.lite && Settings.ambient-background: Rectangle {
         // Kare ve geniş: degrade kenara ulaşmadan biter (sert kenar olmaz).
         property <length> side: max(root.width, root.height) * 1.6;
         // Işık, ritim nabzında (Motion.pulse) müziğin şiddetiyle hafifçe parlar. Kayma saati

@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { PillButton, IconButton } from "../components/buttons.slint";
 import { LayoutSlots, Theme, Motion, Animations, Settings } from "../theme.slint";
 import { NowState, AppState, Page, SettingsState, Pages } from "../state.slint";
@@ -51,6 +52,7 @@ export component NowPlayingPage inherits Rectangle {
                 drop-shadow-color: Theme.shadow-80;
                 art: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : root.empty-cover;
                 track-key: AppState.now.track-key;
+                if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
             }
 
             VerticalLayout {

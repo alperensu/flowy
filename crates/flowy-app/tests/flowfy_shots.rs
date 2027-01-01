@@ -8,8 +8,8 @@ use std::rc::{Rc, Weak};
 use flowy_app::{
     AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, Flowfy, HomeState,
     LayoutSlots, LibraryState, MenuEntry, MenuState, NowPlayingView, NowState, OptionSheet, Page,
-    Pages, Phone, RelatedItem, SearchState, Settings, Shelf, SidebarItem, Theme, TrackRow,
-    UpdateState,
+    Pages, Phone, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem, Theme,
+    TrackRow, UpdateState,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -761,6 +761,35 @@ fn telefon(s: &Sahne) {
     app.set_has_cover(false);
     app.set_cover(Image::default());
     s.cek("tel-calan-kapaksiz", 390, 844);
+    s.calan();
+    // Belli bir bölüm için açılan Ayarlar listede değil o bölümde başlar; sonraki açılış listedir.
+    let ayar = s.ui.global::<SettingsState>();
+    phone.set_now_open(false);
+    s.sayfa(Page::Library);
+    ayar.invoke_aim(10);
+    s.sayfa(Page::Settings);
+    assert_eq!((ayar.get_phone_section(), ayar.get_category()), (10, 10));
+    s.cek("tel-ayar-baglantilar", 390, 844);
+    ayar.invoke_aim(14);
+    s.otur();
+    assert_eq!(ayar.get_phone_section(), 14);
+    s.sayfa(Page::Library);
+    s.sayfa(Page::Settings);
+    assert_eq!(ayar.get_phone_section(), -1);
+    // Tema çipleri dar ekranda ve büyük yazıda pencerenin içinde kalır.
+    ayar.set_theme_picker(true);
+    ayar.invoke_aim(0);
+    s.otur();
+    for olcek in [1.0, 1.2] {
+        s.ui.global::<Settings>().set_text_scale(olcek);
+        s.cek(&format!("tel-ayar-tema-{olcek}"), 360, 780);
+        for ad in ["Plakçı", "Klasik", "Sinema", "Hi-Fi", "Simsiyah", "Flowfy"] {
+            s.sigar(&[ad]);
+        }
+    }
+    s.ui.global::<Settings>().set_text_scale(1.0);
+    s.sayfa(Page::Home);
+    phone.set_now_open(true);
     s.calan();
     s.ui.global::<Theme>()
         .set_cover_color(Color::from_rgb_u8(0xff, 0xf3, 0xde));

@@ -8935,7 +8935,7 @@ fn wire(ui: &AppWindow) {
     st.on_select_theme(|kind| {
         with_pages(|p| {
             if let Some(ui) = p.ui()
-                && (matches!(kind, 3 | 7)
+                && (kind == 3
                     || ui
                         .global::<crate::SetupState>()
                         .get_themes()

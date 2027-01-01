@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
@@ -276,6 +277,7 @@ component LikedEntry inherits Rectangle {
             source: @image-url("../icons/heart-fill.svg");
             colorize: Theme.accent-label;
         }
+        if Theme.siyah: CoverLine { border-radius: Theme.r-cover-s; }
     }
     VerticalLayout {
         x: 72px;

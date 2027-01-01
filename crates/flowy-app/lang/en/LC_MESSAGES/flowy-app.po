@@ -1771,6 +1771,10 @@ msgstr "There is nothing on this phone that can move to the account"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "The likes and lists on this phone can be moved to the shared account on the computer. What moves shows up on the computer and changes with the computer's permission."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "In this theme it starts as Coral."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "No releases of this type"
@@ -4349,6 +4353,10 @@ msgstr "In my library"
 msgid "Kitaplığın"
 msgstr "Your library"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Your library on the left, pages in the cover's color. Always dark."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "No matches in your library."
@@ -6312,6 +6320,14 @@ msgstr "The deletion was sent to the computer. To restore it, open the Devices p
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "The deletion is done; the list can no longer be brought back"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Pitch Black"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Pitch Black: a pure black background, thin lines, a Coral accent."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

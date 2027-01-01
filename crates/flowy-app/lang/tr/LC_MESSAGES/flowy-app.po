@@ -1760,6 +1760,10 @@ msgstr "Bu telefonda hesaba taşınabilecek bir şey yok"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "Bu temada Mercan ile başlar."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "Bu türde yayın yok"
@@ -4335,6 +4339,10 @@ msgstr "Kitaplığımda"
 msgid "Kitaplığın"
 msgstr "Kitaplığın"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "Kitaplığında eşleşen yok."
@@ -6294,6 +6302,14 @@ msgstr "Silme bilgisayara gönderildi. Geri yüklemek için bilgisayardaki Flowy
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Silme tamamlandı; liste artık geri getirilemiyor"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Simsiyah"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

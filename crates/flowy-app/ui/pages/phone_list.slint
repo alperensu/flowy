@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion } from "../theme.slint";
 import { DetailState, Pages, AppState, Page, MenuState, OptionSheet, LibraryState, TrackRow } from "../state.slint";
@@ -689,6 +690,7 @@ component ListSkeleton inherits Rectangle {
         width: root.art;
         height: root.art;
         border-radius: Theme.r-cover-l;
+        if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
     }
     SkeletonBar { x: root.text-x; y: root.text-y; width: root.width * 0.52; height: 28px; }
     SkeletonBar { x: root.text-x; y: root.text-y + 42px; width: root.width * 0.34; height: 12px; }

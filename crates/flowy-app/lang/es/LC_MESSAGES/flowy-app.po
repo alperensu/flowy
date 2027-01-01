@@ -1771,6 +1771,10 @@ msgstr "No hay nada en este teléfono que se pueda mover a la cuenta"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "Los Me gusta y las listas de este teléfono se pueden mover a la cuenta compartida del ordenador. Lo que se mueva aparecerá en el ordenador y se podrá modificar con su permiso."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "En este tema empieza en Coral."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "No hay lanzamientos de este tipo"
@@ -4349,6 +4353,10 @@ msgstr "En mi biblioteca"
 msgid "Kitaplığın"
 msgstr "Tu biblioteca"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Tu biblioteca a la izquierda y páginas del color de la carátula. Siempre oscuro."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "No hay coincidencias en tu biblioteca."
@@ -6312,6 +6320,14 @@ msgstr "El borrado se envió al ordenador. Para restaurar la lista, abre la pág
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Se completó el borrado; la lista ya no se puede restaurar"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Negro total"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Negro total: fondo negro puro, líneas finas y acento Coral."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

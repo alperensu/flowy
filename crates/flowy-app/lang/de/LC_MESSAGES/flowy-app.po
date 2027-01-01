@@ -1771,6 +1771,10 @@ msgstr "Auf diesem Telefon gibt es nichts, das ins Konto verschoben werden kann"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "Die Lieblingstitel und Playlists auf diesem Telefon können ins gemeinsame Konto auf dem Computer verschoben werden. Verschobene Inhalte erscheinen auf dem Computer und können mit dessen Berechtigung geändert werden."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "In diesem Design beginnt sie mit Koralle."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "Keine Veröffentlichungen dieser Art"
@@ -4349,6 +4353,10 @@ msgstr "In meiner Bibliothek"
 msgid "Kitaplığın"
 msgstr "Deine Mediathek"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Deine Mediathek links, Seiten in der Farbe des Covers. Immer dunkel."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "Keine Treffer in deiner Bibliothek."
@@ -6312,6 +6320,14 @@ msgstr "Löschvorgang an den Computer gesendet. Zum Wiederherstellen öffne in F
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Löschung abgeschlossen; die Playlist kann nicht wiederhergestellt werden"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Tiefschwarz"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Tiefschwarz: rein schwarzer Hintergrund, feine Linien, Akzent in Koralle."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

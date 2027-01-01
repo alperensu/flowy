@@ -510,7 +510,7 @@ pub const ENTRIES: &[SettingEntry] = &[
         "theme-kind",
         0,
         "Tema düzeni",
-        "Yerleşim, renkler ve yazı tipi birlikte değişir. plakçı klasik",
+        "Yerleşim, renkler ve yazı tipi birlikte değişir. plakçı klasik simsiyah siyah flowfy",
     ),
     e(
         "screen-light",

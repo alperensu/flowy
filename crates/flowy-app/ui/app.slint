@@ -111,7 +111,7 @@ export component AppWindow inherits Window {
     preferred-height: 800px;
     min-width: Phone.enabled ? 0px : 640px;
     min-height: Phone.enabled ? 0px : 600px;
-    background: Theme.kind == 0 && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
+    background: Theme.kind == 0 && !Theme.siyah && Settings.backdrop-active && !Theme.light ? transparent : Theme.bg;
     default-font-family: Theme.font-text;
     default-font-size: Theme.fs-13;
     default-font-weight: Theme.kind == 0 ? 0 : Theme.w-text;
@@ -912,7 +912,7 @@ export component AppWindow inherits Window {
 
         // Klasik geniş ekran "Şimdi çalan": kapak panosu pencerenin tepesinden çalma çubuğuna iner.
         // Sayfa alanı kırpıldığı için pano burada, sayfanın ve başlık düğmelerinin arkasında.
-        if Theme.kind == 0 && !root.phone && !NowState.fullscreen && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
+        if Theme.kind == 0 && !Theme.siyah && !root.phone && !NowState.fullscreen && AppState.now.has-track && SettingsState.cover-bg != 2: NowWave {
             vertical: true;
             x: router.x;
             y: 0px;

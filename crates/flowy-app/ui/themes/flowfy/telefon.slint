@@ -462,7 +462,7 @@ export component TelKitaplikUst inherits VerticalLayout {
                     icon-size: 16px;
                     secilir: false;
                     selected: AppState.listen-together != "";
-                    clicked => { SettingsState.phone-section = 10; AppState.navigate(Page.settings, ""); }
+                    clicked => { SettingsState.aim(10); AppState.navigate(Page.settings, ""); }
                 }
             }
         }

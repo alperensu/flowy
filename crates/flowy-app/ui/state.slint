@@ -1202,6 +1202,13 @@ export global SettingsState {
     in-out property <int> category: 0;
     // Telefon: açık ayar bölümü (-1 liste, 100 Hesap, 101 Performans, 0.. kategori).
     in-out property <int> phone-section: -1;
+    // Sayfa açılırken gösterilecek bölüm (-1: liste). Ayarlar sayfası okuyunca sıfırlar.
+    in-out property <int> phone-target: -1;
+    // Ayarlar'a belli bir kategoriden başlayarak gitmeden önce çağrılır (telefon ve masaüstü).
+    public function aim(cat: int) {
+        self.category = cat;
+        self.phone-target = cat;
+    }
     // Arama kutusunun metni (iki yönlü) ve boşluk dışında bir şey yazılmış mı (Rust).
     in-out property <string> query;
     in-out property <bool> searching;

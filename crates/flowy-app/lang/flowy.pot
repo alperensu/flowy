@@ -1769,6 +1769,10 @@ msgstr ""
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr ""
@@ -4347,6 +4351,10 @@ msgstr ""
 msgid "Kitaplığın"
 msgstr ""
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr ""
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr ""
@@ -6309,6 +6317,14 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
+msgstr ""
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr ""
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
 msgstr ""
 
 #: crates/flowy-app/ui/setup/state.slint

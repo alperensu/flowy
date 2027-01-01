@@ -231,13 +231,21 @@ component NavItem inherits Rectangle {
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    background: root.selected ? (root.glide > 0 || Theme.siyah ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
 
+    if Theme.siyah && root.selected: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
     Text {
         x: 14px;
         width: parent.width - 20px;
@@ -333,7 +341,9 @@ component PresetGrid inherits Rectangle {
         height: root.tile-h;
         property <bool> on: AudioState.preset-index == i;
         border-radius: Theme.chip-radius(self.height);
-        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        background: Theme.siyah ? (tile-ta.has-hover && !self.on ? Theme.hover : transparent) : self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        border-width: Theme.siyah ? 1px : 0px;
+        border-color: self.on ? Theme.text : Theme.separator;
         animate background { duration: Motion.fast; easing: Motion.ease; }
         accessible-role: button;
         accessible-label: name;
@@ -345,7 +355,7 @@ component PresetGrid inherits Rectangle {
             text: name;
             font-size: Theme.fs-13;
             font-weight: parent.on ? Theme.w-strong : Theme.w-text;
-            color: parent.on ? Theme.bg : Theme.text;
+            color: parent.on && !Theme.siyah ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
@@ -628,6 +638,31 @@ component AccountBlock inherits VerticalLayout {
     }
 }
 
+// Tema çipleri: eşit genişlikte sütunlar, sığmayan alt satıra iner (360 px ve %120 yazıda da).
+component ThemeChips inherits Rectangle {
+    in property <length> avail;
+    property <length> gap: 8px;
+    // En uzun adın çipi; seçili ad kalınlaşınca sütun oynamasın diye pay bırakılır.
+    property <length> widest: 72px;
+    property <length> cell: min(root.avail, root.widest + 8px);
+    property <int> count: SetupState.themes.length;
+    property <int> cols: clamp(floor((root.avail + root.gap) / (root.cell + root.gap)), 1, root.count);
+    property <int> rows: ceil(root.count / root.cols);
+    width: root.cols * (root.cell + root.gap) - root.gap;
+    height: root.rows * (32px + root.gap) - root.gap;
+    for item[i] in SetupState.themes: Chip {
+        property <length> need: self.natural;
+        x: mod(i, root.cols) * (root.cell + root.gap);
+        y: floor(i / root.cols) * (self.height + root.gap);
+        width: root.cell;
+        text: item.name;
+        selected: Theme.chosen == item.kind;
+        init => { root.widest = max(root.widest, self.need); }
+        changed need => { root.widest = max(root.widest, self.need); }
+        clicked => { SettingsState.select-theme(item.kind); }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     function choose-accent(index: int) {
         if Theme.kind == 4 {
@@ -720,7 +755,14 @@ export component SettingsPage inherits Rectangle {
     changed phone-section => {
         fl.content-y = root.phone-section == -1 ? root.list-y : 0px;
     }
-    init => { SettingsState.phone-section = -1; }
+    // Hedef yoksa liste açılır. Sayfa zaten açıkken gelen hedef de burada işlenir.
+    function take-target() {
+        SettingsState.phone-section = Phone.active ? SettingsState.phone-target : -1;
+        SettingsState.phone-target = -1;
+    }
+    property <int> phone-target: SettingsState.phone-target;
+    changed phone-target => { if root.phone-target != -1 { root.take-target(); } }
+    init => { root.take-target(); }
 
     // Arama sonucu görünür alanın dışında kaldıysa arama kutusu üste gelecek kadar kaydırılır:
     // kutu ekrandan çıkarsa odak düşer ve ilk harften sonrası yazılmaz.
@@ -979,7 +1021,7 @@ export component SettingsPage inherits Rectangle {
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     nav-pill := LiquidPill {
-                        fill: Theme.text.with-alpha(0.078);
+                        fill: Theme.siyah ? transparent : Theme.text.with-alpha(0.078);
                         radius: Theme.corner(8px);
                         springy: true;
                     }
@@ -1075,22 +1117,12 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
                         }
                     }
-                    if SettingsState.theme-picker && SettingsState.shown("theme-kind", 0): Row {
+                    if SettingsState.theme-picker && SettingsState.shown("theme-kind", 0): theme-row := Row {
                         sid: "theme-kind";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema düzeni");
                         hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
-                        for item in SetupState.themes: Chip {
-                            text: item.name;
-                            selected: Theme.kind == item.kind;
-                            clicked => { SettingsState.select-theme(item.kind); }
-                        }
-                        // Kurulum ekranında çizimi yok; yalnız buradan seçilir.
-                        Chip {
-                            text: "Flowfy";
-                            selected: Theme.kind == 7;
-                            clicked => { SettingsState.select-theme(7); }
-                        }
+                        ThemeChips { avail: theme-row.width - 32px; }
                     }
                     if Theme.kind == 3 && SettingsState.shown("screen-light", 0): Row {
                         sid: "screen-light";
@@ -1129,7 +1161,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SetupState.reopen(); }
                         }
                     }
-                    if Theme.kind != 2 && Theme.kind != 7 && SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && Theme.kind != 7 && !Theme.siyah && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
@@ -1144,9 +1176,9 @@ export component SettingsPage inherits Rectangle {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Vurgu rengi");
-                        hint: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
-                        // Kapaktan: çok renkli halka.
-                        Rectangle {
+                        hint: Theme.siyah ? @tr("Bu temada Mercan ile başlar.") : (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
+                        // Kapaktan: çok renkli halka. Simsiyah'ta vurgu kapaktan alınmaz.
+                        if !Theme.siyah: Rectangle {
                             width: 28px;
                             height: 28px;
                             border-radius: Theme.corner(14px);
@@ -1192,7 +1224,7 @@ export component SettingsPage inherits Rectangle {
                             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
-                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1);
+                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0));
                             accessible-action-default => { root.choose-accent(i + 1); }
                             Rectangle {
                                 width: 28px;
@@ -1200,8 +1232,8 @@ export component SettingsPage inherits Rectangle {
                                 border-radius: Theme.corner(14px);
                                 border-width: 2px;
                                 border-color: Theme.text;
-                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1 : 0;
-                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1.0 : 0.7) : 1.0;
+                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1 : 0;
+                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1.0 : 0.7) : 1.0;
                                 animate opacity { duration: Motion.controls; easing: Motion.ease; }
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }

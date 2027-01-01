@@ -1,3 +1,4 @@
+import { CoverLine } from "components/cover_line.slint";
 import { LiquidPill } from "components/liquid.slint";
 import { Theme, Motion, Settings, Phone, Animations, ControlColors } from "theme.slint";
 import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet, AudioState } from "state.slint";
@@ -31,7 +32,7 @@ component NavTab inherits Rectangle {
             alignment: center;
             glyph := Image {
                 source: root.icon;
-                colorize: root.active ? (Theme.kind == 0 ? Theme.text : Theme.accent-label) : Theme.text-2;
+                colorize: root.active ? (Theme.kind == 0 && !Theme.siyah ? Theme.text : Theme.accent-label) : Theme.text-2;
                 width: 24px;
                 height: 24px;
             }
@@ -40,7 +41,7 @@ component NavTab inherits Rectangle {
             text: root.label;
             font-size: 11px;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: root.active ? (Theme.kind == 0 ? Theme.text : Theme.accent-label) : Theme.text-2;
+            color: root.active ? (Theme.kind == 0 && !Theme.siyah ? Theme.text : Theme.accent-label) : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -57,6 +58,14 @@ export component PhoneNav inherits Rectangle {
     height: root.rail ? 0px : Phone.nav-h;
     background: Theme.kind == 0 ? Theme.surface : root.rail ? Theme.popup : transparent;
     property <length> w: root.rail ? root.width : root.width / 4;
+    // Simsiyah: aynı siyah zeminde gezinme çizgiyle ayrılır.
+    if Theme.siyah: Rectangle {
+        x: root.rail ? root.width - 1px : 0px;
+        y: 0px;
+        width: root.rail ? 1px : root.width;
+        height: root.rail ? root.height : 1px;
+        background: Theme.glass-border;
+    }
     if !root.rail && Theme.kind != 0: Rectangle {
         y: -root.fade-h;
         height: root.height + root.fade-h;
@@ -71,7 +80,7 @@ export component PhoneNav inherits Rectangle {
         { icon: @image-url("icons/settings.svg"), label: @tr("Ayarlar"), page: Page.settings },
     ];
     nav-pill := LiquidPill {
-        fill: Theme.kind == 0 ? Theme.hover : Theme.accent.with-alpha(0.18);
+        fill: Theme.siyah ? transparent : Theme.kind == 0 ? Theme.hover : Theme.accent.with-alpha(0.18);
         fade: true;
         springy: true;
     }
@@ -281,6 +290,7 @@ component NpCoverFace inherits Rectangle {
         height: 100%;
         image-fit: ImageFit.cover;
     }
+    if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
 }
 
 // Bölüm başlığı olan kart (sözler, sanatçı, keşfet).
@@ -376,7 +386,7 @@ component NpLower inherits Rectangle {
         if OptionSheet.pick-owner == "handoff" {
             if HandoffState.sheet-pick(OptionSheet.pick-index) {
                 Phone.now-open = false;
-                SettingsState.phone-section = 14;
+                SettingsState.aim(14);
                 AppState.navigate(Page.settings, "");
             }
         }

@@ -1771,6 +1771,10 @@ msgstr "Não há nada neste celular que possa ser movido para a conta"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "As curtidas e listas deste celular podem ser movidas para a conta compartilhada no computador. O que for movido aparecerá no computador e poderá ser alterado com a permissão dele."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "Neste tema começa em Coral."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "Nenhum lançamento deste tipo"
@@ -4349,6 +4353,10 @@ msgstr "Na minha biblioteca"
 msgid "Kitaplığın"
 msgstr "Sua biblioteca"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Sua biblioteca à esquerda, páginas na cor da capa. Sempre escuro."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "Nenhum resultado na sua biblioteca."
@@ -6312,6 +6320,14 @@ msgstr "A exclusão foi enviada ao computador. Para restaurar, abra a página Di
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Exclusão concluída; a lista não pode mais ser restaurada"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Preto total"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Preto total: fundo preto puro, linhas finas e destaque Coral."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

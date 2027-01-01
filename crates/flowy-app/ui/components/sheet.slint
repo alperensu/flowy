@@ -85,6 +85,8 @@ export component BottomSheet inherits Rectangle {
         height: root.shown-h;
         y: root.height - self.height + root.off;
         background: root.duz ? #1f1f1f : Theme.popup;
+        border-width: Theme.siyah ? 1px : 0px;
+        border-color: Theme.line-strong;
         // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
         border-radius: root.duz ? 16px : Theme.corner(28px);
         accessible-role: groupbox;

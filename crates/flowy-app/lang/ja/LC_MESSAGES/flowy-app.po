@@ -1760,6 +1760,10 @@ msgstr "このスマートフォンからアカウントに移動できるもの
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "このスマートフォンの「いいね」とプレイリストは、パソコンの共有アカウントに移動できます。移動した項目はパソコンに表示され、パソコンの許可に応じて変更できます。"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "このテーマではコーラルから始まります。"
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "この種類のリリースはありません"
@@ -4335,6 +4339,10 @@ msgstr "マイライブラリ"
 msgid "Kitaplığın"
 msgstr "ライブラリ"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "左にライブラリ、ページはジャケットの色。常にダーク。"
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "ライブラリに一致する項目はありません。"
@@ -6294,6 +6302,14 @@ msgstr "削除をパソコンに送信しました。復元するには、パソ
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "削除が完了しました。プレイリストは復元できません"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "漆黒"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "漆黒：真っ黒な背景、細い線、コーラルのアクセント。"
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

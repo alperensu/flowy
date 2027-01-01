@@ -1782,6 +1782,10 @@ msgstr "На этом телефоне нечего переносить в ак
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "Любимые треки и плейлисты с этого телефона можно перенести в общий аккаунт на компьютере. Перенесённое появится на компьютере, где его можно будет изменять с разрешения компьютера."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "В этой теме сначала используется коралловый."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "Нет релизов этого типа"
@@ -4363,6 +4367,10 @@ msgstr "В моей медиатеке"
 msgid "Kitaplığın"
 msgstr "Ваша медиатека"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Слева медиатека, страницы в цвет обложки. Всегда тёмная."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "В вашей медиатеке ничего не найдено."
@@ -6330,6 +6338,14 @@ msgstr "Удаление отправлено на компьютер. Чтоб�
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Удаление завершено; плейлист уже нельзя восстановить"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Чёрная"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Чёрная: чисто чёрный фон, тонкие линии, коралловый акцент."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"

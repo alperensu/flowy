@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { Drag } from "../components/drag.slint";
 import { VolumeWheel, PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
@@ -40,6 +41,7 @@ export component PlayerBar inherits GlassPanel {
     }
     background: Theme.kind == 0 && Theme.transparency ? Theme.glass-gradient : Theme.bar-bg;
     elevated: true;
+    if Theme.siyah: Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.glass-border; }
 
     // Bağlantı koptuğunda (çevrimdışı) kapak ve ilerleme çubuğu yavaşça "nefes alır"; saat yalnız
     // çevrimdışıyken, pencere görünürken ve hareket açıkken çalışır (bağlantı gelince durur).
@@ -116,6 +118,7 @@ export component PlayerBar inherits GlassPanel {
                 accessible-role: button;
                 accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
                 accessible-action-default => { AppState.toggle-panel(); }
+                if Theme.siyah: CoverLine { border-radius: Theme.r-cover-s; }
             }
 
             // Metin kadar geniş (en çok boş alan kadar): beğen düğmesi şarkı adının hemen yanında durur.

@@ -2,11 +2,10 @@ import { JellyPopup } from "jelly_popup.slint";
 import { Theme, Motion, Animations, Phone, Keyboard, Settings } from "../theme.slint";
 import { BottomSheet, KeyboardScroll } from "sheet.slint";
 import { MenuState, DialogState, DialogRow, FeedbackState, Pages, MenuEntry, SaveSheet } from "../state.slint";
-import { ListView } from "autoscroll.slint";
+import { ListView, AutoScrollView } from "autoscroll.slint";
 import { TypingGuard, KeyFocus } from "focus.slint";
 import { PillButton } from "buttons.slint";
 import { TextField } from "page_parts.slint";
-import { ScrollView } from "std-widgets.slint";
 
 component MenuItemRow inherits Rectangle {
     in property <MenuEntry> entry;
@@ -221,7 +220,7 @@ component MenuPanel inherits JellyPopup {
     border-radius: root.duz ? 4px : Theme.r-card;
     background: Theme.popup;
     border-width: Theme.border-w;
-    border-color: Theme.glass-border;
+    border-color: Theme.siyah ? Theme.line-strong : Theme.glass-border;
     drop-shadow-blur: Theme.elevation(24px);
     drop-shadow-offset-y: Theme.offset-y(8px);
     drop-shadow-color: Theme.shadow-80;
@@ -766,7 +765,7 @@ export component Dialog inherits Rectangle {
                 ? root.height - self.height - Keyboard.height + root.sink + root.slide
                 : (root.height - self.height) / 2 + self.offset-y;
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);
@@ -979,7 +978,7 @@ component FeedbackTextArea inherits FocusScope {
         accessible-role: none;
     }
 
-    scroll := ScrollView {
+    scroll := AutoScrollView {
         x: 14px;
         y: 12px;
         width: root.width - 28px;
@@ -1065,7 +1064,7 @@ export component FeedbackDialog inherits Rectangle {
             x: Phone.active ? 0px : (root.width - self.width) / 2;
             y: Phone.active ? root.height - self.height - Keyboard.height + root.sink + root.slide : (root.height - self.height) / 2;
             border-radius: Phone.active ? Theme.corner(28px) : Theme.r-panel;
-            background: Theme.surface;
+            background: Theme.dialog;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
             drop-shadow-blur: Theme.elevation(32px);

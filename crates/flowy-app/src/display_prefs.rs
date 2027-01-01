@@ -7,6 +7,10 @@ use crate::{Animations, AppWindow, NowState, Settings, SettingsState, Theme};
 use flowy_store::Store;
 
 pub(crate) const KEY: &str = "ui.display_prefs";
+/// Simsiyah'ın kayıtlı numarası. Arayüzde yerleşimi Klasik'tir (`Theme.siyah`), tek görünümü koyudur.
+const SIMSIYAH: i32 = 10;
+/// Flowfy'nin kayıtlı numarası; tek görünümü koyudur.
+const FLOWFY: i32 = 7;
 
 #[derive(Debug, PartialEq, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -72,8 +76,8 @@ impl ThemeChoices {
     }
 
     fn normalized(mut self) -> Self {
-        // 7 Flowfy; aradaki boş numaralar (6) Klasik'e düşer.
-        if !matches!(self.kind, 0..=5 | 7) {
+        // Numaralar aralıklıdır ve kayıtlı ayarlarda durur: bilinmeyen Klasik'e döner.
+        if !matches!(self.kind, 0..=5 | FLOWFY | SIMSIYAH) {
             self.kind = 0;
         }
         if !(0..=3).contains(&self.screen_light) {
@@ -84,7 +88,7 @@ impl ThemeChoices {
     }
 
     fn active_kind(self) -> i32 {
-        if matches!(self.kind, 1..=3 | 7) || cfg!(feature = "theme-preview") {
+        if matches!(self.kind, 1..=3 | FLOWFY | SIMSIYAH) || cfg!(feature = "theme-preview") {
             self.kind
         } else {
             0
@@ -349,7 +353,7 @@ impl DisplayPrefs {
         let mut theme = ThemeMode::from_index(s.get_classic_mode());
         match choices.active_kind() {
             0 => theme = mode,
-            2 | 7 => (),
+            2 | FLOWFY | SIMSIYAH => (),
             kind => choices.modes[kind as usize - 1] = mode,
         }
         Self {
@@ -376,12 +380,11 @@ impl DisplayPrefs {
     }
 
     pub(crate) fn mode(self) -> ThemeMode {
-        let kind = self.choices.active_kind();
-        match kind {
+        match self.choices.active_kind() {
             0 => self.theme,
-            // Flowfy yalnız koyudur, `modes` içinde yeri yoktur.
-            7 => ThemeMode::Dark,
-            _ => self.choices.modes[kind as usize - 1],
+            // Yalnız koyudurlar, `modes` içinde yerleri yoktur; kayıtlı açık/koyu seçimleri durur.
+            FLOWFY | SIMSIYAH => ThemeMode::Dark,
+            kind => self.choices.modes[kind as usize - 1],
         }
     }
 
@@ -401,7 +404,9 @@ impl DisplayPrefs {
             .set_poster_from_cover(self.choices.poster_from_cover);
         ui.global::<Theme>()
             .set_screen_light(self.choices.screen_light);
-        ui.global::<Theme>().set_kind(kind);
+        let siyah = kind == SIMSIYAH;
+        ui.global::<Theme>().set_siyah(siyah);
+        ui.global::<Theme>().set_kind(if siyah { 0 } else { kind });
         refresh_light(ui);
     }
 
@@ -597,9 +602,99 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn simsiyah_koyu_baslar_ve_klasikin_acik_secimi_durur() {
+        use super::ThemeMode;
+        use crate::{Settings, SettingsState, Theme};
+        use slint::ComponentHandle;
+        let ui = test_window();
+        DisplayPrefs::lenient(&serde_json::json!({"theme": "light"})).apply(&ui);
+        assert!(ui.global::<Settings>().get_light_theme());
+        let prefs = DisplayPrefs::switch(&ui, 10);
+        let theme = ui.global::<Theme>();
+        assert_eq!(theme.get_kind(), 0, "yerleşim Klasik");
+        assert!(theme.get_siyah() && !theme.get_light());
+        assert_eq!(theme.get_chosen(), 10);
+        assert!(!ui.global::<Settings>().get_light_theme());
+        assert_eq!(ui.global::<SettingsState>().get_saved_theme_kind(), 10);
+        assert_eq!(prefs.mode(), ThemeMode::Dark);
+        assert_eq!(prefs.theme, ThemeMode::Light);
+        let value = serde_json::to_value(prefs).unwrap();
+        assert!(DisplayPrefs::is_valid_export(&value));
+        assert_eq!(DisplayPrefs::lenient(&value), prefs);
+        for id in [
+            "theme-mode",
+            "cover-bg",
+            "cover-round",
+            "transparency",
+            "backdrop",
+            "animations-background",
+        ] {
+            assert!(!theme.invoke_setting_visible(id.into()), "{id}");
+        }
+        assert!(theme.invoke_setting_visible("accent".into()));
+        DisplayPrefs::switch(&ui, 0);
+        assert!(!ui.global::<Theme>().get_siyah());
+        assert!(ui.global::<Settings>().get_light_theme());
+        // Flowfy ile Simsiyah arasında gidip gelmek birinin izini ötekinde bırakmaz.
+        for (kind, layout, siyah) in [(7, 7, false), (10, 0, true), (7, 7, false), (0, 0, false)] {
+            let prefs = DisplayPrefs::switch(&ui, kind);
+            let theme = ui.global::<Theme>();
+            assert_eq!(theme.get_kind(), layout);
+            assert_eq!(theme.get_siyah(), siyah);
+            assert_eq!(theme.get_chosen(), kind);
+            assert_eq!(theme.get_light(), kind == 0);
+            assert_eq!(prefs.theme, ThemeMode::Light);
+            let value = serde_json::to_value(prefs).unwrap();
+            assert!(DisplayPrefs::is_valid_export(&value));
+            assert_eq!(DisplayPrefs::lenient(&value), prefs);
+        }
+    }
+
+    #[test]
+    fn simsiyah_yazilari_siyah_yuzeylerde_okunur() {
+        use crate::Theme;
+        use slint::{Color, ComponentHandle};
+        fn luminance(c: Color) -> f64 {
+            let linear = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(c.red()) + 0.7152 * linear(c.green()) + 0.0722 * linear(c.blue())
+        }
+        let ui = test_window();
+        DisplayPrefs::switch(&ui, 10);
+        let t = ui.global::<Theme>();
+        let black = Color::from_rgb_u8(0, 0, 0);
+        assert_eq!(t.get_bg(), black);
+        assert_eq!(t.get_surface(), black);
+        assert_eq!(t.get_bar_bg().color(), black);
+        assert_eq!(t.get_shadow().alpha(), 0);
+        assert_eq!(t.get_accent(), Color::from_rgb_u8(0xff, 0x8a, 0x72));
+        // Kapaktan gelen renk vurguyu değiştirmez.
+        t.set_classic_dark_accent(Color::from_rgb_u8(0, 0, 255));
+        assert_eq!(t.get_accent(), Color::from_rgb_u8(0xff, 0x8a, 0x72));
+        for (name, fg) in [
+            ("text", t.get_text()),
+            ("text-2", t.get_text_2()),
+            ("text-3", t.get_text_3()),
+            ("accent", t.get_accent()),
+            ("danger", t.get_danger()),
+        ] {
+            for bg in [t.get_bg(), t.get_popup(), t.get_hover()] {
+                let ratio = (luminance(fg) + 0.05) / (luminance(bg) + 0.05);
+                assert!(ratio >= 4.5, "{name} {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
     fn legacy_and_unknown_theme_keep_classic_mode() {
         use super::ThemeMode;
-        for kind in [None, Some(-1), Some(6), Some(i32::MAX)] {
+        for kind in [None, Some(-1), Some(6), Some(11), Some(i32::MAX)] {
             let mut data = serde_json::json!({"theme": "system", "stagger": false});
             if let Some(kind) = kind {
                 data["choices"] = serde_json::json!({"kind": kind});

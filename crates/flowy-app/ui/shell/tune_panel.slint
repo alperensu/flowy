@@ -216,7 +216,7 @@ component TuneContent inherits VerticalLayout {
                 AudioState.tune-open = false;
                 SettingsState.query = "";
                 SettingsState.search("");
-                SettingsState.category = 3;
+                SettingsState.aim(3);
                 AppState.navigate(Page.settings, "");
             }
         }
@@ -469,7 +469,7 @@ component ClassicTune inherits VerticalLayout {
             AudioState.tune-open = false;
             SettingsState.query = "";
             SettingsState.search("");
-            SettingsState.category = 3;
+            SettingsState.aim(3);
             AppState.navigate(Page.settings, "");
         }
     }

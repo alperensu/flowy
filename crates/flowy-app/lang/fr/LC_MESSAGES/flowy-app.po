@@ -1771,6 +1771,10 @@ msgstr "Rien sur ce téléphone ne peut être transféré vers le compte"
 msgid "Bu telefondaki beğeniler ve listeler bilgisayardaki ortak hesaba taşınabilir. Taşınanlar bilgisayarda görünür ve bilgisayarın izniyle değişir."
 msgstr "Les titres aimés et les playlists de ce téléphone peuvent être transférés vers le compte partagé sur l’ordinateur. Ils apparaîtront sur l’ordinateur et pourront être modifiés avec son autorisation."
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Bu temada Mercan ile başlar."
+msgstr "Dans ce thème, elle commence en Corail."
+
 #: crates/flowy-app/ui/pages/discography.slint
 msgid "Bu türde yayın yok"
 msgstr "Aucune sortie de ce type"
@@ -4349,6 +4353,10 @@ msgstr "Dans ma bibliothèque"
 msgid "Kitaplığın"
 msgstr "Votre bibliothèque"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kitaplığın solda, sayfalar kapağın renginde. Hep koyu."
+msgstr "Ta bibliothèque à gauche, des pages aux couleurs de la pochette. Toujours sombre."
+
 #: crates/flowy-app/ui/themes/flowfy/ara.slint
 msgid "Kitaplığında eşleşen yok."
 msgstr "Aucun résultat dans votre bibliothèque."
@@ -6312,6 +6320,14 @@ msgstr "La suppression a été envoyée à l’ordinateur. Pour restaurer la pla
 #: crates/flowy-app/src/pages/controller.rs
 msgid "Silme tamamlandı; liste artık geri getirilemiyor"
 msgstr "Suppression terminée ; la playlist ne peut plus être restaurée"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah"
+msgstr "Noir absolu"
+
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Simsiyah: tam siyah zemin, ince çizgiler, Mercan vurgu."
+msgstr "Noir absolu : fond noir pur, lignes fines, accent Corail."
 
 #: crates/flowy-app/ui/setup/state.slint
 msgid "Sinema"
