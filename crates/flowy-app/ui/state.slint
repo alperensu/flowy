@@ -213,6 +213,11 @@ export global AppState {
     public function restore-focus() {
         self.focus-root-tick += 1;
     }
+    // Ara sayfasında da arama kutusunu bırakır (restore-focus orada kutuyu yeniden odaklar).
+    in-out property <int> leave-search-tick;
+    public function leave-search() {
+        self.leave-search-tick += 1;
+    }
     // Çalan şarkı
     in-out property <NowPlayingView> now;
     in-out property <int> position-ms;

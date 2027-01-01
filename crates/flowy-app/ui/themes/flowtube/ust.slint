@@ -28,7 +28,7 @@ component Arama inherits TextField {
     in property <bool> kisa;
     in property <bool> genis;
     // Aramayı bitiren ya da sonuçlara dokunan kullanıcıya sağdaki araçlar geri verilir.
-    function topla() { if root.genis { AppState.restore-focus(); } }
+    function topla() { if root.genis { AppState.leave-search(); } }
     property <bool> sonucta: SearchState.touched;
     changed sonucta => { if root.sonucta { root.topla(); } }
     property <int> odak-iste: SearchState.focus-seq;
@@ -63,7 +63,7 @@ component Arama inherits TextField {
     tus(e) => {
         // Esc açılan kutuyu toplar, sorgu kalır; sağdaki araçlar geri gelir.
         if e.text == Key.Escape && root.genis {
-            AppState.restore-focus();
+            AppState.leave-search();
             return accept;
         }
         if e.text == Key.DownArrow && AppState.page == Page.search && SearchState.suggestions.length > 0 {

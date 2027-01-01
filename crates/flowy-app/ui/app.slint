@@ -416,6 +416,8 @@ export component AppWindow inherits Window {
     changed ph-now-visible => { Phone.now-visibility(self.ph-now-visible); }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
+    property <int> leave-search-tick: AppState.leave-search-tick;
+    changed leave-search-tick => { shortcuts.focus(); }
     property <bool> palette-open: PaletteState.open;
     changed palette-open => {
         if self.palette-open && root.hifi-tema { Hifi.kapat(); }
