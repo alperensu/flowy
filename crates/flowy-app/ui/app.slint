@@ -110,6 +110,8 @@ import { FlowtubeAna } from "themes/flowtube/ana.slint";
 import { FlowtubeCalan } from "themes/flowtube/calan.slint";
 import { Cubuk as FlowtubeCubuk } from "themes/flowtube/cubuk.slint";
 import { Isik, IsikZemin } from "themes/flowtube/isik.slint";
+import { TelAna as FlowtubeTelAna, TelGezinme as FlowtubeTelGezinme, TelMini as FlowtubeTelMini } from "themes/flowtube/telefon.slint";
+import { TelCalanSayfa as FlowtubeTelCalan, TelSoz as FlowtubeTelSoz } from "themes/flowtube/tel_calan.slint";
 export { Hifi, Flowfy, Flowtube, Isik }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
@@ -196,7 +198,7 @@ export component AppWindow inherits Window {
         : NowState.fullscreen ? !Theme.akis && root.bar-lyrics
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
         : Phone.now-open ? root.acik(LayoutSlots.tel-calan == 1 ? Theme.bar-bg : Theme.bg, Theme.bg)
-        : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : Theme.bg, Theme.bg);
+        : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : LayoutSlots.tel-gezinme == 9 ? Theme.popup : Theme.bg, Theme.bg);
     // Slint arka ucu da simge rengini pencere zemininden seçer (yalnız o değişince): bizimki
     // ondan sonra yeniden yazılabilsin diye değişimi ayrıca bildirilir.
     out property <bool> bar-window-light: root.acik(root.background, Theme.bg);
@@ -264,6 +266,9 @@ export component AppWindow inherits Window {
         }
     }
     changed kenar-genis => { Flowtube.cekmece = false; }
+    // Söz sayfası başka bir yoldan (menü, kısayol) yeniden açılınca sözlerle başlar.
+    property <bool> soz-acik: NowState.fullscreen;
+    changed soz-acik => { if !self.soz-acik { Flowtube.tel-benzer = false; } }
     // Sıra, çalan sayfasının ilk sekmesidir: sayfa o sekmeyle açılırsa sıra da açıktır.
     changed flowtube-calan => {
         if root.flowtube { AppState.queue-open = self.flowtube-calan && Flowtube.sekme == 0; }
@@ -319,7 +324,7 @@ export component AppWindow inherits Window {
     property <length> edge: root.hifi || root.flowfy ? 8px : root.plakci || root.sinema || root.flowtube || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.akis ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
+    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 || Theme.kind == 9 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.akis ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
     property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? (root.flowfy-genis ? 0px : root.flowfy-kitaplik) : root.flowtube ? (!root.kenar-genis || AppState.sidebar-width == 72px ? 72px : 240px) : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir: 1365 px'in altında
@@ -932,6 +937,7 @@ export component AppWindow inherits Window {
             height: root.height;
             ana-h: root.phone ? 330px : 392px;
             liste-h: root.phone ? 570px : 736px;
+            liste-kayma: root.phone && router.page != Page.artist ? Flowtube.liste-kayma : 0px;
             kapak: AppState.has-cover ? AppState.cover : @image-url("");
             liste-kapak: DetailState.art;
             ana: router.page == Page.home || router.page == Page.library;
@@ -958,7 +964,7 @@ export component AppWindow inherits Window {
         }
 
         // Telefon: liste sayfasının kapak rengi durum çubuğunun arkasına uzanır.
-        if root.phone && !NowState.fullscreen && LayoutSlots.zemin != 2 && LayoutSlots.zemin != 3 && LayoutSlots.zemin != 9: Rectangle {
+        if root.phone && !NowState.fullscreen && LayoutSlots.zemin != 2 && LayoutSlots.zemin != 3: Rectangle {
             x: root.content-x;
             y: 0;
             width: root.width - self.x;
@@ -1055,6 +1061,10 @@ export component AppWindow inherits Window {
                     height: 100%;
                 }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 7: FlowfyTelAna {
+                    width: 100%;
+                    height: 100%;
+                }
+                if slot-home.visible && root.phone && LayoutSlots.tel-ana == 9: FlowtubeTelAna {
                     width: 100%;
                     height: 100%;
                 }
@@ -1510,12 +1520,36 @@ export component AppWindow inherits Window {
             height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
             alt-bosluk: root.safe-bottom;
         }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 9: FlowtubeTelGezinme {
+            rail: root.landscape;
+            x: root.landscape ? root.safe-left : 0px;
+            y: root.landscape ? root.safe-top : root.height - root.safe-bottom - Phone.nav-h;
+            width: root.landscape ? Phone.rail-w : root.width;
+            height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
+            alt-bosluk: root.safe-bottom;
+        }
         if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 7: FlowfyTelMini {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
             width: root.width - root.content-x - root.content-right - 16px;
         }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 9: FlowtubeTelMini {
+            x: root.content-x;
+            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h;
+            width: root.width - root.content-x - root.content-right;
+        }
         if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 7: FlowfyTelCalan {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+            landscape: root.landscape;
+        }
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 9: FlowtubeTelCalan {
             x: 0;
             y: 0;
             width: root.width;
@@ -1672,6 +1706,16 @@ export component AppWindow inherits Window {
             left-inset: root.safe-left;
             right-inset: root.safe-right;
         }
+        if NowState.fullscreen && root.phone && Theme.kind == 9: FlowtubeTelSoz {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+        }
         TunePanel {
             visible: !NowState.fullscreen || (root.phone && Theme.akis);
             x: 0px;
@@ -1703,7 +1747,7 @@ export component AppWindow inherits Window {
             ust-pay: root.safe-top;
             alt-pay: root.safe-bottom;
         }
-        if NowState.fullscreen && Theme.kind != 7: FullscreenLyrics {
+        if NowState.fullscreen && Theme.kind != 7 && !(root.phone && Theme.kind == 9): FullscreenLyrics {
             x: 0;
             y: 0;
             width: root.width;

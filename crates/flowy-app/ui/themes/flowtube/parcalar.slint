@@ -14,6 +14,10 @@ export global Flowtube {
     in-out property <bool> ses;
     // Çalan sayfasının sekmesi: 0 sıradaki, 1 sözler, 2 akorlar, 3 benzer.
     in-out property <int> sekme: 1;
+    // Telefonda söz sayfasının yerinde benzer şarkılar açık.
+    in-out property <bool> tel-benzer;
+    // Telefonda listenin kaydırma payı: kapağın ışığı başlıkla birlikte yukarı kayar.
+    in-out property <length> liste-kayma;
     // Sıra listesinin çalan sayfasındaki yeri (pencere koordinatı).
     in-out property <length> sira-x;
     in-out property <length> sira-y;
@@ -45,6 +49,13 @@ export global Flowtube {
         NowState.lyrics-visible = true;
         AppState.queue-open = i == 0;
         if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+    }
+
+    // Telefonda söz sayfası: 0 sözler, 1 akorlar, 2 benzer.
+    public function soz-ac(i: int) {
+        self.tel-benzer = i == 2;
+        NowState.panel-tab = i == 1 && NowState.chords-enabled ? 1 : 0;
+        NowState.set-fullscreen(true);
     }
 
     // Simge düğmeleri: kapalı araç ikinci derece, açık araç beyaz.

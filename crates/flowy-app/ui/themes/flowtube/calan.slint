@@ -39,8 +39,9 @@ component Sekme inherits Rectangle {
     KeyFocus { radius: 4px; activate => { root.clicked(); } }
 }
 
-component YaziDugme inherits Rectangle {
+export component YaziDugme inherits Rectangle {
     in property <string> text;
+    in property <length> boy: 12px;
     in property <string> label: root.text;
     in property <bool> enabled: true;
     in property <bool> kalin;
@@ -57,7 +58,7 @@ component YaziDugme inherits Rectangle {
         width: 100%;
         height: 100%;
         text: root.text;
-        font-size: Flowfy.yazi(12px);
+        font-size: Flowfy.yazi(root.boy);
         font-weight: root.kalin || root.acik ? 500 : 400;
         color: root.kalin || root.acik || ta.has-hover ? #ffffff : Theme.text-2;
         vertical-alignment: center;

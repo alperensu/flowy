@@ -313,7 +313,7 @@ export component SearchPage inherits Rectangle {
             text: @tr("Ara");
         }
 
-        if root.tel && root.tube: Rectangle { height: 2px; }
+        if root.tel && root.tube: Rectangle { height: 6px; }
         HorizontalLayout {
             visible: !root.ustte;
             max-height: root.ustte ? 0px : root.tel ? 48px : 44px;

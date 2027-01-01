@@ -5,33 +5,11 @@ import { IconButton } from "../../components/buttons.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { DetailCover } from "../../components/detail_cover.slint";
 import { TextField } from "../../components/page_parts.slint";
-import { ProgressRing } from "../../components/download.slint";
 import { PhoneList } from "../../pages/phone_list.slint";
 import { ZevkNotu } from "../plakci/liste_basligi.slint";
 import { Flowfy } from "../flowfy/parcalar.slint";
 import { Flowtube, Cip, Daire } from "parcalar.slint";
-
-// İndirme durumu: indir, iniyor (halka), indirildi, duraklatıldı, hata.
-export component Indir inherits Daire {
-    property <bool> iniyor: DetailState.dl-state == 1;
-    cap: 40px;
-    simge-boyu: 20px;
-    icon: root.iniyor ? @image-url("") : DetailState.dl-state == 2 ? @image-url("../../icons/circle-check-fill.svg")
-        : DetailState.dl-state == 3 ? @image-url("../../icons/pause.svg")
-        : DetailState.dl-state == 4 ? @image-url("../../icons/circle-alert.svg")
-        : @image-url("../../icons/download.svg");
-    label: DetailState.dl-label;
-    clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
-    if root.iniyor: ProgressRing {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: 24px;
-        height: 24px;
-        progress: DetailState.dl-progress;
-        indeterminate: DetailState.dl-progress <= 0.001;
-        tint: #ffffff;
-    }
-}
+import { Indir } from "tel_liste.slint";
 
 // Beş daire: indir, düzenle ya da sabitle, çal, dışa aktar, diğer seçenekler.
 component Eylemler inherits HorizontalLayout {

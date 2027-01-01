@@ -4,7 +4,7 @@ import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations, Settings } from "../theme.slint";
 import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet, LibraryState, Page } from "../state.slint";
 import { Card } from "cards.slint";
-import { Flowtube, RafBasligi } from "../themes/flowtube/parcalar.slint";
+import { Flowtube, RafBasligi, Cip as TubeCip } from "../themes/flowtube/parcalar.slint";
 import { Flowfy, SutunAdlari, Cip as FlowfyCip } from "../themes/flowfy/parcalar.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
@@ -248,6 +248,9 @@ export component EmptyState inherits VerticalLayout {
 
     // Flowfy: sayfanın üstünde #1f1f1f kart; başlık, bir cümle, beyaz düğme.
     property <bool> kart: Theme.kind == 7;
+    // Flowtube: kutusuz; ortada 48 px simge, başlık, bir cümle, beyaz hap düğme.
+    property <bool> tube: Theme.kind == 9;
+    property <bool> sade: root.kart || root.tube;
     alignment: root.top || root.kart ? start : center;
     padding-top: root.kart ? (Phone.active ? 16px : 12px) : root.top ? 96px : Theme.sp-32;
     spacing: Theme.sp-12;
@@ -278,6 +281,21 @@ export component EmptyState inherits VerticalLayout {
         }
     }
 
+    if root.tube: VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            alignment: center;
+            Image { width: 48px; height: 48px; source: root.icon; colorize: Theme.text-2; }
+        }
+        Text { text: root.title; font-family: Theme.font-display; font-size: Flowfy.yazi(22px); font-weight: 700; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+        if root.body != "": Text { text: root.body; font-size: Flowfy.yazi(14px); color: Theme.text-2; horizontal-alignment: center; wrap: word-wrap; }
+        if root.action != "": HorizontalLayout {
+            padding-top: 8px;
+            alignment: center;
+            TubeCip { text: root.action; hap: true; birincil: true; clicked => { root.act(); } }
+        }
+    }
+
     // Girişte simge büyüyerek, metinler sırayla belirir (hareket kapalıyken anında).
     property <bool> shown: Motion.level == 0;
     // Nefes yalnız girişten sonra kısa süre sürer; bitince saat okunmaz, boşta çizim durur.
@@ -285,11 +303,11 @@ export component EmptyState inherits VerticalLayout {
     init => { root.shown = true; }
     Timer {
         interval: 6s;
-        running: root.breathing && !root.kart;
+        running: root.breathing && !root.sade;
         triggered => { root.breathing = false; }
     }
 
-    if !root.kart: HorizontalLayout {
+    if !root.sade: HorizontalLayout {
         alignment: center;
         Rectangle {
             width: 56px;
@@ -320,7 +338,7 @@ export component EmptyState inherits VerticalLayout {
             }
         }
     }
-    if !root.kart: Text {
+    if !root.sade: Text {
         text: root.title;
         font-family: Theme.font-display;
         font-size: Theme.fs-20;
@@ -331,7 +349,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 3; duration: Motion.base; easing: Motion.enter; }
     }
-    if !root.kart && root.body != "": Text {
+    if !root.sade && root.body != "": Text {
         text: root.body;
         font-size: Theme.fs-13;
         color: Theme.text-2;
@@ -340,7 +358,7 @@ export component EmptyState inherits VerticalLayout {
         opacity: root.shown ? 1 : 0;
         animate opacity { delay: Motion.stagger * 6; duration: Motion.base; easing: Motion.enter; }
     }
-    if !root.kart && root.action != "": HorizontalLayout {
+    if !root.sade && root.action != "": HorizontalLayout {
         alignment: center;
         padding-top: Theme.sp-4;
         PillButton {
