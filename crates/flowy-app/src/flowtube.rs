@@ -14,7 +14,7 @@ type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 /// 0 ana sayfa ve kütüphane, 1 liste, 2 telefon sözleri.
 const KIPLER: usize = 3;
 /// Işığın en parlak yerinde ışıklılık tavanı: üstüne gelinen satırda bile ikinci derece yazı 4,5:1 kalır.
-const TAVAN: f32 = 0.06;
+const TAVAN: f32 = 0.0595;
 const ZEMIN: f32 = 3.0;
 
 struct Is {
