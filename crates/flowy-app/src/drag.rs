@@ -931,6 +931,44 @@ mod tests {
         assert_eq!(log.borrow().1, ["insert", "readonly"]);
     }
 
+    /// Kapalı klasör kartı bırakmayı alır (bekleyip açılmadan önce bırakılabilir).
+    #[test]
+    fn headless_drag_onto_a_closed_folder_targets_it() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        let library = ui.global::<crate::LibraryState>();
+        library.set_status(1);
+        library.set_density(1);
+        library.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            crate::CardItem {
+                kind: "folder".into(),
+                id: "7".into(),
+                title: "Arşiv".into(),
+                ..Default::default()
+            },
+        ])));
+        ui.global::<AppState>().set_page(Page::Library);
+        mock_elapsed_time(Duration::from_millis(200));
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l.starts_with("Arşiv"))
+            })
+            .find_first()
+            .expect("klasör satırı yok");
+        let at = row.absolute_position();
+        press_row(&ui, &driver, (400.0, 30.0));
+        cursor(&ui, &driver, (f64::from(at.x) + 60.0, f64::from(at.y) + 20.0));
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "folder");
+        assert_eq!(d.get_target_id().as_str(), "7");
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["folder"]);
+    }
+
     static LOST_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
     #[test]
@@ -1169,6 +1207,8 @@ pub fn valid_target(kind: &str, list: &str, target: &str, same_list: bool) -> bo
         "insert" | "readonly" => {
             !same_list && matches!(kind, "track" | "queue" | "card" | "download")
         }
+        // Kapalı klasör: liste taşınır, şarkılar klasörde yeni liste olur.
+        "folder" => matches!(kind, "track" | "queue" | "card" | "download"),
         "playlist" | "liked" => matches!(kind, "track" | "queue" | "card" | "download"),
         "queue" | "player" => matches!(kind, "track" | "card" | "download"),
         _ => false,
@@ -1189,5 +1229,7 @@ mod target_tests {
         assert!(valid_target("queue", "queue", "insert", false));
         assert!(!valid_target("track", "detail", "insert", true));
         assert!(!valid_target("sidebar", "sidebar", "insert", false));
+        assert!(valid_target("card", "", "folder", false));
+        assert!(!valid_target("sidebar", "sidebar", "folder", false));
     }
 }

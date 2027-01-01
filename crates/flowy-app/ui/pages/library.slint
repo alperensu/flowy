@@ -8,7 +8,7 @@ import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
-import { Drag } from "../components/drag.slint";
+import { Drag, DropZone } from "../components/drag.slint";
 
 component SpotifyImportCard inherits Rectangle {
     property <bool> help;
@@ -688,10 +688,25 @@ export component LibraryPage inherits Rectangle {
                     Text { text: card.subtitle; color: Theme.text-2; font-size: Theme.fs-12; overflow: elide; vertical-alignment: center; }
                 }
                 init => { if card.art-url != "" { Pages.want-art(card.art-url, Phone.enabled ? 512 : 160); } }
+                // Liste görünümünde de kapalı klasör bırakmayı alır ve bekleyince açılır.
+                if !Phone.active && Drag.active && card.kind == "folder": DropZone {
+                    owner: "row-folder" + card.id;
+                    target: "folder";
+                    target-id: card.id;
+                    target-name: card.title;
+                    radius: Theme.r-card;
+                }
+                Timer {
+                    interval: 600ms;
+                    running: !Phone.active && card.kind == "folder" && Drag.inside(parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                    triggered => { Drag.spring-route = true; Pages.open-card(card); }
+                }
                 row-hit := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
-                    clicked => { Pages.open-card(card); }
-                    pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
+                    clicked => { if !Drag.blocks-click { Pages.open-card(card); } }
+                    pointer-event(e) => { if !Phone.active && e.button == PointerEventButton.left && e.kind == PointerEventKind.down
+                            && (card.kind == "album" || card.kind == "playlist" || card.kind == "local" || card.kind == "automatic" || card.kind == "liked") { Drag.arm-card(card); }
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
                 }
                 if Phone.active: IconButton {
                     x: parent.width - self.width;

@@ -69,7 +69,7 @@ export global Drag {
     valid-target(kind, list, target, same) => {
         if target == "gap" { return same && ((kind == "track" && list == "detail") || kind == "queue" || kind == "sidebar"); }
         if target == "insert" || target == "readonly" { return !same && kind != "sidebar"; }
-        if target == "playlist" || target == "liked" { return kind != "sidebar"; }
+        if target == "playlist" || target == "liked" || target == "folder" { return kind != "sidebar"; }
         return (target == "queue" || target == "player") && kind != "sidebar" && kind != "queue";
     }
 
@@ -243,6 +243,7 @@ export component DragGhost inherits Rectangle {
     in property <length> viewport-height;
     property <string> hint: Drag.target == "playlist" ? @tr("Listeye ekle: ") + Drag.target-name
         : Drag.target == "liked" ? @tr("Beğenilenlere ekle")
+        : Drag.target == "folder" ? (Drag.kind == "card" && Drag.card.kind == "local" ? @tr("Klasöre taşı: ") : @tr("Klasörde yeni liste: ")) + Drag.target-name
         : Drag.target == "queue" ? @tr("Sıradakilerin sonuna ekle")
         : Drag.target == "player" ? @tr("Sıradaki olarak çal")
         : Drag.target == "gap" ? @tr("Buraya taşı")

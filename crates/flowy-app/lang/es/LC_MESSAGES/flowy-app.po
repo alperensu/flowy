@@ -4321,9 +4321,17 @@ msgid_plural "Klasör · {n} liste"
 msgstr[0] "Carpeta · {n} playlist"
 msgstr[1] "Carpeta · {n} playlists"
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr "Nueva lista en la carpeta: "
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "Mover a carpeta"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
+msgstr "Mover a la carpeta: "
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
@@ -4761,7 +4769,7 @@ msgstr "No se pudo deshacer el cambio de orden"
 msgid "Liste sırası kaydedilemedi"
 msgstr "No se pudo guardar el orden de la playlist"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "No se pudo mover la playlist"
 
@@ -4776,6 +4784,10 @@ msgstr "Playlist {index}/{total}: {n} canciones obtenidas…"
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
 msgstr "Lista {n}/{total}"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
+msgstr "Lista movida a la carpeta “{name}”"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Listede ara"
@@ -9642,6 +9654,10 @@ msgstr "“{name}” quitado de la barra lateral"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
 msgstr "Se quitó «{name}» de la biblioteca. Se conservaron los archivos y las playlists"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
+msgstr "“{name}” creada en la carpeta"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"

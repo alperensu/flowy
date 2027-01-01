@@ -52,6 +52,8 @@ pub(super) enum Add {
         gap: usize,
     },
     Liked,
+    /// Klasörde, bırakılan şarkılardan yeni liste (klasör kimliği, liste adı).
+    FolderList(i64, String),
     Queue,
     Player,
     /// Bağlam menüsü: koleksiyonu çal (`shuffle`: karıştırarak, rastgele şarkıdan başla).
@@ -72,7 +74,7 @@ impl Add {
     fn confirms_big(&self) -> bool {
         matches!(
             self,
-            Add::Queue | Add::QueueAt { .. } | Add::Player | Add::Playlist(..) | Add::Liked
+            Add::Queue | Add::QueueAt { .. } | Add::Player | Add::Playlist(..) | Add::Liked | Add::FolderList(..)
         )
     }
 }
@@ -252,6 +254,26 @@ impl PagesCtl {
                 _ => return,
             },
             "liked" => Add::Liked,
+            "folder" => {
+                let Ok(folder) = target_id.parse::<i64>() else {
+                    return;
+                };
+                match &payload {
+                    DragPayload::Card(card) if card.kind.as_str() == "local" => {
+                        if let Ok(list) = card.id.parse::<i64>() {
+                            self.drop_list_in_folder(list, folder, name);
+                        }
+                        return;
+                    }
+                    DragPayload::Card(card) => Add::FolderList(folder, card.title.to_string()),
+                    DragPayload::Rows { tracks, .. } | DragPayload::Queue { tracks, .. } => {
+                        let Some(first) = tracks.first() else { return };
+                        Add::FolderList(folder, first.title.clone())
+                    }
+                    DragPayload::Download(e) => Add::FolderList(folder, e.title.clone()),
+                    DragPayload::Sidebar(..) => return,
+                }
+            }
             "queue" => Add::Queue,
             "player" => Add::Player,
             _ => return,
@@ -278,6 +300,45 @@ impl PagesCtl {
             DragPayload::Download(entry) => self.resolve_download(*entry, add),
             DragPayload::Sidebar(..) => {}
         }
+    }
+
+    /// Liste kartı klasöre bırakıldı: taşınır, geri al eski yerine koyar.
+    fn drop_list_in_folder(&mut self, list: i64, folder: i64, name: String) {
+        self.store(move |st| {
+            let old = st
+                .playlists()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.id == list)
+                .map(|p| p.folder);
+            let Some(old) = old else { return };
+            if old == Some(folder) {
+                return;
+            }
+            match st.move_playlist(list, Some(folder)) {
+                Ok(()) => post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    let text = tf("Liste “{name}” klasörüne taşındı", &[("name", &name)]);
+                    with_shell(|sh| {
+                        sh.show_undo_toast(&text, move || {
+                            post_pages(move |p| {
+                                p.store(move |st| {
+                                    if let Err(e) = st.move_playlist(list, old) {
+                                        warn(format!("liste taşınamadı: {e:#}"));
+                                        toast(t("Liste taşınamadı"));
+                                    }
+                                    post_pages(|p| p.reload_library_and_sidebar());
+                                });
+                            });
+                        })
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("liste taşınamadı: {e:#}"));
+                    toast(t("Liste taşınamadı"));
+                }
+            }
+        });
     }
 
     /// Aralık kipi: aynı listede yeniden sıralama.
@@ -652,6 +713,10 @@ impl PagesCtl {
                     &[("n", &n), ("name", name)],
                 ),
                 Add::Liked => tn("{n} şarkı beğenilenlere eklenecek. Devam edilsin mi?", n),
+                Add::FolderList(_, name) => tf(
+                    "{n} şarkı “{name}” listesine eklenecek. Devam edilsin mi?",
+                    &[("n", &n), ("name", name)],
+                ),
                 _ => unreachable!("yalnız ekleme eylemleri onay ister"),
             };
             self.open_dialog(
@@ -704,6 +769,33 @@ impl PagesCtl {
             Add::DlRemove(t) => self.remove_download_of(t, tracks),
             Add::DlResume => self.resume_downloads_of(&tracks),
             Add::NewList => self.new_playlist_dialog(tracks),
+            Add::FolderList(folder, name) => {
+                self.store(move |st| {
+                    match st.create_playlist_with_tracks(&name, Some(folder), &tracks) {
+                        Ok(id) => post_pages(move |p| {
+                            p.reload_library_and_sidebar();
+                            let text = tf("“{name}” klasörde oluşturuldu", &[("name", &name)]);
+                            with_shell(|sh| {
+                                sh.show_undo_toast(&text, move || {
+                                    post_pages(move |p| {
+                                        p.store(move |st| {
+                                            if let Err(e) = st.delete_playlist(id) {
+                                                warn(format!("yeni liste geri alınamadı: {e:#}"));
+                                                toast(t("Ekleme geri alınamadı"));
+                                            }
+                                            post_pages(|p| p.reload_library_and_sidebar());
+                                        });
+                                    });
+                                })
+                            });
+                        }),
+                        Err(e) => {
+                            warn(format!("klasörde liste oluşturulamadı: {e:#}"));
+                            toast(t("Listeye eklenemedi"));
+                        }
+                    }
+                });
+            }
             Add::Queue => {
                 // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
                 if self.try_send(AppCommand::AddLastMany(tracks)) {

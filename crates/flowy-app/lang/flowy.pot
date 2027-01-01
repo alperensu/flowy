@@ -4319,8 +4319,16 @@ msgid_plural "Klasör · {n} liste"
 msgstr[0] ""
 msgstr[1] ""
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr ""
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
+msgstr ""
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
 msgstr ""
 
 #: crates/flowy-app/src/pages/local_music.rs
@@ -4759,7 +4767,7 @@ msgstr ""
 msgid "Liste sırası kaydedilemedi"
 msgstr ""
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr ""
 
@@ -4773,6 +4781,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
@@ -9639,6 +9651,10 @@ msgstr ""
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs

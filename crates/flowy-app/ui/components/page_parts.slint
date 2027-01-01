@@ -551,6 +551,16 @@ export component ArtCard inherits Card {
         target-name: root.item.title;
         radius: Theme.r-card;
     }
+    // Kapalı klasör bırakmayı da alır; bekleyince açılır.
+    if !Phone.active && Drag.active && root.item.kind == "folder": DropZone {
+        width: root.width;
+        height: root.height;
+        owner: "card-folder" + root.item.id;
+        target: "folder";
+        target-id: root.item.id;
+        target-name: root.item.title;
+        radius: Theme.r-card;
+    }
     Timer {
         interval: 600ms;
         running: !Phone.active && root.item.kind == "folder" && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
