@@ -360,6 +360,7 @@ fn setup_shots() {
         (3, "Hi-Fi"),
         (10, "Simsiyah"),
         (7, "Flowfy"),
+        (9, "Flowtube"),
     ] {
         assert_eq!(setup.invoke_theme_name(kind), ad);
     }

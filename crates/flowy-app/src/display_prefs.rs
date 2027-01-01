@@ -11,6 +11,8 @@ pub(crate) const KEY: &str = "ui.display_prefs";
 const SIMSIYAH: i32 = 10;
 /// Flowfy'nin kayıtlı numarası; tek görünümü koyudur.
 const FLOWFY: i32 = 7;
+/// Flowtube'un kayıtlı numarası; tek görünümü koyudur. Aradaki 8 başka temaya ayrılmıştır.
+const FLOWTUBE: i32 = 9;
 
 #[derive(Debug, PartialEq, Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -77,7 +79,7 @@ impl ThemeChoices {
 
     fn normalized(mut self) -> Self {
         // Numaralar aralıklıdır ve kayıtlı ayarlarda durur: bilinmeyen Klasik'e döner.
-        if !matches!(self.kind, 0..=5 | FLOWFY | SIMSIYAH) {
+        if !matches!(self.kind, 0..=5 | FLOWFY | FLOWTUBE | SIMSIYAH) {
             self.kind = 0;
         }
         if !(0..=3).contains(&self.screen_light) {
@@ -88,7 +90,9 @@ impl ThemeChoices {
     }
 
     fn active_kind(self) -> i32 {
-        if matches!(self.kind, 1..=3 | FLOWFY | SIMSIYAH) || cfg!(feature = "theme-preview") {
+        if matches!(self.kind, 1..=3 | FLOWFY | FLOWTUBE | SIMSIYAH)
+            || cfg!(feature = "theme-preview")
+        {
             self.kind
         } else {
             0
@@ -353,7 +357,7 @@ impl DisplayPrefs {
         let mut theme = ThemeMode::from_index(s.get_classic_mode());
         match choices.active_kind() {
             0 => theme = mode,
-            2 | FLOWFY | SIMSIYAH => (),
+            2 | FLOWFY | FLOWTUBE | SIMSIYAH => (),
             kind => choices.modes[kind as usize - 1] = mode,
         }
         Self {
@@ -383,7 +387,7 @@ impl DisplayPrefs {
         match self.choices.active_kind() {
             0 => self.theme,
             // Yalnız koyudurlar, `modes` içinde yerleri yoktur; kayıtlı açık/koyu seçimleri durur.
-            FLOWFY | SIMSIYAH => ThemeMode::Dark,
+            FLOWFY | FLOWTUBE | SIMSIYAH => ThemeMode::Dark,
             kind => self.choices.modes[kind as usize - 1],
         }
     }
@@ -636,7 +640,13 @@ pub(crate) mod tests {
         assert!(!ui.global::<Theme>().get_siyah());
         assert!(ui.global::<Settings>().get_light_theme());
         // Flowfy ile Simsiyah arasında gidip gelmek birinin izini ötekinde bırakmaz.
-        for (kind, layout, siyah) in [(7, 7, false), (10, 0, true), (7, 7, false), (0, 0, false)] {
+        for (kind, layout, siyah) in [
+            (7, 7, false),
+            (10, 0, true),
+            (9, 9, false),
+            (7, 7, false),
+            (0, 0, false),
+        ] {
             let prefs = DisplayPrefs::switch(&ui, kind);
             let theme = ui.global::<Theme>();
             assert_eq!(theme.get_kind(), layout);
@@ -694,7 +704,7 @@ pub(crate) mod tests {
     #[test]
     fn legacy_and_unknown_theme_keep_classic_mode() {
         use super::ThemeMode;
-        for kind in [None, Some(-1), Some(6), Some(11), Some(i32::MAX)] {
+        for kind in [None, Some(-1), Some(6), Some(8), Some(11), Some(i32::MAX)] {
             let mut data = serde_json::json!({"theme": "system", "stagger": false});
             if let Some(kind) = kind {
                 data["choices"] = serde_json::json!({"kind": kind});
@@ -708,16 +718,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn flowfy_is_dark_and_survives_the_gap_in_theme_numbers() {
+    fn dark_only_themes_survive_the_gaps_in_theme_numbers() {
         use super::ThemeMode;
-        let prefs = DisplayPrefs::lenient(&serde_json::json!({
-            "theme": "light",
-            "choices": {"kind": 7, "modes": ["light", "dark", "light", "light", "light"]},
-        }));
-        assert_eq!(prefs.choices.kind, 7);
-        assert_eq!(prefs.choices.active_kind(), 7);
-        assert_eq!(prefs.mode(), ThemeMode::Dark);
-        assert_eq!(prefs.theme, ThemeMode::Light);
+        for kind in [7, 9] {
+            let prefs = DisplayPrefs::lenient(&serde_json::json!({
+                "theme": "light",
+                "choices": {"kind": kind, "modes": ["light", "dark", "light", "light", "light"]},
+            }));
+            assert_eq!(prefs.choices.kind, kind);
+            assert_eq!(prefs.choices.active_kind(), kind);
+            assert_eq!(prefs.mode(), ThemeMode::Dark);
+            assert_eq!(prefs.theme, ThemeMode::Light);
+        }
     }
 
     #[cfg(not(feature = "theme-preview"))]
@@ -797,10 +809,10 @@ pub(crate) mod tests {
         let ui = test_window();
         let theme = ui.global::<Theme>();
         let settings = ui.global::<SettingsState>();
-        for kind in [0, 1, 2, 3, 4, 5, 7] {
+        for kind in [0, 1, 2, 3, 4, 5, 7, 9] {
             theme.set_kind(kind);
             for (id, visible) in [
-                ("theme-mode", !matches!(kind, 2 | 7)),
+                ("theme-mode", !matches!(kind, 2 | 7 | 9)),
                 ("screen-light", kind == 3),
                 ("sinema-background", kind == 2),
                 ("accent", matches!(kind, 0 | 2 | 4)),
@@ -903,6 +915,7 @@ pub(crate) mod tests {
             (4, 0),
             (5, 0),
             (7, 0),
+            (9, 0),
         ] {
             t.set_kind(kind);
             t.set_screen_light(screen);
@@ -1146,6 +1159,7 @@ pub(crate) mod tests {
             (4, true),
             (5, true),
             (7, false),
+            (9, false),
             (0, true),
         ] {
             DisplayPrefs::switch(&ui, kind);
@@ -1158,6 +1172,7 @@ pub(crate) mod tests {
                 "Alumni",
                 "Nunito",
                 "Wix Madefor",
+                "Roboto",
             ] {
                 assert!(state.get_font_notices().contains(owner), "{owner}");
             }

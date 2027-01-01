@@ -4065,6 +4065,10 @@ msgstr "Réduire dans la barre d'état à la fermeture"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Restaure le titre en cours et la file d’attente en pause, à l’endroit exact."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "La lumière de la pochette se fond au noir depuis le haut de la page. Toujours sombre."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Capodastre"

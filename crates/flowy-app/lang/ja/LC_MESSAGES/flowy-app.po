@@ -4051,6 +4051,10 @@ msgstr "閉じるとトレイに最小化"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "終了時に再生していた曲とキューを、同じ位置で一時停止した状態で復元します。"
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "カバーの光がページ上部から黒へ溶け込みます。常にダーク。"
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "カポ"

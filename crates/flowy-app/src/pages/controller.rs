@@ -9498,7 +9498,7 @@ mod theme_search_tests {
         ] {
             let marker = format!("|{id}|");
             let mut seen = [false; 2];
-            for kind in [0, 1, 2, 3, 4, 5, 7] {
+            for kind in [0, 1, 2, 3, 4, 5, 7, 9] {
                 theme.set_kind(kind);
                 p.search_settings(query);
                 let visible = theme.invoke_setting_visible(id.into());

@@ -4065,6 +4065,10 @@ msgstr "Minimize to tray on close"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Reopens paused at the same position with the same queue."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "Light from the cover fades to black from the top of the page. Always dark."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Capo"

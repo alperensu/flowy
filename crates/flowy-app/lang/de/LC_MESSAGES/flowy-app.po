@@ -4065,6 +4065,10 @@ msgstr "Beim Schließen in den Infobereich minimieren"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Beim Neustart werden der zuletzt gespielte Titel und die Warteschlange pausiert wiederhergestellt."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "Das Licht des Covers läuft oben auf der Seite ins Schwarze aus. Immer dunkel."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Kapodaster"

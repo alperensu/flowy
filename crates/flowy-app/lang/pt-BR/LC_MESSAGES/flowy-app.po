@@ -4065,6 +4065,10 @@ msgstr "Minimizar para a bandeja ao fechar"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Reabre pausado na mesma posição e com a mesma fila."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "A luz da capa se dissolve em preto a partir do topo da página. Sempre escuro."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Capotraste"

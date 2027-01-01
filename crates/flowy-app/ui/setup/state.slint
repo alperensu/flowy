@@ -41,6 +41,11 @@ export global SetupState {
             desktop: @image-url("flowfy-masa.svg"), mobile: @image-url("flowfy-tel.svg"),
             desktop-light: @image-url("flowfy-masa.svg"), mobile-light: @image-url("flowfy-tel.svg"),
         },
+        {
+            kind: 9, name: "Flowtube", detail: @tr("Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."),
+            desktop: @image-url("flowtube-masa.svg"), mobile: @image-url("flowtube-tel.svg"),
+            desktop-light: @image-url("flowtube-masa.svg"), mobile-light: @image-url("flowtube-tel.svg"),
+        },
     ];
     // Theme.chosen için `themes` sırası ve adı.
     public pure function theme-index(kind: int) -> int {
@@ -49,6 +54,7 @@ export global SetupState {
             : kind == 3 ? 3
             : kind == 10 ? 4
             : kind == 7 ? 5
+            : kind == 9 ? 6
             : 1;
     }
     public pure function theme-name(kind: int) -> string {

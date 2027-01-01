@@ -4065,6 +4065,10 @@ msgstr "Minimizar a la bandeja al cerrar"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Se vuelve a abrir en pausa en la misma posición y con la misma cola."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "La luz de la portada se funde en negro desde lo alto de la página. Siempre oscuro."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Cejilla"

@@ -4079,6 +4079,10 @@ msgstr "Сворачивать в трей при закрытии"
 msgid "Kapatırken çalan şarkı ve sıradakiler, kaldığı yerde duraklatılmış olarak geri gelir."
 msgstr "Восстанавливает очередь и текущий трек на паузе с того же места."
 
+#: crates/flowy-app/ui/setup/state.slint
+msgid "Kapağın ışığı sayfanın üstünden siyaha erir. Hep koyu."
+msgstr "Свет обложки сверху страницы растворяется в чёрном. Всегда тёмная."
+
 #: crates/flowy-app/ui/pages/chords_panel.slint crates/flowy-app/ui/themes/flowfy/soz.slint
 msgid "Kapo"
 msgstr "Каподастр"
