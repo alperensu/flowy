@@ -271,7 +271,7 @@ export component SarkiAraclari inherits Rectangle {
 // Dar pencere: başlık şarkıların üstünde, kapak solda.
 export component KunyeYatay inherits Rectangle {
     out property <length> play-edge: self.absolute-position.y + ic.y + ic.height;
-    height: ic.preferred-height + 52px;
+    height: ic.preferred-height + 72px;
     ic := HorizontalLayout {
         y: 16px;
         height: self.preferred-height;

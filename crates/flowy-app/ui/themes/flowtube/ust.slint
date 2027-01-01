@@ -24,6 +24,7 @@ export component Marka inherits Rectangle {
 
 // Üst çubuktaki arama kutusu: her sayfada durur, yazınca Ara sayfasını açar.
 component Arama inherits TextField {
+    in property <bool> kisa;
     property <int> odak-iste: SearchState.focus-seq;
     changed odak-iste => { if AppState.page == Page.search { root.focus-input(); } }
     changed has-focus => { SearchState.ust-odak = self.has-focus; }
@@ -36,11 +37,11 @@ component Arama inherits TextField {
     border-color: root.has-focus ? #ffffff80 : #ffffff26;
     icon: @image-url("../../icons/search.svg");
     icon-size: 20px;
-    icon-x: 14px;
+    icon-x: root.kisa ? 11px : 14px;
     simge-renk: Theme.text;
     text-x: 50px;
     yazi-boyu: Flowfy.yazi(16px);
-    ipucu-renk: Theme.text-2;
+    ipucu-renk: root.kisa ? transparent : Theme.text-2;
     end-pad: sil.visible ? 46px : 14px;
     placeholder: @tr("Şarkı, albüm, sanatçı, liste ara");
     text <=> SearchState.text;
@@ -92,7 +93,10 @@ export component Ust inherits Rectangle {
     // Özel üst bar kapalıyken de geri ve ileri burada durur.
     property <length> yon-x: root.bas + 24px + 18px + 88px + 12px;
     property <length> ara-x: max(root.yon-x + 72px + 12px, min(340px, root.width * 0.266));
-    property <length> ara-w: min(480px, root.sag-x - 24px - root.ara-x);
+    // Dar pencerede kutu yalnız büyüteçtir; odaklanınca ya da sorgu varken sağdaki araçların üstüne açılır.
+    property <bool> dar: root.sag-x - 24px - root.ara-x < 180px;
+    property <bool> acik: root.dar && (SearchState.ust-odak || (AppState.page == Page.search && SearchState.text != ""));
+    property <length> ara-w: root.acik ? root.width - root.sag-bosluk - root.ara-x : root.dar ? 42px : min(480px, root.sag-x - 24px - root.ara-x);
     property <string> bolge: root.bas / 1px + "|" + root.ara-x / 1px + "|" + root.ayar-x / 1px;
     function bildir() {
         Plakci.ust-alan(root.height, root.bas - 6px, root.yon-x + 72px, root.ara-x, root.ayar-x + 32px);
@@ -140,9 +144,9 @@ export component Ust inherits Rectangle {
         clicked => { AppState.go-forward(); }
     }
 
-    Arama { x: root.ara-x; y: 11px; width: root.ara-w; }
+    Arama { x: root.ara-x; y: 11px; width: root.ara-w; kisa: root.dar && !root.acik; }
 
-    if Pages.offline: Rectangle {
+    if Pages.offline && !root.acik: Rectangle {
         x: root.sag-x - 2px;
         y: 21px;
         width: 22px;
@@ -156,6 +160,7 @@ export component Ust inherits Rectangle {
     Simge {
         x: root.ayar-x - 131px;
         y: 14px;
+        visible: !root.acik;
         icon: @image-url("../../icons/monitor-smartphone.svg");
         icon-size: 22px;
         active: AppState.devices-open;
@@ -167,6 +172,7 @@ export component Ust inherits Rectangle {
     Simge {
         x: root.ayar-x - 89px;
         y: 14px;
+        visible: !root.acik;
         icon: @image-url("../../icons/grafik.svg");
         icon-size: 21px;
         active: AppState.page == Page.statistics;
@@ -179,6 +185,7 @@ export component Ust inherits Rectangle {
     Simge {
         x: root.ayar-x - 48px;
         y: 14px;
+        visible: !root.acik;
         icon: @image-url("../../icons/user-plus.svg");
         icon-size: 21px;
         active: AppState.listen-together != "";
@@ -190,5 +197,5 @@ export component Ust inherits Rectangle {
             AppState.navigate(Page.settings, "");
         }
     }
-    AyarDaire { x: root.ayar-x; y: 16px; }
+    AyarDaire { visible: !root.acik; x: root.ayar-x; y: 16px; }
 }

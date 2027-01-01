@@ -108,7 +108,7 @@ export component SongIdentity inherits Rectangle {
     // metnin hemen yanına koymak için kullanır.
     out property <length> text-width: max(
         title-measure.preferred-width,
-        artist-measure.preferred-width + (AppState.now.recommended ? 18px : 0px)
+        artist-measure.preferred-width + (Theme.kind == 9 && root.album != "" ? album-measure.preferred-width : 0px) + (AppState.now.recommended ? 18px : 0px)
     ) + 2px;
 
     accessible-role: text;
@@ -129,7 +129,16 @@ export component SongIdentity inherits Rectangle {
     artist-measure := Text {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;
-        text: !AppState.now.has-track ? root.empty-hint : AppState.now.artist + (Theme.kind == 9 && root.album != "" ? " • " + root.album : "");
+        text: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
+        font-family: Theme.font-text;
+        font-size: root.artist-size;
+        wrap: no-wrap;
+        accessible-role: none;
+    }
+    album-measure := Text {
+        visible: false;
+        x: 0px; y: 0px; width: 0px; height: 0px;
+        text: " • " + root.album;
         font-family: Theme.font-text;
         font-size: root.artist-size;
         wrap: no-wrap;
@@ -187,6 +196,8 @@ export component SongIdentity inherits Rectangle {
                     spacing: 0px;
                     alignment: start;
                     ArtistLinks {
+                        // Flowtube: dar çubukta önce albüm kısalır, sanatçı okunur kalır.
+                        min-width: Theme.kind == 9 ? min(artist-measure.preferred-width, max(0px, root.width - 32px)) : 0px;
                         base-color: root.secondary-color;
                         hover-color: root.colors.normal;
                         artists: AppState.now.artists;

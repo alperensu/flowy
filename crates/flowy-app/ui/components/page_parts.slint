@@ -1768,7 +1768,8 @@ component TrackRowBody inherits Rectangle {
 
         // Flowtube: indirme işareti, beğeni, ⋮ ve en sağda süre.
         if root.tube-genis: Rectangle {
-            width: 128px;
+            // Yazı, düğmeler belirene dek onların yerini kullanır.
+            width: (root.hot ? 112px : 76px) + (root.track.dl > 0 ? 20px : 0px);
             property <length> sag: root.ozet ? self.width + 12px : self.width - max(32px, sure.preferred-width);
             property <length> kalp: self.sag - (root.hot ? 94px : 51px);
             if root.track.dl == 1: ProgressRing {
