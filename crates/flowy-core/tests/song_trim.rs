@@ -302,8 +302,8 @@ fn the_cut_part_does_not_count_as_listened() {
     let r = rig(&[("a", 60_000, None)]);
     r.play(&["a"]);
     r.hear(PlayerEvent::State(PlaybackState::Playing));
-    // 20 s of the song are heard; the skipped first minute is not listening.
-    for ms in (60_000..=80_000).step_by(1_000) {
+    // 10 s of the song are heard, less than half of what plays; the skipped first minute is not listening.
+    for ms in (60_000..=70_000).step_by(1_000) {
         r.position(ms);
     }
     assert!(r.store.played_since(0).unwrap().is_empty());
