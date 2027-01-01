@@ -28,7 +28,7 @@ fn rig(trims: &[(&str, u64, Option<u64>)]) -> Rig {
             start_ms: *start_ms,
             end_ms: *end_ms,
         };
-        store.set_song_trim("fake", id, trim).unwrap();
+        store.set_song_trim("fake", id, "", trim).unwrap();
     }
     let sink = Arc::new(RecordingSink::default());
     let (player, player_rx) = crossbeam_channel::unbounded();
@@ -78,11 +78,40 @@ impl Rig {
     }
 
     fn position(&self, ms: u64) {
+        self.position_of(ms, 100_000);
+    }
+
+    fn position_of(&self, ms: u64, duration_ms: u64) {
         self.hear(PlayerEvent::Position {
             ms,
-            duration_ms: Some(100_000),
+            duration_ms: Some(duration_ms),
             seek_gen: 0,
         });
+    }
+
+    /// Waits until the engine was sent `n` commands that `pick` accepts.
+    fn wait_count(&self, n: usize, pick: impl Fn(&PlayerCommand) -> bool) {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while self.sink.snapshot().iter().filter(|c| pick(c)).count() < n {
+            assert!(std::time::Instant::now() < until, "not sent {n} times");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settle();
+    }
+
+    fn wait_loads(&self, n: usize) {
+        self.wait_count(n, |c| matches!(c, PlayerCommand::Load { .. }));
+    }
+
+    fn seeks(&self) -> Vec<u64> {
+        self.sink
+            .snapshot()
+            .iter()
+            .filter_map(|c| match c {
+                PlayerCommand::SeekTracked { ms, .. } => Some(*ms),
+                _ => None,
+            })
+            .collect()
     }
 
     /// `start_ms` of every load, in order.
@@ -187,7 +216,7 @@ fn set_to_now_stores_the_trim_and_refuses_less_than_ten_seconds() {
     r.toasts();
     r.send(AppCommand::SetSongTrimEndNow);
     assert_eq!(r.toasts(), ["Kırpmada en az 10 saniye müzik kalmalı"]);
-    let stored = |r: &Rig| r.store.song_trim("fake", "a").unwrap();
+    let stored = |r: &Rig| r.store.song_trim("fake", "a").unwrap().map(|t| t.0);
     let start_only = SongTrim {
         start_ms: 20_000,
         end_ms: None,
@@ -225,7 +254,7 @@ fn a_shared_session_plays_the_whole_song_and_leaving_it_restores_the_trim() {
     assert!(r.end_cuts().is_empty());
     r.send(AppCommand::SetSongTrimStartNow);
     assert_eq!(
-        r.store.song_trim("fake", "a").unwrap().unwrap().start_ms,
+        r.store.song_trim("fake", "a").unwrap().unwrap().0.start_ms,
         12_000
     );
     r.send(AppCommand::SetHosting(false));
@@ -297,4 +326,100 @@ fn the_end_of_song_sleep_timer_fades_before_the_trimmed_end() {
         })
         .collect();
     assert_eq!(fades, [2_000]);
+}
+
+#[test]
+fn a_new_song_does_not_keep_the_previous_songs_place() {
+    let r = rig(&[]);
+    r.play(&["a", "b"]);
+    r.position(60_000);
+    r.send(AppCommand::Next);
+    r.wait_loads(2);
+    // No position of b yet: "previous" goes back to a instead of rewinding b.
+    r.send(AppCommand::Prev);
+    r.wait_loads(3);
+    assert_eq!(r.starts(), [0, 0, 0]);
+    assert!(r.seeks().is_empty());
+}
+
+#[test]
+fn previous_inside_a_cut_intro_goes_to_the_previous_song() {
+    let r = rig(&[("b", 30_000, None)]);
+    r.play(&["a", "b"]);
+    r.send(AppCommand::Next);
+    r.wait_loads(2);
+    r.position(10_000);
+    r.send(AppCommand::Prev);
+    r.wait_loads(3);
+    assert_eq!(r.starts(), [0, 30_000, 0]);
+}
+
+#[test]
+fn a_song_that_proves_shorter_than_its_trim_plays_from_the_start() {
+    let r = rig(&[("a", 50_000, None)]);
+    r.play(&["a"]);
+    assert_eq!(r.starts(), [50_000]);
+    r.position_of(29_999, 30_000);
+    assert_eq!(r.seeks(), [0]);
+    r.send(AppCommand::SetRepeat(RepeatMode::One));
+    r.hear(PlayerEvent::TrackEnded);
+    r.wait_loads(2);
+    assert_eq!(r.starts(), [50_000, 0]);
+}
+
+#[test]
+fn a_song_without_a_known_length_is_trimmed_once_the_engine_reports_one() {
+    let r = rig(&[("a", 12_000, None)]);
+    let mut unknown = track("a");
+    unknown.duration_ms = None;
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![unknown],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    r.wait_loads(1);
+    assert_eq!(r.starts(), [0]);
+    r.position(0);
+    assert_eq!(r.seeks(), [12_000]);
+}
+
+#[test]
+fn a_trim_does_not_follow_to_another_recording() {
+    let r = rig(&[("a", 12_000, Some(80_000))]);
+    let other = flowy_store::Alternative {
+        provider: "fake".into(),
+        id: "other".into(),
+        title: "Other".into(),
+        kind: "song".into(),
+        duration_ms: Some(100_000),
+    };
+    r.store.set_alternative("fake", "a", &other).unwrap();
+    r.play(&["a"]);
+    assert_eq!(r.starts(), [0]);
+    assert!(r.end_cuts().is_empty());
+}
+
+#[test]
+fn a_short_trimmed_song_played_through_counts_as_listened() {
+    let r = rig(&[("a", 0, Some(20_000))]);
+    r.play(&["a"]);
+    r.hear(PlayerEvent::State(PlaybackState::Playing));
+    for ms in (0..=11_000).step_by(1_000) {
+        r.position(ms);
+    }
+    assert_eq!(r.store.played_since(0).unwrap().len(), 1);
+}
+
+#[test]
+fn taking_the_end_off_near_it_prepares_the_next_song_again() {
+    let r = rig(&[("a", 0, Some(60_000))]);
+    r.play(&["a", "b"]);
+    let preload = |c: &PlayerCommand| matches!(c, PlayerCommand::Preload { .. });
+    let cleared = |c: &PlayerCommand| matches!(c, PlayerCommand::ClearPreload);
+    r.hear(PlayerEvent::NearEnd { remaining_ms: 1 });
+    r.wait_count(1, preload);
+    r.send(AppCommand::ResetSongTrim);
+    r.wait_count(1, cleared);
+    r.hear(PlayerEvent::NearEnd { remaining_ms: 1 });
+    r.wait_count(2, preload);
 }

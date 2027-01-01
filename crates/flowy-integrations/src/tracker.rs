@@ -15,10 +15,20 @@ const MAX_STEP_MS: u64 = 3000;
 /// Last.fm/ListenBrainz kuralı: parça 30 sn'den uzun olmalı VE yarısı ya da 4 dakika
 /// (hangisi önce) dinlenmeli. Süre bilinmiyorsa 4 dakika.
 pub fn scrobble_complete(listened_ms: u64, duration_ms: Option<u64>) -> bool {
+    scrobble_complete_for(listened_ms, duration_ms, duration_ms)
+}
+
+/// The same rule for a trimmed song: the song itself must be long enough, "half" is half of
+/// the `length_ms` that plays.
+fn scrobble_complete_for(
+    listened_ms: u64,
+    duration_ms: Option<u64>,
+    length_ms: Option<u64>,
+) -> bool {
     const MIN_TRACK_MS: u64 = 30_000;
     const FOUR_MIN_MS: u64 = 240_000;
     match duration_ms.filter(|d| *d > 0) {
-        Some(d) => d > MIN_TRACK_MS && listened_ms >= (d / 2).min(FOUR_MIN_MS),
+        Some(d) => d > MIN_TRACK_MS && listened_ms >= (length_ms.unwrap_or(d) / 2).min(FOUR_MIN_MS),
         None => listened_ms >= FOUR_MIN_MS,
     }
 }
@@ -46,9 +56,15 @@ struct Cur {
 #[derive(Default)]
 pub struct ListenTracker {
     cur: Option<Cur>,
+    /// Start and end of the current song's trim, as the core last told it.
+    trim: Option<(u64, Option<u64>)>,
 }
 
 impl ListenTracker {
+    pub fn on_trim(&mut self, trim: Option<(u64, Option<u64>)>) {
+        self.trim = trim;
+    }
+
     pub fn on_now_playing(&mut self, np: &NowPlaying, now_unix: i64) -> Vec<Action> {
         let Some(t) = &np.track else {
             self.cur = None;
@@ -95,15 +111,20 @@ impl ListenTracker {
             c.duration_ms = Some(d);
         }
         let mut out = vec![];
+        let start = self.trim.map_or(0, |t| t.0);
+        let length = self
+            .trim
+            .and_then(|(start, end)| end.or(c.duration_ms)?.checked_sub(start))
+            .or(c.duration_ms);
         // Aynı parça başa sardı (tek parça tekrarı): yeni bir dinleme örneği.
         if c.submitted
-            && ms <= 5000
+            && ms <= start.saturating_add(5000)
             && c.last_pos > ms + MAX_STEP_MS
-            && c.duration_ms.is_some_and(|d| c.last_pos * 10 >= d * 8)
+            && length.is_some_and(|d| c.last_pos.saturating_sub(start) * 10 >= d * 8)
         {
             c.listened_ms = 0;
             c.submitted = false;
-            c.started_at = now_unix - (ms / 1000) as i64;
+            c.started_at = now_unix - (ms.saturating_sub(start) / 1000) as i64;
             if c.state == PlaybackState::Playing
                 && !c.private
                 && let Some(t) = &c.track
@@ -117,7 +138,7 @@ impl ListenTracker {
         c.last_pos = ms;
         if !c.submitted
             && !c.private
-            && scrobble_complete(c.listened_ms, c.duration_ms)
+            && scrobble_complete_for(c.listened_ms, c.duration_ms, length)
             && let Some(t) = &c.track
         {
             c.submitted = true;
@@ -286,6 +307,30 @@ pub(crate) mod tests {
         let a = tr.on_position(500, None, 100);
         assert!(matches!(a[..], [Action::PlayingNow(_)]));
         assert_eq!(play(&mut tr, 25_000).len(), 1);
+    }
+
+    #[test]
+    fn a_trimmed_song_counts_against_what_plays_also_on_repeat() {
+        let mut tr = ListenTracker::default();
+        tr.on_now_playing(
+            &np(
+                Some(track("a", Some(180_000))),
+                PlaybackState::Playing,
+                false,
+            ),
+            0,
+        );
+        tr.on_trim(Some((20_000, Some(45_000))));
+        let pass = |tr: &mut ListenTracker| {
+            (20..=45)
+                .flat_map(|s| tr.on_position(s * 1000, None, 100))
+                .collect::<Vec<_>>()
+        };
+        assert!(matches!(pass(&mut tr)[..], [Action::Listened(_)]));
+        assert!(matches!(
+            pass(&mut tr)[..],
+            [Action::PlayingNow(_), Action::Listened(_)]
+        ));
     }
 
     #[test]

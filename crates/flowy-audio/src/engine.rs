@@ -1177,6 +1177,10 @@ impl Engine {
             }
             PlayerCommand::SetTrim { load, end_ms } => {
                 if load == self.stream_id {
+                    // A moved end is announced again when it gets near.
+                    if self.trim_end_ms != end_ms {
+                        self.near_end_sent = false;
+                    }
                     self.trim_end_ms = end_ms;
                     if let Some(s) = self.mixer.current_mut() {
                         s.source_mut().set_trim_end_ms(end_ms);
@@ -1400,7 +1404,8 @@ impl Engine {
                 } else {
                     // The start may have been set while the source was opening at 0.
                     let (start_ms, end_ms) = self.next_trim_of(l.id);
-                    if start_ms > 0 && src.position_ms() != start_ms {
+                    // Also back to 0: the trim may have been taken off while it opened.
+                    if src.position_ms() != start_ms {
                         src.seek_ms(start_ms);
                     }
                     src.set_trim_end_ms(end_ms);
@@ -2554,6 +2559,67 @@ mod tests {
         // An end at or past the duration cuts nothing.
         s.set_trim_end_ms(Some(9_000));
         assert_eq!(s.end_ms(), Some(3_000));
+    }
+
+    #[test]
+    fn a_trim_taken_off_while_the_next_song_opens_starts_it_at_zero_and_rearms_near_end() {
+        let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(3.0)).unwrap();
+        std::fs::write(dir.path().join("two"), tiny_wav(3.0)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.handle(PlayerCommand::Load {
+            stream: local("one"),
+            // Close enough to the end that the next song is opened at once.
+            start_ms: 1_500,
+            autoplay: true,
+            id: 9,
+        });
+        wait_loaded(&mut e);
+
+        // The same end again is not news; another one is.
+        let trim = |end_ms| PlayerCommand::SetTrim { load: 9, end_ms };
+        e.handle(trim(Some(2_000)));
+        e.near_end_sent = true;
+        e.handle(trim(Some(2_000)));
+        assert!(e.near_end_sent);
+        e.handle(trim(None));
+        assert!(!e.near_end_sent);
+
+        e.handle(PlayerCommand::Preload {
+            stream: local("two"),
+            id: 1,
+        });
+        let next_trim = |start_ms| PlayerCommand::SetNextTrim {
+            id: 1,
+            start_ms,
+            end_ms: None,
+        };
+        e.handle(next_trim(1_500));
+        let (token, reader) = e
+            .prime_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a local file is primed at once");
+        let prime = e.primes[0].as_mut().expect("priming");
+        assert_eq!(prime.token, token);
+        prime.ready = true;
+        prime.reader = reader;
+        e.prepare_next();
+        e.handle(next_trim(0));
+        wait_loaded(&mut e);
+        assert_eq!(
+            e.mixer
+                .next_mut()
+                .expect("next opened")
+                .source()
+                .position_ms(),
+            0
+        );
     }
 
     /// Mixes until the current song has ended; returns the frames it took and whether a

@@ -135,6 +135,8 @@ pub(crate) struct ListenSession {
     pub audible: bool,
     /// Started from a playlist the user keeps out of their taste: recorded, but flagged.
     pub taste_off: bool,
+    /// How much of the track plays when it is trimmed; listening is measured against this.
+    pub length_ms: Option<u64>,
 }
 
 impl ListenSession {
@@ -222,6 +224,7 @@ mod tests {
             private: false,
             audible: false,
             taste_off: false,
+            length_ms: None,
         };
         s.acc.set_running(true, 0);
         assert_eq!(s.listened_ms(1_000_000, Some(100_000)), 260_000);

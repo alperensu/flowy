@@ -223,6 +223,8 @@ enum Msg {
         duration_ms: Option<u64>,
         at: i64,
     },
+    /// Çalan şarkının kırpması (başlangıç, bitiş).
+    Trim(Option<(u64, Option<u64>)>),
     /// Ayar/kimlik bilgisi değişti: hemen yenile ve kuyruğu boşalt.
     Wake,
     Shutdown,
@@ -328,6 +330,10 @@ impl Integrations {
                 let _ = self
                     .tx
                     .send(Msg::NowPlaying(Box::new(np.clone()), unix_now()));
+            }
+            CoreEvent::AudioSettings(a) => {
+                let trim = a.song_trim.map(|t| (t.start_ms, t.end_ms));
+                let _ = self.tx.send(Msg::Trim(trim));
             }
             CoreEvent::Position { ms, duration_ms } => {
                 let _ = self.tx.send(Msg::Position {
@@ -773,6 +779,7 @@ impl Engine {
                     duration_ms,
                     at,
                 }) => self.on_position(ms, duration_ms, at),
+                Ok(Msg::Trim(trim)) => self.tracker.on_trim(trim),
                 Ok(Msg::Wake) => self.on_wake(unix_now()),
                 Ok(Msg::Party(party)) => {
                     self.party = party;

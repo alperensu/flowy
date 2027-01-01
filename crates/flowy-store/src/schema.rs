@@ -527,6 +527,7 @@ const ENSURED_TABLES: &[&str] = &[
         start_ms INTEGER NOT NULL,
         end_ms INTEGER,
         updated_at INTEGER NOT NULL,
+        recording TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;",
     // Playlists whose listens must not shape the taste profile.
@@ -1519,8 +1520,11 @@ mod tests {
         }
         let mut conn = open();
         migrate(&mut conn).unwrap();
-        conn.execute("INSERT INTO track_trim VALUES ('p', 'a', 1, NULL, 1)", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO track_trim VALUES ('p', 'a', 1, NULL, 1, '')",
+            [],
+        )
+        .unwrap();
         migrate(&mut conn).unwrap();
         let (rows, version): (i64, usize) = conn
             .query_row(

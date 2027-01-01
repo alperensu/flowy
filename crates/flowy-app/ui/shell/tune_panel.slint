@@ -100,9 +100,9 @@ component SongTrimPanel inherits VerticalLayout {
         label: @tr("Bitişi şimdiye ayarla");
         set => { AudioState.set-song-trim-end-now(); }
     }
-    HorizontalLayout {
+    // Alt alta: uzun çevirilerde iki düğme dar panele yan yana sığmaz.
+    VerticalLayout {
         spacing: Theme.sp-8;
-        alignment: start;
         PillButton {
             text: @tr("Kırpmayı dinle");
             enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
@@ -130,10 +130,28 @@ component EffectChip inherits Chip {
 }
 
 // Ortak ayarlar: masaüstü açılır paneli ve telefon alt sayfası.
+component TrimSection inherits VerticalLayout {
+    spacing: Theme.sp-12;
+    TuneRule { }
+    Text {
+        text: @tr("Şarkı kırpma");
+        color: Theme.text;
+        font-size: Theme.fs-13;
+    }
+    SongTrimPanel { }
+}
+
 component TuneContent inherits VerticalLayout {
     padding: Theme.sp-16;
     padding-bottom: Theme.sp-16;
     spacing: Theme.sp-12;
+    // Şarkı menüsünden açılınca kırpma en üstte durur: kaydırma gerekmez.
+    property <bool> trim-first;
+    init => {
+        root.trim-first = AudioState.show-trim;
+        AudioState.show-trim = false;
+    }
+    if root.trim-first: TrimSection { }
     HorizontalLayout {
         Text {
             text: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız ve efektler");
@@ -200,13 +218,7 @@ component TuneContent inherits VerticalLayout {
         on: AudioState.remember-tune;
         toggled(v) => { AudioState.set-remember-tune(v); }
     }
-    TuneRule { }
-    Text {
-        text: @tr("Şarkı kırpma");
-        color: Theme.text;
-        font-size: Theme.fs-13;
-    }
-    SongTrimPanel { }
+    if !root.trim-first: TrimSection { }
     TuneRule { }
     Text {
         text: @tr("Ses efekti");
