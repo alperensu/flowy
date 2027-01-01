@@ -457,6 +457,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if root.offline-view && LibraryState.offline-status == 1: offline-lv := ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             for t[i] in LibraryState.offline-tracks: TrackTableRow {
                 track: t;
@@ -571,6 +572,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             for it[i] in DownloadsState.items: DownloadRow {
                 item: it;
@@ -604,6 +606,7 @@ export component LibraryPage inherits Rectangle {
             Rectangle { vertical-stretch: 1; }
         }
         if !root.offline-view && root.tagview && LibraryState.tag-tracks.length > 0: tag-lv := ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             property <int> focus-tick: Pages.focus-tick;
             changed focus-tick => {
@@ -671,6 +674,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density < 2: ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             for card in LibraryState.items: Rectangle {
                 height: LibraryState.density == 0 ? (Phone.active ? 48px : 32px) : 64px;
@@ -722,6 +726,7 @@ export component LibraryPage inherits Rectangle {
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density >= 2: CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             dense: LibraryState.density == 2;
         }
         if LayoutSlots.bos-durum == 0 && (!root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3): EmptyState {

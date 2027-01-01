@@ -581,6 +581,9 @@ component LocalLibActions inherits Rectangle {
 
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
+    // Bu yuvanın sayfası: sönmekte olan öbür yuva kalınan yeri yazmaz.
+    in property <Page> slot-page: Page.album;
+    property <string> place-key: AppState.page == root.slot-page ? "list:" + AppState.route-id : "";
     in property <string> empty-title: @tr("Bu listede şarkı yok");
     in property <string> empty-body;
     // Boş durumdaki düğme (boşsa düğme yok) ve tıklanınca olan.
@@ -683,6 +686,7 @@ export component TrackListPage inherits Rectangle {
         highlight: DetailState.local;
     }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
+        place: root.place-key;
         x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
         y: root.sinema ? 20px : 0px;
         height: root.sinema ? root.height - 40px : root.height;

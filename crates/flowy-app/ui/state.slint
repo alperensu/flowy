@@ -1333,3 +1333,10 @@ export global PhoneUpdate {
     callback cancel();
     callback dismiss();
 }
+
+// Geri dönünce sayfanın kaldığı yer. Bellek Rust'ta (`places.rs`), sınırlı sayıda anahtar tutar.
+export struct Place { y: length, h: length, w: length }
+export global Places {
+    callback save(string, Place);
+    pure callback recall(string) -> Place;
+}

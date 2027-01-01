@@ -1,7 +1,7 @@
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView, AutoFlickable } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
-import { SearchState, Pages, CardItem } from "../state.slint";
+import { SearchState, Pages, CardItem, AppState, Page } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { IconButton, PillButton } from "../components/buttons.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle, ShelfView } from "../components/page_parts.slint";
@@ -441,6 +441,7 @@ export component SearchPage inherits Rectangle {
               min-height: 0px;
               preferred-height: 0px;
               AutoFlickable {
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
                 width: parent.width;
                 height: parent.height;
                 content-height: overview.preferred-height;
@@ -532,6 +533,7 @@ export component SearchPage inherits Rectangle {
               }
             }
             if SearchState.tab == 0 && SearchState.tracks.length > 0: track-list := ListView {
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
                 vertical-stretch: 1;
                 property <bool> more-near: !Phone.active && SearchState.more-status == 1 && self.content-y < -1px && self.content-height + self.content-y < self.visible-height + 120px;
                 changed more-near => { if self.more-near { SearchState.more(); } }
@@ -582,6 +584,7 @@ export component SearchPage inherits Rectangle {
                 }
             }
             if SearchState.tab == 4 && SearchState.local-tracks.length > 0: local-list := ListView {
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
                 vertical-stretch: 1;
                 property <int> focus-tick: Pages.focus-tick;
                 changed focus-tick => {
@@ -624,14 +627,17 @@ export component SearchPage inherits Rectangle {
             if SearchState.tab == 1 && SearchState.artists.length > 0: CardGrid {
                 vertical-stretch: 1;
                 items: SearchState.artists;
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
             }
             if SearchState.tab == 2 && SearchState.albums.length > 0: CardGrid {
                 vertical-stretch: 1;
                 items: SearchState.albums;
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
             }
             if SearchState.tab == 3 && SearchState.playlists.length > 0: CardGrid {
                 vertical-stretch: 1;
                 items: SearchState.playlists;
+                place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
             }
             if LayoutSlots.bos-durum == 0 && (SearchState.tab < 4 && SearchState.tab-counts[SearchState.tab] == 0): EmptyState {
                 vertical-stretch: 1;

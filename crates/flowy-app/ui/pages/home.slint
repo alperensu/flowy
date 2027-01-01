@@ -1,6 +1,6 @@
 import { ListView, AutoScrollView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Phone } from "../theme.slint";
-import { HomeState } from "../state.slint";
+import { HomeState, AppState, Page } from "../state.slint";
 import { HomeFeature } from "../themes/klasik/home_feature.slint";
 import { PageTitle, ShelfView, SkeletonCard, EmptyState, SectionTitle, Chip, TextField, ActionButton } from "../components/page_parts.slint";
 import { PillButton } from "../components/buttons.slint";
@@ -246,6 +246,7 @@ export component HomePage inherits Rectangle {
         }
 
         if HomeState.status == 1: ListView {
+            place: AppState.page == Page.home ? "home" : "";
             vertical-stretch: 1;
             vertical-scrollbar-policy: Theme.kind == 0 && Phone.active ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
             for shelf[i] in HomeState.shelves: VerticalLayout {

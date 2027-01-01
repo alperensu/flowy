@@ -948,6 +948,7 @@ export component PhoneTrackList inherits Rectangle {
         cancelled => { self.finish(false); }
 
         lv := ListView {
+            place: AppState.page == Page.album || AppState.page == Page.playlist ? "list:" + AppState.route-id : "";
             visible: root.filled;
             x: 0px;
             y: root.reveal;

@@ -8253,6 +8253,7 @@ fn wire(ui: &AppWindow) {
 
     let l = ui.global::<LibraryState>();
     wire_list_search(ui);
+    crate::places::wire(ui);
     l.on_density_committed(|n| {
         with_pages(|p| {
             let n = crate::pages::settings::library_density(n.max(0) as u32);
