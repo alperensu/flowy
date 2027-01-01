@@ -1168,14 +1168,13 @@ impl TrackSource {
     /// Frames left until the armed end cut.
     fn trim_frames_left(&self) -> Option<u64> {
         let end = self.trim_end_ms.filter(|_| self.trim_end_armed)?;
-        let total = end.saturating_sub(self.base_ms) * u64::from(self.dev_rate) / 1000;
-        Some(total.saturating_sub(self.frames_out))
+        Some(frames_before(end, self.base_ms, self.dev_rate).saturating_sub(self.frames_out))
     }
 
     pub(crate) fn eof_frames(&self) -> Option<usize> {
         // The end cut is as known an end as the decoder's: the last frames get faded too.
         self.trim_frames_left()
-            .map(|left| left as usize)
+            .map(|left| usize::try_from(left).unwrap_or(usize::MAX))
             .or(self.eof_frames)
     }
 
@@ -1227,6 +1226,21 @@ impl TrackSource {
     }
 }
 
+/// Frames from `base_ms` to `end_ms`; a stored end far past anything real saturates.
+fn frames_before(end_ms: u64, base_ms: u64, rate: u32) -> u64 {
+    end_ms
+        .saturating_sub(base_ms)
+        .saturating_mul(u64::from(rate))
+        / 1000
+}
+
+/// Samples in `frames`, capped at what a buffer length can say.
+fn samples(frames: u64, channels: usize) -> usize {
+    usize::try_from(frames)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(channels)
+}
+
 impl Drop for TrackSource {
     fn drop(&mut self) {
         self.pipe.st.lock().unwrap().stop = true;
@@ -1239,7 +1253,7 @@ impl FrameSource for TrackSource {
         let mut g = self.pipe.st.lock().unwrap();
         let mut n = out.len().min(g.q.len());
         if let Some(left) = self.trim_frames_left() {
-            n = n.min(left as usize * self.dev_ch);
+            n = n.min(samples(left, self.dev_ch));
         }
         n -= n % self.dev_ch;
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
@@ -1259,7 +1273,7 @@ impl FrameSource for TrackSource {
     fn available(&self) -> usize {
         let available = self.pipe.st.lock().unwrap().q.len();
         self.trim_frames_left()
-            .map_or(available, |left| available.min(left as usize * self.dev_ch))
+            .map_or(available, |left| available.min(samples(left, self.dev_ch)))
     }
 
     fn finished(&self) -> bool {
@@ -1378,6 +1392,14 @@ mod tests {
         assert!(check_format(16_777_213, 2).is_err());
         assert!(check_format(48_000, 0).is_err());
         assert!(check_format(48_000, 9).is_err());
+    }
+
+    #[test]
+    fn a_huge_trim_end_saturates_instead_of_overflowing() {
+        assert_eq!(frames_before(u64::MAX, 0, 48_000), u64::MAX / 1000);
+        assert_eq!(frames_before(2_000, 500, 48_000), 72_000);
+        assert_eq!(samples(u64::MAX, 2), usize::MAX);
+        assert_eq!(samples(3, 2), 6);
     }
 
     #[test]
