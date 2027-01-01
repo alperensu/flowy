@@ -11,6 +11,7 @@ import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
+import { BlackCombo } from "../components/black_combo.slint";
 import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
 import { LocalFilesSection } from "local_files.slint";
@@ -1094,7 +1095,14 @@ export component SettingsPage inherits Rectangle {
                             text: root.lang-options[clamp(SettingsState.language, 0, root.lang-options.length - 1)];
                             clicked => { OptionSheet.show("language", @tr("Dil"), root.lang-options, SettingsState.language); }
                         }
-                        if !Phone.active: ComboBox {
+                        if !Phone.active && Theme.siyah: BlackCombo {
+                            width: 232px;
+                            label: @tr("Dil");
+                            model: root.lang-options;
+                            current-index <=> SettingsState.language;
+                            selected => { SettingsState.set-language(self.current-index); }
+                        }
+                        if !Phone.active && !Theme.siyah: ComboBox {
                             min-width: 232px;
                             accessible-label: @tr("Dil");
                             model: root.lang-options;
@@ -1925,7 +1933,14 @@ export component SettingsPage inherits Rectangle {
                             text: SettingsState.output-options[clamp(SettingsState.output-index, 0, SettingsState.output-options.length - 1)];
                             clicked => { OptionSheet.show("output", @tr("Çıkış aygıtı"), SettingsState.output-options, SettingsState.output-index); }
                         }
-                        if !Phone.active: ComboBox {
+                        if !Phone.active && Theme.siyah: BlackCombo {
+                            width: 225px;
+                            label: @tr("Çıkış aygıtı");
+                            model: SettingsState.output-options;
+                            current-index <=> SettingsState.output-index;
+                            selected => { SettingsState.select-output(self.current-index); }
+                        }
+                        if !Phone.active && !Theme.siyah: ComboBox {
                             width: 225px;
                             model: SettingsState.output-options;
                             current-index <=> SettingsState.output-index;

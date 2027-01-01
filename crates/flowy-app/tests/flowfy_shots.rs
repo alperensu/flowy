@@ -1,7 +1,7 @@
 //! Flowfy düzenleri, Skia yazılım yüzeyinde ve yalnız örnek verilerle.
 #![cfg(windows)]
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
@@ -148,7 +148,7 @@ fn raflar() -> ModelRc<Shelf> {
 struct Sahne {
     ui: AppWindow,
     yuzey: Rc<Yuzey>,
-    dizin: Option<PathBuf>,
+    dizin: RefCell<Option<PathBuf>>,
     adet: Cell<usize>,
 }
 
@@ -397,13 +397,24 @@ impl Sahne {
         assert_eq!((px.width(), px.height()), (w, h), "{ad}");
         let ilk = px.as_slice()[0];
         assert!(px.as_slice().iter().any(|p| *p != ilk), "{ad}: boş görüntü");
-        if let Some(d) = &self.dizin {
+        if let Some(d) = self.dizin.borrow().as_ref() {
             image::RgbaImage::from_raw(w, h, px.as_bytes().to_vec())
                 .expect("görüntü")
                 .save(d.join(format!("{ad}.png")))
                 .expect("png");
         }
     }
+}
+
+fn klasor(degisken: &str) -> Option<PathBuf> {
+    let d = std::env::var_os(degisken).map(PathBuf::from)?;
+    std::fs::create_dir_all(&d).expect("dizin");
+    std::fs::write(
+        d.join("ORNEK-VERI.txt"),
+        "Bu klasördeki görüntülerin bütün verisi örnektir: adlar, sayılar, sözler ve kapaklar.\n",
+    )
+    .expect("etiket");
+    Some(d)
 }
 
 #[test]
@@ -423,15 +434,7 @@ fn flowfy_shots() {
     ui.show().expect("göster");
     ui.window()
         .dispatch_event(WindowEvent::WindowActiveChanged(true));
-    let dizin = std::env::var_os("FLOWY_FLOWFY_DIR").map(PathBuf::from);
-    if let Some(d) = &dizin {
-        std::fs::create_dir_all(d).expect("dizin");
-        std::fs::write(
-            d.join("ORNEK-VERI.txt"),
-            "Bu klasördeki görüntülerin bütün verisi örnektir: adlar, sayılar, sözler ve kapaklar.\n",
-        )
-        .expect("etiket");
-    }
+    let dizin = RefCell::new(klasor("FLOWY_FLOWFY_DIR"));
     let s = Sahne {
         yuzey: yuzey.get().expect("yüzey").clone(),
         ui,
@@ -481,6 +484,102 @@ fn flowfy_shots() {
     assert_eq!(f.get_raf(), -1);
     assert!(!f.get_logo());
     println!("{} başsız Flowfy görüntüsü", s.adet.get());
+
+    *s.dizin.borrow_mut() = klasor("FLOWY_SIMSIYAH_DIR");
+    s.ui.global::<Theme>().set_siyah(true);
+    simsiyah(&s);
+}
+
+/// Flowfy'nin ardından aynı sahneler Simsiyah'ta: yerleşim Klasik, yüzeyler siyah.
+fn simsiyah(s: &Sahne) {
+    let app = s.ui.global::<AppState>();
+    let ayar = s.ui.global::<Settings>();
+    let now = s.ui.global::<NowState>();
+    let phone = s.ui.global::<Phone>();
+    let sesler = s.ui.global::<AudioState>();
+    let ss = s.ui.global::<SettingsState>();
+    ayar.set_titlebar(true);
+    ss.set_theme_picker(true);
+    ss.set_category(0);
+    s.calan();
+    s.liste();
+    app.set_panel_open(false);
+    s.sayfa(Page::Home);
+    for (w, h) in [(640, 680), (900, 800), (1280, 800), (1920, 1080)] {
+        s.cek(&format!("masa-ana-{w}"), w, h);
+    }
+    s.sayfa(Page::Playlist);
+    for w in [640, 1280] {
+        s.cek(&format!("masa-liste-{w}"), w, 800);
+    }
+    app.set_panel_open(true);
+    s.cek("masa-liste-panel", 1280, 800);
+    app.set_panel_open(false);
+    menu(s, 700.0, 300.0);
+    s.cek("masa-menu", 1280, 800);
+    s.ui.global::<MenuState>().set_open(false);
+    now.set_chords_enabled(true);
+    s.sayfa(Page::NowPlaying);
+    s.cek("masa-calan", 1280, 800);
+    now.set_panel_tab(1);
+    sesler.set_tune_open(true);
+    s.cek("masa-akor", 1280, 800);
+    sesler.set_tune_open(false);
+    now.set_panel_tab(0);
+    now.set_fullscreen(true);
+    s.cek("masa-soz-tam", 1280, 800);
+    now.set_fullscreen(false);
+    arama(s);
+    s.sayfa(Page::Search);
+    s.cek("masa-arama", 1280, 800);
+    s.ui.global::<SearchState>().set_status(0);
+    for (p, ad) in [
+        (Page::Search, "ara"),
+        (Page::Library, "kitaplik"),
+        (Page::Artist, "sanatci"),
+        (Page::Statistics, "istatistik"),
+        (Page::Settings, "ayarlar"),
+    ] {
+        s.sayfa(p);
+        s.cek(&format!("masa-{ad}"), 1280, 800);
+    }
+    // Açılır liste siyah zeminde, çizgili açılır.
+    s.bas("Dil");
+    s.cek("masa-ayar-dil", 1280, 800);
+    s.sayfa(Page::Home);
+    s.otur();
+
+    phone.set_enabled(true);
+    phone.set_active(true);
+    ayar.set_titlebar(false);
+    for (w, h) in [(360, 780), (390, 844), (800, 360)] {
+        phone.set_landscape(w > h);
+        phone.set_now_open(false);
+        for (p, ad) in [
+            (Page::Home, "ana"),
+            (Page::Playlist, "liste"),
+            (Page::Search, "ara"),
+            (Page::Library, "kitaplik"),
+            (Page::Settings, "ayarlar"),
+        ] {
+            s.sayfa(p);
+            s.cek(&format!("tel-{ad}-{w}"), w, h);
+        }
+        phone.set_now_open(true);
+        s.cek(&format!("tel-calan-{w}"), w, h);
+        now.set_fullscreen(true);
+        s.cek(&format!("tel-sozler-{w}"), w, h);
+        now.set_fullscreen(false);
+        sesler.set_tune_open(true);
+        s.cek(&format!("tel-hiz-{w}"), w, h);
+        sesler.set_tune_open(false);
+        phone.set_now_open(false);
+    }
+    phone.set_landscape(false);
+    s.sayfa(Page::Playlist);
+    menu(s, 0.0, 0.0);
+    s.cek("tel-menu", 390, 844);
+    s.ui.global::<MenuState>().set_open(false);
 }
 
 fn masaustu(s: &Sahne) {
