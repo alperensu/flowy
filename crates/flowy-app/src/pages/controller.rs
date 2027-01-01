@@ -5441,6 +5441,13 @@ impl PagesCtl {
     ) {
         let Some(ui) = self.ui() else { return };
         self.menu_gen += 1;
+        let (entries, subs) = if matches!(ctx, MenuCtx::Track { .. })
+            && ui.global::<crate::Theme>().get_kind() == 9
+        {
+            crate::flowtube::menu_duzeni(entries, subs)
+        } else {
+            (entries, subs)
+        };
         let m = ui.global::<MenuState>();
         m.set_title(super::ui_text(&title));
         m.set_subtitle(super::ui_text(&menu_subtitle(&ctx)));

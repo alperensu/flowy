@@ -1,0 +1,467 @@
+import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, CardItem, LibraryState, MenuState, OptionSheet, Page, Pages, SettingsState } from "../../state.slint";
+import { TextField } from "../../components/page_parts.slint";
+import { LikedTile } from "../../components/cards.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { StatisticsState } from "../../pages/statistics.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { TelOlustur } from "../flowfy/telefon.slint";
+import { Flowtube, Cip, AyarDaire } from "parcalar.slint";
+
+// Kütüphanenin iki düzeninde ortak adlar ve sayfalar.
+global Kitap {
+    out property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra")];
+    // Listeler, albümler, sanatçılar, indirilenler, etiketler, cihazlarımdan.
+    out property <[string]> suzgecler: [@tr("Listeler"), @tr("Albümler"), @tr("Sanatçılar"), @tr("İndirilenler"), @tr("Etiketler"), @tr("Cihazlarımdan")];
+    out property <[int]> numaralar: [1, 3, 2, 4, 5, 6];
+    public function sirala() {
+        if LibraryState.sort == 4 {
+            OptionSheet.show("lib-sort", @tr("Sırala"), self.siralar, LibraryState.sort);
+        } else {
+            OptionSheet.show("lib-sort-genis", @tr("Sırala"), [self.siralar[0], self.siralar[1], self.siralar[2], self.siralar[3], self.siralar[4], LibraryState.descending ? @tr("Sırayı ters çevir") + " ↓" : @tr("Sırayı ters çevir") + " ↑"], LibraryState.sort);
+        }
+    }
+    public function gorunum(secili: int) {
+        OptionSheet.show("lib-density", @tr("Görünüm"), [@tr("Kompakt liste"), @tr("Liste"), @tr("Kompakt ızgara"), @tr("Izgara")], secili);
+    }
+    public function suz(no: int) {
+        LibraryState.set-filter(LibraryState.filter == no ? 0 : no);
+    }
+    public function ara() {
+        LibraryState.filter-open = !LibraryState.filter-open;
+        if !LibraryState.filter-open { LibraryState.query = ""; LibraryState.filter-items(); }
+    }
+}
+
+// Sıralamanın adı; dokununca seçenekler açılır.
+component Sirala inherits Rectangle {
+    property <string> ad: Kitap.siralar[clamp(LibraryState.sort, 0, 4)];
+    width: ic.preferred-width;
+    horizontal-stretch: 0;
+    accessible-role: button;
+    accessible-label: @tr("Sırala") + ": " + root.ad;
+    accessible-action-default => { Kitap.sirala(); }
+    ic := HorizontalLayout {
+        spacing: 6px;
+        Text { text: root.ad + (LibraryState.sort != 4 && LibraryState.descending ? " ↓" : ""); font-size: Flowfy.yazi(14px); font-weight: 500; color: Theme.text; vertical-alignment: center; }
+        VerticalLayout {
+            alignment: center;
+            Image { width: 18px; height: 18px; source: @image-url("../../icons/chevron-down.svg"); colorize: Theme.text; }
+        }
+    }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Kitap.sirala(); } }
+    KeyFocus { radius: 4px; activate => { Kitap.sirala(); } }
+}
+
+// Masaüstü: ad, arama, içe aktarma ve "Yeni"; altında süzgeçler ve sıralama.
+export component KitaplikUst inherits VerticalLayout {
+    in property <length> kenar;
+    property <bool> kartli: LibraryState.in-folder || (LibraryState.filter != 4 && LibraryState.filter != 5);
+    property <bool> dar: root.width - 2 * root.kenar < 560px;
+    property <bool> iki-satir: root.width - 2 * root.kenar < cipler.preferred-width + (root.kartli ? araclar.preferred-width + 24px : 0px) && !LibraryState.in-folder;
+    property <int> pick-seq: OptionSheet.pick-seq;
+    changed pick-seq => { if OptionSheet.pick-owner == "tel-olustur" { TelOlustur.sec(OptionSheet.pick-index); } }
+    alignment: start;
+    padding-top: 23px;
+    padding-bottom: 18px;
+    spacing: 20px;
+    HorizontalLayout {
+        height: Flowfy.boy(42px);
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        spacing: 14px;
+        if LibraryState.in-folder: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 36px;
+                icon-size: 24px;
+                colors: Flowtube.ak;
+                icon: @image-url("../../icons/chevron-left.svg");
+                label: LibraryState.folder-nested ? @tr("Üst klasöre dön") : @tr("Kütüphaneye dön");
+                clicked => { LibraryState.close-folder(); }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: LibraryState.in-folder ? LibraryState.folder-name : @tr("Kütüphane");
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(32px);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if LibraryState.filter-open && root.kartli: VerticalLayout {
+            alignment: center;
+            TextField {
+                width: root.dar ? 130px : 200px;
+                height: 36px;
+                border-radius: 8px;
+                border-width: 0px;
+                background: #ffffff1a;
+                icon: @image-url("../../icons/search.svg");
+                icon-size: 18px;
+                icon-x: 10px;
+                text-x: 38px;
+                end-pad: 8px;
+                yazi-boyu: Flowfy.yazi(14px);
+                placeholder: @tr("Kitaplığı filtrele");
+                text <=> LibraryState.query;
+                edited(t) => { LibraryState.filter-items(); }
+                init => { self.focus-input(); }
+            }
+        }
+        if root.kartli: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 36px;
+                icon-size: 22px;
+                colors: Flowtube.ak;
+                icon: LibraryState.filter-open ? @image-url("../../icons/x.svg") : @image-url("../../icons/search.svg");
+                label: LibraryState.filter-open ? @tr("Kapat") : @tr("Kitaplığı filtrele");
+                clicked => { Kitap.ara(); }
+            }
+        }
+        if !LibraryState.in-folder: VerticalLayout {
+            alignment: center;
+            Cip {
+                hap: true;
+                cizgili: true;
+                text: root.dar ? "" : @tr("Liste aktar");
+                label: @tr("Liste aktar");
+                icon: @image-url("../../icons/import.svg");
+                clicked => { ImportState.show(""); }
+            }
+        }
+        if !LibraryState.in-folder || LibraryState.can-add-subfolder: VerticalLayout {
+            alignment: center;
+            Cip {
+                hap: true;
+                birincil: true;
+                text: LibraryState.in-folder ? @tr("Yeni alt klasör") : @tr("Yeni");
+                label: LibraryState.in-folder ? @tr("Yeni alt klasör") : @tr("Oluştur");
+                icon: @image-url("../../icons/plus.svg");
+                clicked => { if LibraryState.in-folder { LibraryState.new-folder(); } else { TelOlustur.ac(); } }
+            }
+        }
+    }
+    Rectangle {
+        height: (root.iki-satir && root.kartli ? 2 : 1) * Flowfy.boy(36px) + (root.iki-satir && root.kartli ? 12px : 0px);
+        if !LibraryState.in-folder: Flickable {
+            x: root.kenar;
+            y: 0;
+            width: parent.width - 2 * root.kenar - (root.iki-satir || !root.kartli ? 0px : araclar.width + 24px);
+            height: Flowfy.boy(36px);
+            content-width: max(self.width, cipler.preferred-width);
+            content-height: self.height;
+            interactive: self.content-width > self.width;
+            HorizontalLayout {
+                x: 0;
+                width: self.preferred-width;
+                spacing: 12px;
+                for ad[i] in Kitap.suzgecler: Cip {
+                    text: ad;
+                    selected: LibraryState.filter == Kitap.numaralar[i];
+                    clicked => { Kitap.suz(Kitap.numaralar[i]); }
+                }
+            }
+        }
+        cipler := HorizontalLayout {
+            visible: false;
+            width: self.preferred-width;
+            spacing: 12px;
+            for ad in Kitap.suzgecler: Cip { text: ad; enabled: false; }
+        }
+        araclar := HorizontalLayout {
+            visible: root.kartli;
+            x: parent.width - self.width - root.kenar;
+            y: parent.height - self.height;
+            width: self.preferred-width;
+            height: Flowfy.boy(36px);
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    size: 32px;
+                    icon-size: 18px;
+                    colors: Flowtube.ak;
+                    icon: LibraryState.density < 2 ? @image-url("../../icons/list.svg") : @image-url("../../icons/layout-grid.svg");
+                    label: @tr("Görünüm");
+                    clicked => { Kitap.gorunum(LibraryState.density); }
+                }
+            }
+            if !LibraryState.in-folder: Sirala { }
+        }
+    }
+}
+
+// Telefon kütüphanesinin sabit bölümü: ad ve simgeler, süzgeçler, sıralama satırı.
+export component TelKitaplikUst inherits VerticalLayout {
+    property <bool> kartli: LibraryState.in-folder || (!LibraryState.offline-only && LibraryState.filter != 4 && LibraryState.filter != 5);
+    alignment: start;
+    HorizontalLayout {
+        height: 58px;
+        padding-top: 14px;
+        padding-left: LibraryState.in-folder ? 7px : 16px;
+        padding-right: 16px;
+        spacing: 0px;
+        if LibraryState.in-folder: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 44px;
+                icon-size: 26px;
+                colors: Flowtube.ak;
+                icon: @image-url("../../icons/chevron-left.svg");
+                label: LibraryState.folder-nested ? @tr("Üst klasöre dön") : @tr("Kütüphaneye dön");
+                clicked => { LibraryState.close-folder(); }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            text: LibraryState.in-folder ? LibraryState.folder-name : @tr("Kütüphane");
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(25px);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if !LibraryState.in-folder: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 44px;
+                icon-size: 23px;
+                colors: Flowtube.ak;
+                icon: @image-url("../../icons/history.svg");
+                label: @tr("Dinleme geçmişi");
+                clicked => { StatisticsState.tab-selected(true); AppState.navigate(Page.statistics, ""); }
+            }
+        }
+        if root.kartli: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 44px;
+                icon-size: 24px;
+                colors: Flowtube.ak;
+                icon: LibraryState.filter-open ? @image-url("../../icons/x.svg") : @image-url("../../icons/search.svg");
+                label: LibraryState.filter-open ? @tr("Kapat") : @tr("Kitaplığı filtrele");
+                clicked => { Kitap.ara(); }
+            }
+        }
+        if !LibraryState.in-folder: HorizontalLayout {
+            padding-left: 10px;
+            VerticalLayout { alignment: center; AyarDaire { cap: 30px; } }
+        }
+        if LibraryState.in-folder && LibraryState.can-add-subfolder: VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 44px;
+                icon-size: 24px;
+                colors: Flowtube.ak;
+                icon: @image-url("../../icons/folder-plus.svg");
+                label: @tr("Yeni alt klasör");
+                clicked => { LibraryState.new-folder(); }
+            }
+        }
+    }
+    if !LibraryState.in-folder: Rectangle {
+        height: 12px + Flowfy.boy(36px);
+        Flickable {
+            y: 12px;
+            width: 100%;
+            height: Flowfy.boy(36px);
+            content-width: max(self.width, cipler.preferred-width);
+            content-height: self.height;
+            cipler := HorizontalLayout {
+                x: 0;
+                width: self.preferred-width;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                for ad[i] in Kitap.suzgecler: Cip {
+                    text: ad;
+                    cizgili: true;
+                    visible: !LibraryState.offline-only;
+                    width: LibraryState.offline-only ? 0px : self.dogal;
+                    selected: LibraryState.filter == Kitap.numaralar[i];
+                    clicked => { Kitap.suz(Kitap.numaralar[i]); }
+                }
+                Cip {
+                    text: @tr("Çevrimdışı mod");
+                    cizgili: true;
+                    selected: LibraryState.offline-only;
+                    clicked => { LibraryState.toggle-offline(); }
+                }
+                // Davet bağlantısıyla başlar; ayarları Ayarlar > Bağlantılar'dadır (masaüstündeki gibi).
+                Cip {
+                    text: @tr("Birlikte dinle");
+                    cizgili: true;
+                    icon: @image-url("../../icons/user-plus.svg");
+                    secilir: false;
+                    selected: AppState.listen-together != "";
+                    clicked => { SettingsState.aim(10); AppState.navigate(Page.settings, ""); }
+                }
+            }
+        }
+    }
+    if root.kartli: HorizontalLayout {
+        height: 14px + Flowfy.boy(36px);
+        padding-top: 14px;
+        padding-left: 16px;
+        padding-right: 4px;
+        if !LibraryState.in-folder: Sirala { }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                size: 44px;
+                height: 36px;
+                icon-size: 20px;
+                colors: Flowtube.ak;
+                icon: Flowfy.kitap-gorunum < 2 ? @image-url("../../icons/layout-grid.svg") : @image-url("../../icons/list.svg");
+                label: @tr("Görünüm");
+                clicked => { Kitap.gorunum(Flowfy.kitap-gorunum); }
+            }
+        }
+    }
+}
+
+// Telefon kütüphane satırı: kapak, ad, alt yazı, sağda ⋮ (klasörde ok). Uzun basınca menü açılır.
+export component TelKitapSatir inherits Rectangle {
+    in property <CardItem> it;
+    in property <bool> sikisik;
+    property <length> kare: root.sikisik ? 36px : 52px;
+    property <bool> klasor: root.it.kind == "folder";
+    property <bool> caliyor: AppState.now.playing && Pages.playing-card-kind == root.it.kind && (root.it.kind == "liked" || Pages.playing-card-id == root.it.id);
+    property <string> kim: root.it.id + "|" + root.it.art-url;
+    property <bool> kurulu;
+    property <bool> acildi;
+    height: root.sikisik ? 48px : max(68px, Flowfy.boy(64px));
+    background: ta.pressed ? #ffffff0d : transparent;
+    accessible-role: button;
+    accessible-label: root.it.title + ", " + root.it.subtitle + (root.it.pinned ? @tr(", sabitlendi") : "");
+    accessible-action-default => { Pages.open-card(root.it); }
+    function iste() { if root.it.art-url != "" && root.it.art.width == 0 { Pages.want-art(root.it.art-url, 512); } }
+    init => { root.iste(); }
+    changed kim => { root.iste(); }
+    function menu(x: length, y: length, klavye: bool) {
+        MenuState.keyboard = klavye;
+        MenuState.next-art = root.it.art;
+        Pages.card-menu(root.it, x, y);
+    }
+    Timer {
+        interval: 500ms;
+        running: ta.pressed && root.kurulu;
+        triggered => {
+            root.kurulu = false;
+            root.acildi = true;
+            root.menu(ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y, false);
+        }
+    }
+    ta := TouchArea {
+        moved => { if abs(self.mouse-x - self.pressed-x) > 12px || abs(self.mouse-y - self.pressed-y) > 12px { root.kurulu = false; } }
+        clicked => { if root.acildi { root.acildi = false; } else { Pages.open-card(root.it); } }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { root.kurulu = true; root.acildi = false; }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+        }
+    }
+    KeyFocus {
+        radius: 4px;
+        has-menu: true;
+        activate => { Pages.open-card(root.it); }
+        menu => { root.menu(root.absolute-position.x + 16px, root.absolute-position.y + 16px, true); }
+    }
+    Rectangle {
+        x: 16px;
+        width: root.kare;
+        height: root.kare;
+        border-radius: root.it.round ? root.kare / 2 : 4px;
+        clip: true;
+        background: #282828;
+        if root.it.kind == "liked": LikedTile { width: 100%; height: 100%; border-radius: 0px; }
+        if root.it.kind != "liked" && root.it.art.width == 0: Image {
+            width: root.kare * 0.44;
+            height: self.width;
+            source: root.klasor ? @image-url("../../icons/folder.svg") : root.it.kind == "album" ? @image-url("../../icons/disc-album.svg") : root.it.kind == "artist" ? @image-url("../../icons/user-round.svg") : @image-url("../../icons/music-2.svg");
+            colorize: root.klasor ? Theme.text : Theme.text-2;
+        }
+        if root.it.kind != "liked": Image { width: 100%; height: 100%; source: root.it.art; image-fit: cover; }
+    }
+    VerticalLayout {
+        x: 32px + root.kare;
+        width: root.width - self.x - (root.caliyor ? 76px : 52px);
+        alignment: center;
+        Text { text: root.it.title; font-size: Flowfy.yazi(15px); font-weight: 500; color: Theme.text; overflow: elide; }
+        if !root.sikisik: HorizontalLayout {
+            height: Flowfy.boy(20px);
+            spacing: 5px;
+            if root.it.pinned: VerticalLayout {
+                alignment: center;
+                Image { width: 12px; height: 12px; source: @image-url("../../icons/pin-fill.svg"); colorize: Theme.text-2; }
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: root.it.subtitle;
+                font-size: Flowfy.yazi(14px);
+                color: Theme.text-2;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    if root.caliyor: Image {
+        x: root.width - 72px;
+        width: 21px;
+        height: 21px;
+        source: @image-url("../../icons/volume-2.svg");
+        colorize: Theme.text;
+    }
+    if root.klasor: Image {
+        x: root.width - 37px;
+        width: 21px;
+        height: 21px;
+        source: @image-url("../../icons/chevron-right.svg");
+        colorize: Theme.text;
+    }
+    if !root.klasor: IconButton {
+        x: root.width - self.width - 5px;
+        size: 44px;
+        icon-size: 21px;
+        tab-stop: false;
+        colors: Flowtube.ak;
+        icon: @image-url("../../icons/dikey.svg");
+        label: @tr("Diğer seçenekler") + ": " + root.it.title;
+        clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height, false); }
+    }
+}
+
+// Telefon kütüphanesinde sağ altta duran beyaz "Yeni" düğmesi.
+export component TelYeni inherits Rectangle {
+    width: ic.preferred-width;
+    height: Flowfy.boy(48px);
+    border-radius: self.height / 2;
+    background: ta.pressed ? #d9d9d9 : #ffffff;
+    accessible-role: button;
+    accessible-label: @tr("Oluştur");
+    accessible-action-default => { TelOlustur.ac(); }
+    ic := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 22px; height: 22px; source: @image-url("../../icons/plus.svg"); colorize: #030303; }
+        }
+        Text { text: @tr("Yeni"); font-size: Flowfy.yazi(15px); font-weight: 500; color: #030303; vertical-alignment: center; }
+    }
+    ta := TouchArea { clicked => { TelOlustur.ac(); } }
+    KeyFocus { radius: root.height / 2; activate => { TelOlustur.ac(); } }
+}

@@ -1116,6 +1116,8 @@ component TrackRowBody inherits Rectangle {
     // Flowtube: sıra numarası yok; kapak 48 px, çal simgesi ve ses dalgası kapağın üstünde.
     property <bool> tube: Theme.kind == 9;
     property <bool> tube-genis: root.tube && !Phone.active;
+    // Arama özetinde kapak 56 px, tür ve süre alt satırdadır.
+    property <bool> ozet: root.tube-genis && root.numarasiz;
     property <length> fr: root.genis ? Flowfy.oran(root.width, root.show-album, root.show-added, root.show-plays) : 0px;
     property <length> sure-sag: root.hot ? 68px : 88px;
     in property <bool> selectable;
@@ -1288,7 +1290,7 @@ component TrackRowBody inherits Rectangle {
     animate opacity { duration: Motion.base; easing: Motion.ease; }
     HorizontalLayout {
         y: root.entry-offset;
-        padding-left: root.tube-genis ? 0px : root.duz ? (root.numarasiz ? 8px : 16px) : Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
+        padding-left: root.tube-genis ? (root.ozet ? 8px : 0px) : root.duz ? (root.numarasiz ? 8px : 16px) : Phone.active || Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
         padding-right: root.genis ? 16px : Phone.active ? Theme.sp-4 : Theme.sp-12;
         spacing: root.tube ? (Phone.active ? 14px : 16px) : root.duz ? 12px : Phone.active ? Theme.sp-8 : Theme.sp-12;
 
@@ -1365,7 +1367,7 @@ component TrackRowBody inherits Rectangle {
         }
 
         if root.show-art || root.tube: Rectangle {
-            width: root.tube ? 48px : root.duz ? (Phone.active ? 48px : 40px) : root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
+            width: root.ozet ? 56px : root.tube ? 48px : root.duz ? (Phone.active ? 48px : 40px) : root.lean ? 44px : root.phone-detail ? 54px : root.wide-klasik ? 40px : 36px;
             height: self.width;
             y: (parent.height - self.height) / 2;
             border-radius: root.duz || root.tube ? 4px : Theme.corner(6px);
@@ -1406,7 +1408,7 @@ component TrackRowBody inherits Rectangle {
                     colorize: #ffffff;
                 }
                 if root.tube-genis && root.hot: IconButton {
-                    size: 48px;
+                    size: root.ozet ? 56px : 48px;
                     icon-size: 22px;
                     colors: Flowtube.ak;
                     tab-stop: false;
@@ -1437,7 +1439,7 @@ component TrackRowBody inherits Rectangle {
             min-width: root.genis ? max(0px, 6 * root.fr - (root.show-art ? 52px : 0px)) : 0px;
             preferred-width: self.min-width;
             alignment: center;
-            spacing: root.tube ? 5px : 2px;
+            spacing: root.ozet ? 3px : root.tube ? 5px : 2px;
             HorizontalLayout {
                 spacing: Theme.sp-4;
                 Text {
@@ -1526,7 +1528,13 @@ component TrackRowBody inherits Rectangle {
                     rating: root.track.rating;
                 }
             }
-            ArtistLinks {
+            if root.ozet: Text {
+                text: @tr("Şarkı") + (root.track.artist != "" ? " • " + root.track.artist : "") + (root.track.duration != "" ? " • " + root.track.duration : "");
+                font-size: Flowfy.yazi(14px);
+                color: root.colors.secondary;
+                overflow: elide;
+            }
+            if !root.ozet: ArtistLinks {
                 base-color: root.genis && root.hot ? Theme.text : root.colors.secondary;
                 hover-color: root.colors.normal;
                 artists: root.track.artists;
@@ -1742,7 +1750,7 @@ component TrackRowBody inherits Rectangle {
         // Flowtube: indirme işareti, beğeni, ⋮ ve en sağda süre.
         if root.tube-genis: Rectangle {
             width: 128px;
-            property <length> sag: self.width - max(32px, sure.preferred-width);
+            property <length> sag: root.ozet ? self.width + 12px : self.width - max(32px, sure.preferred-width);
             property <length> kalp: self.sag - (root.hot ? 94px : 51px);
             if root.track.dl == 1: ProgressRing {
                 x: parent.kalp - (root.track.liked || root.hot ? 20px : -8px);
@@ -1803,6 +1811,7 @@ component TrackRowBody inherits Rectangle {
                 }
             }
             sure := Text {
+                visible: !root.ozet;
                 x: parent.width - self.width;
                 width: self.preferred-width;
                 text: root.track.duration;

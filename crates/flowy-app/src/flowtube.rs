@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use image::{RgbaImage, imageops};
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::{AppWindow, Isik, Theme};
+use crate::{AppWindow, Isik, MenuEntry, Theme};
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
@@ -101,6 +101,7 @@ fn baglan(ui: &AppWindow, hemen: bool) {
             yaz(&ui, kip, resim);
         }
     });
+    ui.global::<Isik>().on_renk(|resim| baskin(&resim));
     let weak = ui.as_weak();
     ui.global::<Isik>().on_iste(move |resim, kip| {
         let (Some(ui), Ok(kip)) = (weak.upgrade(), usize::try_from(kip)) else {
@@ -165,6 +166,24 @@ fn isiklilik([r, g, b]: [f32; 3]) -> f32 {
     0.2126 * dogrusal(r) + 0.7152 * dogrusal(g) + 0.0722 * dogrusal(b)
 }
 
+/// Kapağın baskın rengi: seyrek örnekler doygunluklarıyla ağırlıklanır.
+fn baskin(resim: &Image) -> slint::Color {
+    let Some(p) = resim.to_rgba8() else {
+        return slint::Color::default();
+    };
+    let adim = (p.as_slice().len() / 400).max(1) | 1;
+    let mut toplam = [0.0f32; 4];
+    for r in p.as_slice().iter().step_by(adim) {
+        let [a, b, c] = [r.r, r.g, r.b].map(f32::from);
+        let agirlik = 4.0 + a.max(b).max(c) - a.min(b).min(c);
+        for (t, v) in toplam.iter_mut().zip([a, b, c, 1.0]) {
+            *t += v * agirlik;
+        }
+    }
+    let [r, g, b] = [0, 1, 2].map(|i| (toplam[i] / toplam[3].max(1.0)) as u8);
+    slint::Color::from_rgb_u8(r, g, b)
+}
+
 /// Kapağın bulanık hâli, `ZEMIN` siyahına erimiş olarak.
 fn ciz(kip: usize, kapak: &Pixels) -> Pixels {
     // (genişlik, yükseklik, güç, ışığın bittiği yer); taslaktaki değerler.
@@ -202,6 +221,49 @@ fn ciz(kip: usize, kapak: &Pixels) -> Pixels {
         *hedef = Rgba8Pixel::new(r, g, b, 255);
     }
     cikti
+}
+
+/// Flowtube'da şarkı menüsünün sırası ve simgeleri. Alt menüler girişleriyle birlikte taşınır;
+/// eylemler, durumlar ve giriş sayısı değişmez.
+pub fn menu_duzeni(
+    entries: Vec<MenuEntry>,
+    mut subs: Vec<Vec<MenuEntry>>,
+) -> (Vec<MenuEntry>, Vec<Vec<MenuEntry>>) {
+    use crate::pages::MenuAction as M;
+    subs.resize(entries.len(), Vec::new());
+    let mut satirlar: Vec<_> = entries.into_iter().zip(subs).collect();
+    for (e, _) in &mut satirlar {
+        let simge = match M::from_index(e.action) {
+            Some(M::AddLast) => "list-music",
+            Some(M::AddNext) => "sonra",
+            Some(M::AddToPlaylist) => "listeye",
+            Some(M::ShareCard) => "disa",
+            Some(M::RejectRecommendation) => "ban",
+            _ => continue,
+        };
+        e.icon = simge.into();
+    }
+    satirlar.sort_by_key(|(e, _)| match M::from_index(e.action) {
+        Some(M::Radio) => 0,
+        Some(M::AddNext) => 1,
+        Some(M::AddLast) => 2,
+        Some(M::Like) => 3,
+        Some(M::Download) => 4,
+        Some(M::AddToPlaylist) => 5,
+        Some(M::SongTrim) => 6,
+        Some(M::RemoveFromPlaylist | M::RemoveDownload) => 7,
+        Some(M::GoArtist) => 8,
+        Some(M::GoAlbum) => 9,
+        Some(M::Details) => 10,
+        Some(M::OtherRecording) => 11,
+        Some(M::RejectRecommendation) => 13,
+        Some(M::Snooze) => 14,
+        Some(M::BlockTrack) => 15,
+        Some(M::ShareCard) => 16,
+        Some(M::ShareFile) => 17,
+        _ => 12,
+    });
+    satirlar.into_iter().unzip()
 }
 
 #[cfg(test)]
@@ -248,5 +310,31 @@ mod tests {
         for kip in 0..KIPLER {
             assert!(ciz(kip, &Pixels::new(1, 1)).width() > 1);
         }
+    }
+
+    #[test]
+    fn menu_duzeni_girisi_alt_menusuyle_tasir() {
+        use crate::pages::MenuAction as M;
+        let giris = |a: M| MenuEntry {
+            action: a.index(),
+            ..Default::default()
+        };
+        let alt = vec![giris(M::Note)];
+        let (e, s) = menu_duzeni(
+            vec![
+                giris(M::AddLast),
+                giris(M::ShareCard),
+                giris(M::GoArtist),
+                giris(M::Radio),
+            ],
+            vec![Vec::new(), Vec::new(), alt],
+        );
+        let sira: Vec<_> = e.iter().map(|e| e.action).collect();
+        assert_eq!(
+            sira,
+            [M::Radio, M::AddLast, M::GoArtist, M::ShareCard].map(M::index)
+        );
+        let uzunluk: Vec<_> = s.iter().map(Vec::len).collect();
+        assert_eq!(uzunluk, [0, 0, 1, 0]);
     }
 }

@@ -1,0 +1,448 @@
+import { Theme, Settings, Phone } from "../../theme.slint";
+import { AppState, Page, SearchState, HomeState, Pages, CardItem, MenuState } from "../../state.slint";
+import { AutoFlickable } from "../../components/autoscroll.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Drag } from "../../components/drag.slint";
+import { ShelfView, TrackTableRow } from "../../components/page_parts.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { Turler, SonArama } from "../flowfy/ara.slint";
+import { Flowtube, Cip, RafBasligi } from "parcalar.slint";
+import { Isik } from "isik.slint";
+import { Sinema } from "../sinema/perde.slint";
+
+// Sonuç sekmeleri. `kitapta`: yalnız kendi kitaplığında arar (sayfa içinde süzülür).
+export component AraCipleri inherits Flickable {
+    in property <length> sol;
+    in-out property <bool> kitapta;
+    height: Flowfy.boy(Phone.active ? 36px : 32px);
+    content-width: max(self.width, ic.preferred-width);
+    content-height: self.height;
+    interactive: self.content-width > self.width;
+    ic := HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        padding-left: root.sol;
+        padding-right: root.sol;
+        spacing: Phone.active ? 8px : 12px;
+        // Telefonda en iyi sonuç "Şarkılar"ın başındadır, ayrı özet yoktur.
+        if !Phone.active: Cip {
+            text: @tr("Tümü");
+            kucuk: true;
+            selected: !root.kitapta && SearchState.tab == 5;
+            clicked => { root.kitapta = false; SearchState.tab = 5; }
+        }
+        for ad[i] in [@tr("Şarkılar"), @tr("Sanatçılar"), @tr("Albümler"), @tr("Listeler")]: Cip {
+            text: ad;
+            kucuk: !Phone.active;
+            cizgili: Phone.active;
+            selected: !root.kitapta && SearchState.tab == i;
+            clicked => { root.kitapta = false; SearchState.tab = i; }
+        }
+        Cip {
+            text: @tr("Kitaplığımda");
+            kucuk: !Phone.active;
+            cizgili: Phone.active;
+            selected: root.kitapta;
+            clicked => { root.kitapta = true; }
+        }
+        if SearchState.local-count > 0: Cip {
+            text: @tr("Bu bilgisayar");
+            kucuk: !Phone.active;
+            cizgili: Phone.active;
+            selected: !root.kitapta && SearchState.tab == 4;
+            clicked => { root.kitapta = false; SearchState.tab = 4; }
+        }
+    }
+}
+
+// Sonuç satırı: kapak (sanatçıda daire), ad, tür; üstüne gelince ⋮.
+component SonucSatiri inherits Rectangle {
+    in property <CardItem> it;
+    property <bool> uzerinde: !Phone.active && (ta.has-hover || nokta.hovered || kf.has-focus);
+    function iste() {
+        if root.it.art-url != "" && root.it.art.width == 0 { Pages.want-art(root.it.art-url, 160); }
+    }
+    function menu(x: length, y: length, klavye: bool) {
+        SearchState.touched = true;
+        MenuState.keyboard = klavye;
+        MenuState.next-art = root.it.art;
+        Pages.card-menu(root.it, x, y);
+    }
+    function ac() {
+        SearchState.touched = true;
+        Pages.open-card(root.it);
+    }
+    property <string> alt: root.it.kind == "artist" ? @tr("Sanatçı")
+        : (root.it.kind == "album" ? @tr("Albüm") : @tr("Çalma listesi")) + (root.it.subtitle != "" ? " • " + root.it.subtitle : "");
+    init => { root.iste(); }
+    changed it => { root.iste(); }
+    height: 80px * max(1, Settings.text-scale);
+    border-radius: 8px;
+    background: ta.pressed ? #ffffff1a : root.uzerinde ? #ffffff14 : transparent;
+    accessible-role: button;
+    accessible-label: root.it.title + ", " + root.alt;
+    accessible-action-default => { root.ac(); }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { if !Drag.blocks-click { root.ac(); } }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                SearchState.touched = true;
+                Drag.arm-card(root.it);
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+        }
+    }
+    kf := KeyFocus {
+        radius: 8px;
+        has-menu: true;
+        activate => { root.ac(); }
+        menu => { root.menu(self.absolute-position.x + 16px, self.absolute-position.y + 40px, true); }
+    }
+    Rectangle {
+        x: 8px;
+        width: 56px;
+        height: 56px;
+        border-radius: root.it.round ? 28px : 4px;
+        clip: true;
+        background: #282828;
+        if root.it.art.width == 0: Image {
+            width: 24px;
+            height: 24px;
+            source: root.it.kind == "artist" ? @image-url("../../icons/user-round.svg") : @image-url("../../icons/list-music.svg");
+            colorize: Theme.text-2;
+        }
+        Image { width: 100%; height: 100%; source: root.it.art; image-fit: cover; }
+    }
+    VerticalLayout {
+        x: 80px;
+        width: root.width - self.x - 56px;
+        alignment: center;
+        Text { height: Flowfy.boy(20px); text: root.it.title; font-size: Flowfy.yazi(14px); font-weight: 500; color: Theme.text; vertical-alignment: center; overflow: elide; }
+        Text { height: Flowfy.boy(20px); text: root.alt; font-size: Flowfy.yazi(14px); color: Theme.text-2; vertical-alignment: center; overflow: elide; }
+    }
+    nokta := IconButton {
+        x: root.width - self.width;
+        size: 36px;
+        icon-size: 20px;
+        visible: root.uzerinde;
+        tab-stop: false;
+        icon: @image-url("../../icons/dikey.svg");
+        label: @tr("Diğer seçenekler") + ": " + root.it.title;
+        colors: Flowtube.ak;
+        clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height, false); }
+    }
+}
+
+// En iyi sonuç: solda kapak, ad ve düğmeler, sağda ilk üç şarkı; zemin kapağın koyu tonundan griye.
+component EnIyi inherits Rectangle {
+    in property <bool> kart;
+    in property <CardItem> item;
+    property <bool> yan: root.width >= 640px;
+    // İlk şarkı solda duruyorsa sağda ondan sonrakiler listelenir.
+    property <int> bas: root.kart ? 0 : 1;
+    property <int> adet: clamp(SearchState.tracks.length - root.bas, 0, 3);
+    property <image> kapak: root.kart ? root.item.art : SearchState.tracks[0].art;
+    property <string> ad: root.kart ? root.item.title : SearchState.tracks[0].title;
+    property <string> alt: !root.kart ? @tr("Şarkı") + " • " + SearchState.tracks[0].artist
+        : root.item.kind == "artist" ? @tr("Sanatçı")
+        : (root.item.kind == "album" ? @tr("Albüm") : @tr("Çalma listesi")) + (root.item.subtitle != "" ? " • " + root.item.subtitle : "");
+    property <bool> caliyor: !root.kart && Pages.playing-key != "" && Pages.playing-key == SearchState.tracks[0].key && AppState.now.playing;
+    property <length> satir-h: Flowfy.boy(72px);
+    property <length> ust-h: Flowfy.boy(232px);
+    property <color> ton: root.kapak.width > 0 ? Theme.cover-tone(Isik.renk(root.kapak), 0.23) : #292929;
+    height: root.yan || root.adet == 0 ? root.ust-h : root.ust-h + root.adet * root.satir-h + 16px;
+    border-radius: 8px;
+    clip: true;
+    background: @linear-gradient(90deg, root.ton 0%, #1d1d1d 100%);
+    function iste() {
+        if root.kart && root.item.art-url != "" && root.item.art.width == 0 { Pages.want-art(root.item.art-url, 256); }
+    }
+    init => { root.iste(); }
+    changed item => { root.iste(); }
+    function cal() {
+        SearchState.touched = true;
+        if root.kart { Pages.play-card(root.item); } else { Pages.play-row("search", 0, SearchState.tracks[0].key); }
+    }
+    function ac() {
+        SearchState.touched = true;
+        if root.kart { Pages.open-card(root.item); } else { root.cal(); }
+    }
+    function menu(x: length, y: length, klavye: bool) {
+        SearchState.touched = true;
+        MenuState.keyboard = klavye;
+        MenuState.next-art = root.kapak;
+        if root.kart { Pages.card-menu(root.item, x, y); } else { Pages.row-menu("search", 0, SearchState.tracks[0].key, x, y); }
+    }
+    sol := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.yan && root.adet > 0 ? root.width / 2 : root.width;
+        height: root.ust-h;
+        background: ta.has-hover ? #ffffff0a : #0000001f;
+        accessible-role: button;
+        accessible-label: @tr("En iyi sonuç") + ": " + root.ad + ", " + root.alt;
+        accessible-action-default => { root.ac(); }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            changed pressed => { if self.pressed { SearchState.touched = true; } }
+            clicked => { if !Drag.blocks-click { root.ac(); } }
+            pointer-event(e) => {
+                if root.kart && e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-card(root.item); }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                }
+            }
+        }
+        KeyFocus {
+            radius: 8px;
+            has-menu: true;
+            activate => { root.ac(); }
+            menu => { root.menu(self.absolute-position.x + 16px, self.absolute-position.y + 40px, true); }
+        }
+        Rectangle {
+            x: 16px;
+            width: 100px;
+            height: 100px;
+            border-radius: root.kart && root.item.round ? 50px : 8px;
+            clip: true;
+            background: #282828;
+            if root.kapak.width == 0: Image {
+                width: 40px;
+                height: 40px;
+                source: root.kart && root.item.kind == "artist" ? @image-url("../../icons/user-round.svg") : @image-url("../../icons/music-2.svg");
+                colorize: Theme.text-2;
+            }
+            Image { width: 100%; height: 100%; source: root.kapak; image-fit: cover; }
+        }
+        VerticalLayout {
+            x: 132px;
+            width: parent.width - self.x - 16px;
+            alignment: center;
+            Text {
+                height: Flowfy.boy(30px);
+                text: root.ad;
+                font-family: Theme.font-display;
+                font-size: Flowfy.yazi(24px);
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle { height: 4px; }
+            Text { height: Flowfy.boy(20px); text: root.alt; font-size: Flowfy.yazi(14px); color: Theme.text-2; vertical-alignment: center; overflow: elide; }
+            Rectangle { height: 10px; }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 16px;
+                Cip {
+                    hap: true;
+                    birincil: true;
+                    icon: root.kart ? @image-url("../../icons/shuffle.svg") : root.caliyor ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+                    text: root.kart ? @tr("Karıştır") : root.caliyor ? @tr("Duraklat") : @tr("Oynat");
+                    label: self.text + ": " + root.ad;
+                    clicked => {
+                        SearchState.touched = true;
+                        if root.kart { Pages.shuffle-card(root.item); } else { root.cal(); }
+                    }
+                }
+                if root.kart: Cip {
+                    hap: true;
+                    cizgili: true;
+                    icon: root.item.kind == "artist" ? @image-url("../../icons/radio.svg") : @image-url("../../icons/play-fill.svg");
+                    text: root.item.kind == "artist" ? @tr("Radyo") : @tr("Oynat");
+                    label: self.text + ": " + root.ad;
+                    clicked => {
+                        if root.item.kind == "artist" { SearchState.touched = true; Sinema.radyo(root.item.id, root.item.title); } else { root.cal(); }
+                    }
+                }
+            }
+        }
+    }
+    for i in root.adet: TrackTableRow {
+        x: (root.yan ? root.width / 2 : 0px) + 8px;
+        y: (root.yan ? (root.ust-h - 3 * root.satir-h) / 2 : root.ust-h + 8px) + i * root.satir-h;
+        width: (root.yan ? root.width / 2 : root.width) - 16px;
+        height: root.satir-h;
+        track: SearchState.tracks[i + root.bas];
+        list: "search";
+        index: i + root.bas;
+        count: root.adet + root.bas;
+        show-album: false;
+        numarasiz: true;
+    }
+}
+
+// "Tümü" sekmesi: en iyi sonuç kartı, altında bütün türler tek listede.
+export component AraOzet inherits AutoFlickable {
+    place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
+    in property <bool> en-iyi-kart;
+    in property <CardItem> en-iyi;
+    in property <length> kenar;
+    property <int> bas: root.en-iyi-kart ? 3 : 4;
+    property <bool> sarkili: SearchState.tracks.length > 0;
+    content-height: govde.preferred-height;
+    changed content-y => { if abs(self.content-y) > 1px { SearchState.touched = true; } }
+    govde := VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-bottom: 24px;
+        alignment: start;
+        if root.sarkili || root.en-iyi-kart: VerticalLayout {
+            padding-bottom: 24px;
+            EnIyi { kart: root.en-iyi-kart; item: root.en-iyi; }
+        }
+        for it in SearchState.albums: VerticalLayout {
+            if !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        }
+        for it[i] in SearchState.artists: VerticalLayout {
+            if i < 6 && !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        }
+        for i in clamp(SearchState.tracks.length - root.bas, 0, 8): TrackTableRow {
+            height: 80px * max(1, Settings.text-scale);
+            track: SearchState.tracks[i + root.bas];
+            list: "search";
+            index: i + root.bas;
+            count: min(SearchState.tracks.length, root.bas + 8);
+            show-album: false;
+            numarasiz: true;
+        }
+        for it in SearchState.playlists: VerticalLayout {
+            if !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        }
+        // Yalnız kendi şarkıların listeleniyor: ağ bekleniyor ya da yanıt vermedi.
+        if root.sarkili && SearchState.more-status >= 2: HorizontalLayout {
+            padding-top: 16px;
+            padding-left: 8px;
+            alignment: start;
+            spacing: 12px;
+            Text {
+                text: SearchState.more-status == 2 ? @tr("Daha fazla şarkı aranıyor…") : @tr("Daha fazla sonuç alınamadı.");
+                font-size: Flowfy.yazi(14px);
+                color: Theme.text-2;
+                vertical-alignment: center;
+            }
+            if SearchState.more-status == 3: Cip { text: @tr("Yeniden dene"); hap: true; cizgili: true; clicked => { SearchState.more(); } }
+        }
+    }
+}
+
+// Tür kutuları: koyu kutu, solunda 6 px renkli çizgi.
+component TurKutulari inherits Rectangle {
+    in property <length> kenar;
+    in property <int> adet;
+    property <[color]> renkler: [#e4572e, #0f8b8d, #f4a6c0, #ffb703, #95d5b2, #8fa2e8, #c6df4a, #9ad1f5, #ffcf56, #d1495b, #6a4fc7, #f3eed9];
+    property <length> ic: root.width - 2 * root.kenar;
+    property <int> sutun: Phone.active ? max(2, floor((root.ic + 10px) / 260px)) : clamp(floor((root.ic + 10px) / 200px), 2, 6);
+    property <length> kw: (root.ic + 10px) / root.sutun - 10px;
+    property <length> kh: Flowfy.boy(48px);
+    height: ceil(root.adet / root.sutun) * (root.kh + 10px) - 10px;
+    for i in root.adet: Rectangle {
+        x: root.kenar + mod(i, root.sutun) * (root.kw + 10px);
+        y: floor(i / root.sutun) * (root.kh + 10px);
+        width: root.kw;
+        height: root.kh;
+        border-radius: 6px;
+        clip: true;
+        background: ta.pressed ? #4d4d4d : ta.has-hover ? #3d3d3d : #292929;
+        accessible-role: button;
+        accessible-label: Turler.liste[i].ad;
+        accessible-action-default => { self.ac(); }
+        function ac() {
+            SearchState.text = Turler.liste[i].sorgu;
+            SearchState.run(Turler.liste[i].sorgu);
+        }
+        Rectangle { x: 0; width: 6px; background: root.renkler[mod(i, 12)]; }
+        Text {
+            x: 20px;
+            width: parent.width - 28px;
+            text: Turler.liste[i].ad;
+            font-size: Flowfy.yazi(14px);
+            font-weight: 500;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { parent.ac(); } }
+        KeyFocus { radius: 6px; activate => { parent.ac(); } }
+    }
+}
+
+// Aranmadan önce: türler, son aramalar ve yeni çıkanlar rafı.
+export component AraBos inherits AutoFlickable {
+    place: AppState.page == Page.search ? "search-bos" : "";
+    in property <length> kenar;
+    in property <length> ust;
+    in property <length> alt: 24px;
+    property <bool> onay;
+    property <bool> hepsi: !Phone.active;
+    property <int> gosterilen: min(6, SearchState.recent.length);
+    content-height: govde.preferred-height;
+    govde := VerticalLayout {
+        padding-top: root.ust;
+        padding-bottom: root.alt;
+        spacing: Phone.active ? 28px : 40px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 14px;
+            HorizontalLayout {
+                padding-left: root.kenar;
+                padding-right: root.kenar;
+                RafBasligi {
+                    horizontal-stretch: 1;
+                    title: @tr("Türler ve ruh hâlleri");
+                    oklar: false;
+                    eylem: Phone.active ? (root.hepsi ? @tr("Daha az") : @tr("Tümü")) : "";
+                    eylem-secildi => { root.hepsi = !root.hepsi; }
+                }
+            }
+            TurKutulari { kenar: root.kenar; adet: root.hepsi ? Turler.liste.length : 12; }
+        }
+        if SearchState.recent.length > 0: VerticalLayout {
+            spacing: 6px;
+            HorizontalLayout {
+                padding-left: root.kenar;
+                padding-right: root.kenar;
+                spacing: 8px;
+                RafBasligi {
+                    horizontal-stretch: 1;
+                    title: root.onay ? @tr("Tüm aramalar silinsin mi?") : @tr("Son aramalar");
+                    oklar: false;
+                }
+                if root.onay: VerticalLayout {
+                    alignment: end;
+                    Cip { text: @tr("Vazgeç"); hap: true; cizgili: true; kucuk: Phone.active; clicked => { root.onay = false; } }
+                }
+                VerticalLayout {
+                    alignment: end;
+                    Cip {
+                        text: root.onay || Phone.active ? @tr("Temizle") : @tr("Tümünü temizle");
+                        hap: true;
+                        cizgili: !root.onay;
+                        birincil: root.onay;
+                        kucuk: Phone.active;
+                        clicked => {
+                            if root.onay { root.onay = false; SearchState.clear-recent(); } else { root.onay = true; }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-left: root.kenar - 8px;
+                padding-right: root.kenar - 8px;
+                for i in root.gosterilen: SonArama { text: SearchState.recent[i]; index: i; count: root.gosterilen; }
+            }
+        }
+        for raf in HomeState.shelves: VerticalLayout {
+            if raf.title == @tr("Yeni çıkanlar") && raf.items.length > 0: ShelfView {
+                title: raf.title;
+                items: raf.items;
+                kenar: root.kenar;
+                arrows: !Phone.active;
+            }
+        }
+    }
+}

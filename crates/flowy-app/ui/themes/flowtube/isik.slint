@@ -9,6 +9,8 @@ export global Isik {
     in-out property <image> soz;
     // (kapak, kip): 0 ana, 1 liste, 2 telefon sözleri.
     callback iste(image, int);
+    // Kapağın baskın rengi (arama kartının zemini).
+    pure callback renk(image) -> color;
     // (kip, istek numarası, görsel): yalnız son isteğin görseli yerine konur.
     callback geldi(int, int, image);
 }

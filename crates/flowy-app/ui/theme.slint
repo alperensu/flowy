@@ -721,7 +721,7 @@ export global Phone {
     out property <length> rail-w: 72px;
     callback now-visibility(bool);
     // Alt gezinme + mini çalar yüksekliği (sayfa alanı bunu düşer).
-    out property <length> nav-h: Theme.kind == 7 ? 72px * max(1, min(1.15, Settings.text-scale)) : 64px;
+    out property <length> nav-h: Theme.akis ? (Theme.kind == 7 ? 72px : 68px) * max(1, min(1.15, Settings.text-scale)) : 64px;
     out property <length> mini-h: Theme.kind == 7 ? 56px : 64px;
     // Android'de anlamsız masaüstü ayarları gizlenir (devre dışı bırakılmaz): kategori ya da satır.
     // Telefon yalnız LAN istemcisidir: "bu bilgisayarı paylaş" tarafı (lan-share/network/publish/pair) gizli.

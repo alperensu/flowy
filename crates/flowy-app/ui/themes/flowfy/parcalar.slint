@@ -190,7 +190,7 @@ export component Cip inherits Rectangle {
     height: Flowfy.boy(32px);
     width: self.dogal;
     horizontal-stretch: 0;
-    border-radius: self.height / 2;
+    border-radius: Theme.kind == 9 ? 8px : self.height / 2;
     background: root.selected ? root.secili-zemin : root.zemin;
     accessible-role: button;
     accessible-label: root.label;

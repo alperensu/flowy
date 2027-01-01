@@ -5,7 +5,9 @@ import { KeyFocus } from "../../components/focus.slint";
 import { Toggle } from "../../pages/settings_parts.slint";
 import { Flowfy, Cip } from "parcalar.slint";
 
+// Flowtube (tema 9) aynı kutuyu kendi ölçüleriyle çizer.
 component Surgu inherits VerticalLayout {
+    property <bool> tube: Theme.kind == 9;
     in property <string> text;
     in property <string> label: root.text;
     in property <string> deger;
@@ -15,20 +17,21 @@ component Surgu inherits VerticalLayout {
     callback moved(float);
     padding-top: 8px;
     padding-bottom: 2px;
-    padding-left: 12px;
-    padding-right: 12px;
+    padding-left: root.tube && !Phone.active ? 16px : 12px;
+    padding-right: self.padding-left;
     spacing: 3px;
     HorizontalLayout {
         height: Flowfy.boy(20px);
         Text { horizontal-stretch: 1; text: root.text; font-size: Flowfy.yazi(root.punto); color: Theme.text; }
-        Text { text: root.deger; font-size: Flowfy.yazi(root.punto); font-weight: 700; color: Theme.text; }
+        Text { text: root.deger; font-size: Flowfy.yazi(root.punto); font-weight: root.tube ? 500 : 700; color: Theme.text; }
     }
     HorizontalLayout {
-        padding-left: 6px;
-        padding-right: 6px;
+        padding-left: root.tube ? 0px : 6px;
+        padding-right: self.padding-left;
         Slider {
             height: 16px;
-            fill: Theme.accent;
+            fill: root.tube ? #ffffff : Theme.accent;
+            thickness: root.tube ? 4px : Theme.track-h;
             rail-color: Theme.track;
             value: root.value;
             label: root.label;
@@ -50,9 +53,10 @@ component Satir inherits Rectangle {
     in property <bool> acik;
     in property <bool> ok;
     in property <bool> tel;
+    property <bool> tube: Theme.kind == 9;
     callback clicked;
     height: Flowfy.boy(root.tel ? 52px : 36px);
-    border-radius: 2px;
+    border-radius: root.tube ? 0px : 2px;
     background: ta.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
@@ -61,13 +65,13 @@ component Satir inherits Rectangle {
     accessible-expanded: root.acik;
     accessible-action-default => { root.clicked(); }
     HorizontalLayout {
-        padding-left: root.tel ? 20px : 12px;
+        padding-left: root.tel ? 20px : root.tube ? 16px : 12px;
         padding-right: self.padding-left;
-        spacing: root.tel ? 18px : 12px;
+        spacing: root.tel ? 18px : root.tube ? 16px : 12px;
         VerticalLayout {
             alignment: center;
             Image {
-                width: root.tel ? 22px : 16px;
+                width: root.tel ? 22px : root.tube ? 20px : 16px;
                 height: self.width;
                 source: root.icon;
                 colorize: root.tel ? Theme.text-2 : Theme.text;
@@ -100,7 +104,7 @@ component Satir inherits Rectangle {
         }
     }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
-    KeyFocus { radius: 2px; activate => { root.clicked(); } }
+    KeyFocus { radius: root.border-radius; activate => { root.clicked(); } }
 }
 
 component Anahtar inherits HorizontalLayout {
@@ -182,7 +186,7 @@ component Kirpma inherits VerticalLayout {
         clicked => { root.clicked(); }
     }
     if root.acik: VerticalLayout {
-        padding-left: root.tel ? 20px : 12px;
+        padding-left: root.tel ? 20px : Theme.kind == 9 ? 16px : 12px;
         padding-right: self.padding-left;
         padding-top: 4px;
         padding-bottom: 8px;
@@ -225,7 +229,8 @@ component Kirpma inherits VerticalLayout {
 // "Hız ve ton" kutusunun içeriği (bilgisayarda kutu, telefonda alt sayfa).
 export component Hiz inherits VerticalLayout {
     in property <bool> tel;
-    property <length> kenar: root.tel ? 20px : 12px;
+    property <bool> tube: Theme.kind == 9;
+    property <length> kenar: root.tel ? 20px : root.tube ? 16px : 12px;
     // Açık bölüm: 0 yok, 1 döngü, 2 efekt, 3 seçenekler, 4 şarkı kırpma.
     property <int> bolum;
     // Şarkı menüsünden kırpma için açılınca bölüm en üstte ve açık durur: kaydırma gerekmez.
@@ -242,7 +247,7 @@ export component Hiz inherits VerticalLayout {
     alignment: start;
     padding-top: root.tel ? 0px : 8px;
     padding-bottom: root.tel ? 16px : 8px;
-    padding-left: root.tel ? 0px : 4px;
+    padding-left: root.tel || root.tube ? 0px : 4px;
     padding-right: self.padding-left;
 
     // Odak kutunun içine alınır; halka yalnız Tab ile görünür.
@@ -260,7 +265,7 @@ export component Hiz inherits VerticalLayout {
             horizontal-stretch: 1;
             text: @tr("Hız ve ton");
             font-size: Flowfy.yazi(root.tel ? 20px : 16px);
-            font-weight: 700;
+            font-weight: root.tube ? 500 : 700;
             color: Theme.text;
             vertical-alignment: center;
         }
@@ -275,8 +280,8 @@ export component Hiz inherits VerticalLayout {
                 width: 100%;
                 height: 100%;
                 text: @tr("Sıfırla");
-                font-size: Flowfy.yazi(root.tel ? 14px : 12px);
-                font-weight: 700;
+                font-size: Flowfy.yazi(root.tel || root.tube ? 14px : 12px);
+                font-weight: root.tube ? 500 : 700;
                 color: sifirla-ta.has-hover && AudioState.tuned ? Theme.text : Theme.text-2;
                 vertical-alignment: center;
             }
