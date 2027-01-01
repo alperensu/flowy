@@ -985,7 +985,7 @@ msgstr "Não foi possível carregar outras gravações"
 msgid "Başka kayıtlar aranıyor…"
 msgstr "Procurando outras gravações…"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıcı şimdiye ayarla"
 msgstr "Definir o início na posição atual"
 
@@ -993,7 +993,7 @@ msgstr "Definir o início na posição atual"
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Não foi possível alterar a inicialização automática"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıç: {}"
 msgstr "Início: {}"
 
@@ -1423,19 +1423,19 @@ msgstr "Não é possível alterar a velocidade ou o tom durante a reprodução e
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "Ao ouvir juntos, o anfitrião controla a reprodução"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
 msgstr "Ao ouvir juntos, as músicas tocam sem cortes."
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: {}"
 msgstr "Fim: {}"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: şarkının sonu"
 msgstr "Fim: fim da música"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitişi şimdiye ayarla"
 msgstr "Definir o fim na posição atual"
 
@@ -4689,11 +4689,11 @@ msgstr "Ajustes de corte"
 msgid "Kırpmada en az 10 saniye müzik kalmalı"
 msgstr "Devem restar pelo menos 10 segundos de música"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı dinle"
 msgstr "Ouvir o corte"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı sıfırla"
 msgstr "Redefinir corte"
 
@@ -9575,7 +9575,7 @@ msgstr "Clique com o botão direito em uma música para adicioná-la."
 msgid "Şarkı konumu"
 msgstr "Posição da música"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şarkı kırpma"
 msgstr "Cortar música"
 
@@ -9767,7 +9767,7 @@ msgstr "Fechar o painel Tocando agora"
 msgid "Şimdi çalıyor"
 msgstr "Tocando agora"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şimdiye ayarla"
 msgstr "Usar posição atual"
 

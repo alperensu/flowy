@@ -991,7 +991,7 @@ msgstr "Не удалось загрузить другие записи"
 msgid "Başka kayıtlar aranıyor…"
 msgstr "Ищем другие записи…"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıcı şimdiye ayarla"
 msgstr "Начало на текущую позицию"
 
@@ -999,7 +999,7 @@ msgstr "Начало на текущую позицию"
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Не удалось изменить настройку автозапуска"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıç: {}"
 msgstr "Начало: {}"
 
@@ -1434,19 +1434,19 @@ msgstr "Во время совместного прослушивания нел
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "При совместном прослушивании воспроизведением управляет организатор"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
 msgstr "При совместном прослушивании треки играют без обрезки."
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: {}"
 msgstr "Конец: {}"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: şarkının sonu"
 msgstr "Конец: конец трека"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitişi şimdiye ayarla"
 msgstr "Конец на текущую позицию"
 
@@ -4705,11 +4705,11 @@ msgstr "Настройки обрезки"
 msgid "Kırpmada en az 10 saniye müzik kalmalı"
 msgstr "Должно остаться не меньше 10 секунд музыки"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı dinle"
 msgstr "Прослушать"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı sıfırla"
 msgstr "Сбросить обрезку"
 
@@ -9660,7 +9660,7 @@ msgstr "Нажмите правой кнопкой на трек, чтобы д�
 msgid "Şarkı konumu"
 msgstr "Позиция трека"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şarkı kırpma"
 msgstr "Обрезка трека"
 
@@ -9852,7 +9852,7 @@ msgstr "Закрыть панель «Сейчас играет»"
 msgid "Şimdi çalıyor"
 msgstr "Сейчас играет"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şimdiye ayarla"
 msgstr "Сейчас"
 

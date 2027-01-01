@@ -979,7 +979,7 @@ msgstr "他の録音を取得できませんでした"
 msgid "Başka kayıtlar aranıyor…"
 msgstr "他の録音を検索中…"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıcı şimdiye ayarla"
 msgstr "開始位置を現在の位置にする"
 
@@ -987,7 +987,7 @@ msgstr "開始位置を現在の位置にする"
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "自動起動の設定を変更できませんでした"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıç: {}"
 msgstr "開始: {}"
 
@@ -1412,19 +1412,19 @@ msgstr "一緒に聴いている間は再生速度や音程を変更できませ
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "一緒に聴いている間は、ホストが再生を操作します"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
 msgstr "一緒に聴いている間は、曲はトリミングせずに再生されます。"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: {}"
 msgstr "終了: {}"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: şarkının sonu"
 msgstr "終了: 曲の最後"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitişi şimdiye ayarla"
 msgstr "終了位置を現在の位置にする"
 
@@ -4673,11 +4673,11 @@ msgstr "トリミング設定"
 msgid "Kırpmada en az 10 saniye müzik kalmalı"
 msgstr "10秒以上の音楽が残る必要があります"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı dinle"
 msgstr "トリミングを聴く"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı sıfırla"
 msgstr "トリミングをリセット"
 
@@ -9490,7 +9490,7 @@ msgstr "曲を追加するには、曲を右クリックしてください。"
 msgid "Şarkı konumu"
 msgstr "再生位置"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şarkı kırpma"
 msgstr "曲のトリミング"
 
@@ -9682,7 +9682,7 @@ msgstr "再生中パネルを閉じる"
 msgid "Şimdi çalıyor"
 msgstr "再生中"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şimdiye ayarla"
 msgstr "現在の位置"
 

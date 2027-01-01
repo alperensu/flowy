@@ -979,7 +979,7 @@ msgstr "Başka kayıtlar alınamadı"
 msgid "Başka kayıtlar aranıyor…"
 msgstr "Başka kayıtlar aranıyor…"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıcı şimdiye ayarla"
 msgstr "Başlangıcı şimdiye ayarla"
 
@@ -987,7 +987,7 @@ msgstr "Başlangıcı şimdiye ayarla"
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "Başlangıç ayarı değiştirilemedi"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Başlangıç: {}"
 msgstr "Başlangıç: {}"
 
@@ -1412,19 +1412,19 @@ msgstr "Birlikte dinlerken hız ve ton değiştirilemez"
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
 msgstr "Birlikte dinlerken şarkılar kırpılmadan çalar."
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: {}"
 msgstr "Bitiş: {}"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitiş: şarkının sonu"
 msgstr "Bitiş: şarkının sonu"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Bitişi şimdiye ayarla"
 msgstr "Bitişi şimdiye ayarla"
 
@@ -4673,11 +4673,11 @@ msgstr "Kırpma ayarları"
 msgid "Kırpmada en az 10 saniye müzik kalmalı"
 msgstr "Kırpmada en az 10 saniye müzik kalmalı"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı dinle"
 msgstr "Kırpmayı dinle"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Kırpmayı sıfırla"
 msgstr "Kırpmayı sıfırla"
 
@@ -9490,7 +9490,7 @@ msgstr "Şarkı eklemek için bir şarkıya sağ tıkla."
 msgid "Şarkı konumu"
 msgstr "Şarkı konumu"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şarkı kırpma"
 msgstr "Şarkı kırpma"
 
@@ -9682,7 +9682,7 @@ msgstr "Şimdi çalan panelini kapat"
 msgid "Şimdi çalıyor"
 msgstr "Şimdi çalıyor"
 
-#: crates/flowy-app/ui/shell/tune_panel.slint
+#: crates/flowy-app/ui/shell/tune_panel.slint crates/flowy-app/ui/themes/flowfy/hiz.slint
 msgid "Şimdiye ayarla"
 msgstr "Şimdiye ayarla"
 
