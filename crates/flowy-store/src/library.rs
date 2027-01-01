@@ -130,9 +130,24 @@ pub const MAX_PINS: i64 = 4;
 pub const MAX_PLAYED_SOURCES: i64 = 200;
 /// Rows kept besides the newest ones because they were listened to the most.
 const KEPT_MOST_PLAYED: i64 = 50;
+/// Byte limits of a played source: a longer key is not a source, a longer text is not kept and
+/// never read (a damaged or bloated database must not fill the memory).
+const SOURCE_KIND_MAX: usize = 16;
+const SOURCE_KEY_MAX: usize = 256;
+const SOURCE_TEXT_MAX: usize = 1024;
+const SOURCE_ART_MAX: usize = 4096;
+/// `plays` as the program counts it (a `u32`), whatever the file holds.
+const PLAYS_SQL: &str = "max(0, min(CAST(plays AS INTEGER), 4294967295))";
 
 /// Listens counted and last play time of each source, by `(kind, key)`.
 pub type SourceStats = std::collections::HashMap<(String, String), (u32, i64)>;
+
+/// Counts read for a new order, not in use until [`Store::adopt_source_stats`].
+#[derive(Debug, Clone)]
+pub struct SourceOrder {
+    generation: i64,
+    stats: SourceStats,
+}
 
 /// A source (album, playlist, artist) the user started playback from.
 #[derive(Debug, Clone, PartialEq)]
@@ -935,6 +950,15 @@ impl Store {
         subtitle: &str,
         art_url: &str,
     ) -> anyhow::Result<()> {
+        if kind.len() > SOURCE_KIND_MAX || key.len() > SOURCE_KEY_MAX {
+            return Ok(());
+        }
+        let fits = |text: &str, max: usize| if text.len() <= max { text } else { "" }.to_string();
+        let (title, subtitle, art_url) = (
+            fits(title, SOURCE_TEXT_MAX),
+            fits(subtitle, SOURCE_TEXT_MAX),
+            fits(art_url, SOURCE_ART_MAX),
+        );
         let now = self.now();
         let mut conn = self.conn();
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -967,12 +991,14 @@ impl Store {
             params![kind, key, title, subtitle, art_url, at],
         )?;
         tx.execute(
-            "DELETE FROM played_sources WHERE (kind, key) NOT IN
-                 (SELECT kind, key FROM played_sources
-                  ORDER BY played_at DESC, kind, key LIMIT ?1)
-             AND (kind, key) NOT IN
-                 (SELECT kind, key FROM played_sources WHERE plays > 0
-                  ORDER BY plays DESC, played_at DESC, kind, key LIMIT ?2)",
+            &format!(
+                "DELETE FROM played_sources WHERE (kind, key) NOT IN
+                     (SELECT kind, key FROM played_sources
+                      ORDER BY played_at DESC, kind, key LIMIT ?1)
+                 AND (kind, key) NOT IN
+                     (SELECT kind, key FROM played_sources WHERE {PLAYS_SQL} > 0
+                      ORDER BY {PLAYS_SQL} DESC, played_at DESC, kind, key LIMIT ?2)"
+            ),
             params![MAX_PLAYED_SOURCES, KEPT_MOST_PLAYED],
         )?;
         tx.commit()?;
@@ -982,11 +1008,20 @@ impl Store {
     /// Played sources, most recent first.
     pub fn played_sources(&self) -> anyhow::Result<Vec<PlayedSource>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare(
-            "SELECT kind, key, COALESCE(title, ''), COALESCE(subtitle, ''),
-                    COALESCE(art_url, ''), played_at, plays
-             FROM played_sources ORDER BY played_at DESC, kind, key",
-        )?;
+        let text = |column: &str, max: usize| {
+            format!("CASE WHEN length(CAST({column} AS BLOB)) <= {max} THEN {column} ELSE '' END")
+        };
+        let mut stmt = conn.prepare(&format!(
+            "SELECT kind, key, COALESCE({}, ''), COALESCE({}, ''), COALESCE({}, ''),
+                    played_at, {PLAYS_SQL}
+             FROM played_sources
+             WHERE length(CAST(kind AS BLOB)) <= {SOURCE_KIND_MAX}
+               AND length(CAST(key AS BLOB)) <= {SOURCE_KEY_MAX}
+             ORDER BY played_at DESC, kind, key",
+            text("title", SOURCE_TEXT_MAX),
+            text("subtitle", SOURCE_TEXT_MAX),
+            text("art_url", SOURCE_ART_MAX),
+        ))?;
         let rows = stmt.query_map([], |r| {
             Ok(PlayedSource {
                 kind: r.get(0)?,
@@ -1005,40 +1040,80 @@ impl Store {
     /// recorded by [`Store::touch_played_source`] gets no row.
     pub fn count_source_play(&self, kind: &str, key: &str) -> anyhow::Result<()> {
         self.conn().execute(
-            "UPDATE played_sources SET plays = plays + 1 WHERE kind = ?1 AND key = ?2",
+            &format!(
+                "UPDATE played_sources SET plays = min({PLAYS_SQL} + 1, 4294967295)
+                 WHERE kind = ?1 AND key = ?2"
+            ),
             params![kind, key],
         )?;
         Ok(())
     }
 
     /// The counts the lists are ordered by: read once, then the same until
-    /// [`Store::refresh_source_stats`], so a list never moves while it is looked at.
+    /// [`Store::adopt_source_stats`], so a list never moves while it is looked at. Clearing the
+    /// history or the statistics (also from another device) drops them at once.
     pub fn source_stats(&self) -> anyhow::Result<SourceStats> {
+        let generation = self.history_generation()?;
         let kept = self.source_order.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(stats) = &*kept {
+        if let Some((of, stats)) = &*kept
+            && *of == generation
+        {
             return Ok(stats.clone());
         }
         drop(kept);
         let stats = self.read_source_stats()?;
-        *self.source_order.lock().unwrap_or_else(|e| e.into_inner()) = Some(stats.clone());
+        self.adopt_source_stats(SourceOrder {
+            generation,
+            stats: stats.clone(),
+        });
         Ok(stats)
+    }
+
+    /// The current counts, when they differ from the ones in use; the order changes only once
+    /// they are adopted.
+    pub fn pending_source_stats(&self) -> anyhow::Result<Option<SourceOrder>> {
+        let generation = self.history_generation()?;
+        let stats = self.read_source_stats()?;
+        let kept = self.source_order.lock().unwrap_or_else(|e| e.into_inner());
+        let same = kept
+            .as_ref()
+            .is_some_and(|(of, old)| *of == generation && *old == stats);
+        Ok((!same).then_some(SourceOrder { generation, stats }))
+    }
+
+    pub fn adopt_source_stats(&self, order: SourceOrder) {
+        *self.source_order.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((order.generation, order.stats));
     }
 
     /// Takes the current counts for the order. True when they differ from the ones in use.
     pub fn refresh_source_stats(&self) -> anyhow::Result<bool> {
-        let stats = self.read_source_stats()?;
-        let mut kept = self.source_order.lock().unwrap_or_else(|e| e.into_inner());
-        let changed = kept.as_ref() != Some(&stats);
-        *kept = Some(stats);
+        let pending = self.pending_source_stats()?;
+        let changed = pending.is_some();
+        if let Some(order) = pending {
+            self.adopt_source_stats(order);
+        }
         Ok(changed)
     }
 
+    /// Only what the order needs is read.
     fn read_source_stats(&self) -> anyhow::Result<SourceStats> {
-        Ok(self
-            .played_sources()?
-            .into_iter()
-            .map(|p| ((p.kind, p.key), (p.plays, p.played_at)))
-            .collect())
+        let conn = self.conn();
+        let mut stmt = conn.prepare(&format!(
+            "SELECT kind, key, {PLAYS_SQL}, played_at FROM played_sources
+             WHERE length(CAST(kind AS BLOB)) <= {SOURCE_KIND_MAX}
+               AND length(CAST(key AS BLOB)) <= {SOURCE_KEY_MAX}"
+        ))?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                (r.get::<_, String>(0)?, r.get::<_, String>(1)?),
+                (
+                    u32::try_from(r.get::<_, i64>(2)?).unwrap_or(0),
+                    r.get::<_, i64>(3)?,
+                ),
+            ))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
     }
 }
 
@@ -1620,4 +1695,27 @@ fn clear_yt_removed(
         params![playlist_id, provider, video_id],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod played_source_limits {
+    use crate::Store;
+
+    #[test]
+    fn a_damaged_row_reads_within_limits_and_never_wraps() {
+        let s = Store::open_in_memory().unwrap();
+        s.touch_played_source("album", "a", "Ad", "", "").unwrap();
+        let put = |sql: &str| {
+            s.conn().execute(sql, []).unwrap();
+        };
+        put("UPDATE played_sources SET plays = 4294967295");
+        s.count_source_play("album", "a").unwrap();
+        assert_eq!(s.played_sources().unwrap()[0].plays, u32::MAX);
+        put("UPDATE played_sources SET plays = 9223372036854775807");
+        s.count_source_play("album", "a").unwrap();
+        assert_eq!(s.played_sources().unwrap()[0].plays, u32::MAX);
+        put("UPDATE played_sources SET plays = -5, art_url = hex(zeroblob(100000))");
+        let row = &s.played_sources().unwrap()[0];
+        assert_eq!((row.plays, row.art_url.as_str()), (0, ""));
+    }
 }

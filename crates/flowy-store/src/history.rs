@@ -98,6 +98,15 @@ pub(crate) fn erase_plays_in(
             [mark],
         )?,
     };
+    // The played albums, artists and lists are history too (the lists, follows, pins and saved
+    // albums themselves stay). Another device's clear takes only what was played before it.
+    match upto {
+        None => tx.execute("DELETE FROM played_sources", [])?,
+        Some(_) => tx.execute(
+            "DELETE FROM played_sources WHERE played_at < ?1",
+            [cleared_ms / 1000],
+        )?,
+    };
     // What was picked in searches is listening history too.
     tx.execute("DELETE FROM search_choices", [])?;
     // Generated lists are made of it as well.
@@ -346,6 +355,10 @@ impl Store {
         all.retain(|o| (&o.kind, &o.id) != (&item.kind, &item.id));
         all.insert(0, item);
         all.truncate(MAX_OPENED);
+        // Kaçışlarla şişen kayıt okunamaz boya varmasın: en eskiler düşer.
+        while serde_json::to_string(&all)?.len() as i64 > MAX_OPENED_BYTES && all.len() > 1 {
+            all.pop();
+        }
         self.set(OPENED_KEY, &all)
     }
 

@@ -463,6 +463,56 @@ fn clearing_statistics_zeroes_the_listen_counts_and_keeps_the_play_times() {
 }
 
 #[test]
+fn clearing_the_history_removes_the_played_sources_and_nothing_else() {
+    let s = Store::open_in_memory().unwrap();
+    let list = s.create_playlist("Kalan", None).unwrap();
+    s.set_pinned(PinKind::Album, "al", true).unwrap();
+    s.touch_played_source("artist", "UC1", "Sanatçı", "", "http://art")
+        .unwrap();
+    s.count_source_play("artist", "UC1").unwrap();
+    assert_eq!(s.source_stats().unwrap().len(), 1);
+    s.clear_history().unwrap();
+    assert!(s.played_sources().unwrap().is_empty());
+    assert!(s.source_stats().unwrap().is_empty());
+    assert_eq!(s.playlists().unwrap()[0].id, list);
+    assert_eq!(s.pinned().unwrap().len(), 1);
+}
+
+#[test]
+fn a_new_count_waits_until_it_is_adopted() {
+    let s = Store::open_in_memory().unwrap();
+    s.touch_played_source("album", "a", "Albüm", "", "")
+        .unwrap();
+    let key = ("album".to_string(), "a".to_string());
+    assert_eq!(s.source_stats().unwrap()[&key].0, 0);
+    s.count_source_play("album", "a").unwrap();
+    let pending = s.pending_source_stats().unwrap().expect("değişti");
+    assert_eq!(s.source_stats().unwrap()[&key].0, 0);
+    s.adopt_source_stats(pending);
+    assert_eq!(s.source_stats().unwrap()[&key].0, 1);
+    assert!(s.pending_source_stats().unwrap().is_none());
+}
+
+#[test]
+fn an_oversized_source_is_not_kept_and_counts_saturate() {
+    let s = Store::open_in_memory().unwrap();
+    s.touch_played_source("album", &"k".repeat(257), "Ad", "", "")
+        .unwrap();
+    assert!(s.played_sources().unwrap().is_empty());
+    s.touch_played_source("album", "a", &"t".repeat(1025), "alt", &"u".repeat(4097))
+        .unwrap();
+    let row = &s.played_sources().unwrap()[0];
+    assert_eq!(
+        (
+            row.title.as_str(),
+            row.subtitle.as_str(),
+            row.art_url.as_str()
+        ),
+        ("", "alt", "")
+    );
+}
+
+#[test]
 fn pruning_keeps_the_most_listened_sources() {
     let t = Arc::new(AtomicI64::new(100));
     let clock = t.clone();
@@ -559,4 +609,22 @@ fn undoing_a_list_edit_keeps_the_shared_account_row_ids() {
         v.iter().map(|e| e.entry_uid.clone()).collect::<Vec<_>>()
     };
     assert_eq!(uids(&after), uids(&before));
+}
+
+#[test]
+fn opened_searches_full_of_escapes_stay_readable() {
+    let s = Store::open_in_memory().unwrap();
+    for i in 0..8 {
+        s.add_opened_search(flowy_store::OpenedSearch {
+            kind: "album".into(),
+            id: format!("id{i}"),
+            title: "\u{1}".repeat(1024),
+            subtitle: "\u{1}".repeat(1024),
+            art_url: "\u{1}".repeat(4096),
+        })
+        .unwrap();
+    }
+    let all = s.opened_searches();
+    assert!(!all.is_empty());
+    assert_eq!(all[0].id, "id7");
 }
