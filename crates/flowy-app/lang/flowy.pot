@@ -6741,6 +6741,10 @@ msgstr ""
 msgid "Sıradaki şarkı olarak eklendi"
 msgstr ""
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sıradaki şarkı vuruşa denk başlar; gerekirse geçişte en çok %4 hızlanır ya da yavaşlar, tonu değişmez. Temposu net ölçülebilen önbellekteki ve indirilmiş şarkılarda çalışır; diğerlerinde normal geçiş yapılır."
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sıradaki şarkıları önceden getir"
 msgstr ""
@@ -7257,6 +7261,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/appearance.slint crates/flowy-app/src/prefs.rs
 msgid "Vurgu rengi"
+msgstr ""
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Vuruşa uyumlu geçiş"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs

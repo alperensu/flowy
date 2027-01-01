@@ -6762,6 +6762,10 @@ msgstr "Играть следующим"
 msgid "Sıradaki şarkı olarak eklendi"
 msgstr "Добавлено следующим в очередь"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sıradaki şarkı vuruşa denk başlar; gerekirse geçişte en çok %4 hızlanır ya da yavaşlar, tonu değişmez. Temposu net ölçülebilen önbellekteki ve indirilmiş şarkılarda çalışır; diğerlerinde normal geçiş yapılır."
+msgstr "Следующий трек вступает в долю; при необходимости на время перехода он ускоряется или замедляется не более чем на 4 %, высота тона не меняется. Работает для кэшированных и скачанных треков с чётко измеримым темпом; для остальных используется обычный переход."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sıradaki şarkıları önceden getir"
 msgstr "Заранее загружать следующие треки"
@@ -7282,6 +7286,10 @@ msgstr "ID видео скопирован"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/appearance.slint crates/flowy-app/src/prefs.rs
 msgid "Vurgu rengi"
 msgstr "Цвет акцента"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Vuruşa uyumlu geçiş"
+msgstr "Переход в такт"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Wi-Fi'da kalite"

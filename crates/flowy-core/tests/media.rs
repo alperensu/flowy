@@ -1798,3 +1798,40 @@ fn track_details_report_cache_and_stream_facts_without_the_network() {
     let other = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(other.stream.is_none() && other.cache.is_none());
 }
+
+#[test]
+fn beats_are_measured_from_the_cached_file_only_while_wanted() {
+    let r = rig();
+    r.play(&["a"]);
+    r.streams("a");
+    let body = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../flowy-audio/tests/fixtures/tone_44k.m4a"),
+    )
+    .unwrap();
+    let e = r
+        .media
+        .audio_cache()
+        .entry(&CacheKey::new("fake", "a", "140"));
+    e.init_total(body.len() as u64).unwrap();
+    for (idx, c) in body.chunks(CHUNK as usize).enumerate() {
+        e.write_chunk(idx as u64, c).unwrap();
+    }
+    // Off, without a crossfade, and asked to be quiet: nothing is measured.
+    r.handle.send(AppCommand::SetBeatMatch(true));
+    r.handle.send(AppCommand::SetBeatQuiet(true));
+    r.handle.send(AppCommand::SetCrossfadeMs(4000));
+    r.settle();
+    assert_eq!(r.store.beats_get("fake", "a", 1), None);
+    r.handle.send(AppCommand::SetBeatQuiet(false));
+    let end = Instant::now() + Duration::from_secs(10);
+    while r.store.beats_get("fake", "a", 1).is_none() {
+        assert!(Instant::now() < end, "not measured");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // A steady tone has no pulse, and that is stored too.
+    assert_eq!(
+        r.store.beats_get("fake", "a", 1),
+        Some(flowy_store::StoredBeats::default())
+    );
+}

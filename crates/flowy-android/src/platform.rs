@@ -110,6 +110,14 @@ impl Platform for Plat {
         .unwrap_or(true)
     }
 
+    fn power_saving(&self) -> bool {
+        // An unreadable bridge counts as not saving.
+        self.run(&self.bridge, |env, cls| {
+            env.call_static_method(cls, "powerSaving", "()Z", &[])?.z()
+        })
+        .unwrap_or(false)
+    }
+
     fn set_system_bars(&self, top_light: bool, bottom_light: bool) {
         let _ = self.run(&self.bridge, |env, cls| {
             env.call_static_method(

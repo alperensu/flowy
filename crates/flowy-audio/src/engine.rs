@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 use flowy_plugin_api::{AudioStream, NoRewrite, UrlRewriter};
 
+use crate::beat::BeatGrid;
 use crate::cache::{AudioCache, CacheKey};
 use crate::crossfeed::{Crossfeed, CrossfeedLevel};
 use crate::decoder::{DecodeError, SourceOptions, TrackSource};
@@ -34,6 +35,8 @@ const STALL_WAIT_MAX: Duration = Duration::from_secs(32);
 /// After a loop wrap the re-seek may starve the source briefly without a "Buffering" flicker.
 const LOOP_REWRAP_QUIET: Duration = Duration::from_millis(1_500);
 const MIN_LOOP_MS: u64 = 500;
+/// A beat-matched song is back at its own speed this long after it took over.
+const BEAT_RAMP_SECS: f64 = 8.0;
 /// A source at the loop's end is wrapped only within this window past B: a seek beyond it
 /// leaves the loop dormant instead of snapping the listener back.
 const LOOP_WRAP_WINDOW_MS: u64 = 50;
@@ -151,6 +154,15 @@ pub enum PlayerCommand {
     /// Smart transitions: no crossfade between consecutive tracks of one album (see
     /// `PreloadHint`) and a crossfade that starts where the outgoing track's own fade-out starts.
     SetSmartTransitions(bool),
+    /// Beat-matched transitions (a mode of the crossfade): same-album tracks then hand over
+    /// gaplessly, and a transition with a [`PlayerCommand::SetBeatCue`] starts on a beat.
+    SetBeatMatch(bool),
+    /// The pulse at the end of the current song (`out`) and at the start of preload `id`
+    /// (`inc`); `None` takes it back.
+    SetBeatCue {
+        id: u64,
+        cue: Option<(BeatGrid, BeatGrid)>,
+    },
     /// Tells the engine whether preload `id` follows the current track on the same album.
     PreloadHint {
         id: u64,
@@ -491,6 +503,13 @@ struct Engine {
     /// `(preload id, start, end)` from the last `SetNextTrim`.
     next_trim: (u64, u64, Option<u64>),
     smart: bool,
+    beat_on: bool,
+    /// Preload id and the grids of both songs, from the core.
+    beat_cue: Option<(u64, BeatGrid, BeatGrid)>,
+    /// The preload id whose beat plan is in force in the mixer (0: none).
+    beat_planned: u64,
+    /// The song that took over returning to its own speed: where it started and when.
+    beat_ramp: Option<(f64, u64)>,
     /// A loop wrap re-seeks the decoder; a short starve right after it is not "Buffering".
     loop_wrap_at: Option<Instant>,
     /// `(preload id, same album)` from the last `PreloadHint`.
@@ -599,6 +618,10 @@ impl Engine {
             trim_end_ms: None,
             next_trim: (0, 0, None),
             smart: false,
+            beat_on: false,
+            beat_cue: None,
+            beat_planned: 0,
+            beat_ramp: None,
             loop_wrap_at: None,
             hint: (0, false),
             spectrum: SpectrumShared::new(),
@@ -1198,6 +1221,10 @@ impl Engine {
                 self.apply_lookahead();
             }
             PlayerCommand::PreloadHint { id, same_album } => self.hint = (id, same_album),
+            PlayerCommand::SetBeatMatch(on) => self.beat_on = on,
+            PlayerCommand::SetBeatCue { id, cue } => {
+                self.beat_cue = cue.map(|(out, inc)| (id, out, inc));
+            }
             PlayerCommand::SetSpectrum(on) => self.spectrum.set_enabled(on),
             PlayerCommand::SetSkipSilence(on) => {
                 self.skip_silence = on;
@@ -1563,8 +1590,77 @@ impl Engine {
         ))
     }
 
+    /// The beat-matched length and incoming speed of the coming hand-over, if everything
+    /// allows it: the user's own speed, pitch, loop and silence skipping win over it.
+    fn wanted_beat(&self, rate: u32) -> Option<(u64, f64)> {
+        let (id, out, inc) = self.beat_cue?;
+        let plain = |t: Tune| t.is_identity();
+        if !self.beat_on
+            || id != self.next_id
+            || id == 0
+            || self.crossfade_ms == 0
+            || self.skip_silence
+            || self.loop_ab.is_some()
+            || self.hint == (id, true)
+            || !plain(self.tune)
+            || !plain(self.wanted_next_tune())
+        {
+            return None;
+        }
+        let end_ms = self.mixer.current()?.source().end_ms()?;
+        let start_ms = self.next_trim_of(id).0;
+        let t =
+            crate::beat::plan_transition(out, end_ms, inc, start_ms, u64::from(self.crossfade_ms))?;
+        Some((t.fade_ms * u64::from(rate) / 1000, t.speed))
+    }
+
+    /// Puts the plan into the mixer and the incoming source, or takes it back.
+    fn plan_beat(&mut self, rate: u32) {
+        if self.mixer.is_fading() {
+            return;
+        }
+        let wanted = self.wanted_beat(rate);
+        if wanted.is_none() && self.beat_planned == 0 {
+            return;
+        }
+        self.beat_planned = wanted.map_or(0, |_| self.next_id);
+        self.mixer.set_beat_fade(wanted.map(|w| w.0));
+        if let Some(next) = self.mixer.next_mut() {
+            next.set_exact_speed(wanted.map_or(1.0, |w| w.1));
+        }
+    }
+
+    /// Steps the current song's speed back to 1.0 over [`BEAT_RAMP_SECS`].
+    fn ramp_beat_speed(&mut self, rate: u32) {
+        let Some((from, since)) = self.beat_ramp else {
+            return;
+        };
+        // A reopened device counts from zero again.
+        let since = since.min(self.produced);
+        self.beat_ramp = Some((from, since));
+        let t = (self.produced - since) as f64 / (f64::from(rate) * BEAT_RAMP_SECS);
+        match self.mixer.current_mut() {
+            // A speed the user set meanwhile has cleared it: nothing left to do.
+            Some(cur) if cur.exact_speed().is_some() => {
+                cur.set_exact_speed(if t >= 1.0 {
+                    1.0
+                } else {
+                    from + (1.0 - from) * t
+                });
+                if t >= 1.0 {
+                    self.beat_ramp = None;
+                }
+            }
+            _ => self.beat_ramp = None,
+        }
+    }
+
     /// Mixes into the ring buffer; returns frames written.
     fn produce(&mut self) -> usize {
+        if let Some(rate) = self.out.as_ref().map(|o| o.rate) {
+            self.plan_beat(rate);
+            self.ramp_beat_speed(rate);
+        }
         let Some(out) = self.out.as_mut() else {
             return 0;
         };
@@ -1577,8 +1673,9 @@ impl Engine {
         if self.mixer.current().is_none() && !self.mixer.has_next() {
             return 0;
         }
-        self.mixer
-            .set_next_gapless(self.smart && self.next_id != 0 && self.hint == (self.next_id, true));
+        self.mixer.set_next_gapless(
+            (self.smart || self.beat_on) && self.next_id != 0 && self.hint == (self.next_id, true),
+        );
 
         // A-B loop: stop reading exactly at B, then jump the decoder back to A. Audio already
         // queued (also inside the stretcher) keeps playing, so the loop has no gap (when the
@@ -1617,6 +1714,13 @@ impl Engine {
         let outgoing_speed = self.mixer.current().map_or(1.0, Tuned::speed);
         self.buf.resize(want * ch, 0.0);
         let mut res = self.mixer.mix(&mut self.buf);
+        if self.mixer.take_beat_missed() {
+            if let Some(next) = self.mixer.next_mut() {
+                next.set_exact_speed(1.0);
+            }
+            self.beat_planned = 0;
+            self.beat_cue = None;
+        }
         // Short only because the loop end was reached: the next round jumps back to A.
         res.starved &= !self.mixer.current().is_some_and(|c| c.at_limit());
         if self.mixer.take_crossfade_started() && self.next_id != 0 {
@@ -1659,7 +1763,11 @@ impl Engine {
             self.trim_end_ms = end.filter(|_| of == took_over);
             if let Some(cur) = self.mixer.current() {
                 self.tune = cur.tune();
+                // A beat-matched song eases back to its own speed from here.
+                self.beat_ramp = cur.exact_speed().map(|speed| (speed, self.produced));
             }
+            self.beat_planned = 0;
+            self.beat_cue = None;
         }
         let written = res.samples / ch;
         let data = &mut self.buf[..res.samples];
@@ -2620,6 +2728,87 @@ mod tests {
                 .position_ms(),
             0
         );
+    }
+
+    #[test]
+    fn a_beat_cue_starts_the_fade_on_the_beat_and_the_speed_eases_back() {
+        let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(3.0)).unwrap();
+        std::fs::write(dir.path().join("two"), tiny_wav(3.0)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.handle(PlayerCommand::SetCrossfadeMs(1_000));
+        e.handle(PlayerCommand::Load {
+            stream: local("one"),
+            start_ms: 0,
+            autoplay: true,
+            id: 9,
+        });
+        wait_loaded(&mut e);
+        e.handle(PlayerCommand::Preload {
+            stream: local("two"),
+            id: 1,
+        });
+        let grid = |period_ms, anchor_ms| BeatGrid {
+            period_ms,
+            anchor_ms,
+        };
+        e.handle(PlayerCommand::SetBeatCue {
+            id: 1,
+            cue: Some((grid(500.0, 0.0), grid(510.0, 100.0))),
+        });
+        // Off: the cue changes nothing.
+        assert_eq!(e.wanted_beat(48_000), None);
+        e.handle(PlayerCommand::SetBeatMatch(true));
+        let (frames, speed) = e.wanted_beat(48_000).expect("planned");
+        assert!((speed - 1.02).abs() < 1e-9);
+        assert!((frames as i64 - 52_706).abs() < 100, "{frames}");
+        // The user's speed and silence skipping win.
+        e.skip_silence = true;
+        assert_eq!(e.wanted_beat(48_000), None);
+        e.skip_silence = false;
+        e.tune.speed = 1.25;
+        assert_eq!(e.wanted_beat(48_000), None);
+        e.tune.speed = 1.0;
+
+        let (token, reader) = e
+            .prime_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a local file is primed at once");
+        let prime = e.primes[0].as_mut().expect("priming");
+        assert_eq!(prime.token, token);
+        prime.ready = true;
+        prime.reader = reader;
+        let read = e.mixer.current().unwrap().source().position_ms();
+        e.prepare_next();
+        wait_loaded(&mut e);
+        e.plan_beat(48_000);
+        assert_eq!(e.mixer.next_mut().expect("next").exact_speed(), Some(speed));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !e.mixer.next_mut().expect("next").primed() {
+            e.mixer.next_mut().expect("next").pump();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (_, fade_at) = mix_one(&mut e);
+        let at_ms = read + fade_at.expect("crossfaded") / 48;
+        assert!(at_ms.abs_diff(1_902) <= 5, "{at_ms}");
+
+        // The song that took over eases back to its own speed.
+        e.beat_ramp = Some((speed, 0));
+        e.produced = 4 * 48_000;
+        e.ramp_beat_speed(48_000);
+        let half = e.mixer.current().unwrap().exact_speed().unwrap();
+        assert!((half - 1.01).abs() < 1e-9, "{half}");
+        e.produced = 8 * 48_000;
+        e.ramp_beat_speed(48_000);
+        assert_eq!(e.mixer.current().unwrap().exact_speed(), None);
+        assert_eq!(e.beat_ramp, None);
     }
 
     /// Mixes until the current song has ended; returns the frames it took and whether a

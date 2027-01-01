@@ -51,6 +51,10 @@ pub trait Platform: Send + Sync {
     fn animators_enabled(&self) -> bool {
         true
     }
+    /// Is Android's battery saver on.
+    fn power_saving(&self) -> bool {
+        false
+    }
     /// Durum ve gezinme çubuğu simgeleri: `true` ise arkaları açık, simgeler koyu çizilir.
     fn set_system_bars(&self, top_light: bool, bottom_light: bool) {
         let _ = (top_light, bottom_light);

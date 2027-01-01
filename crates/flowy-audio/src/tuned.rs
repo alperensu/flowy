@@ -28,6 +28,8 @@ pub struct Tuned<S> {
     ch: usize,
     rate: u32,
     tune: Tune,
+    /// A speed off the 0.05 grid while beats are matched; `tune` keeps the user's values.
+    exact: Option<f64>,
     st: Option<Box<Stretching>>,
     /// A-B döngüsünde B'ye kadar kaynaktan okunabilecek kare (yalnız uzatma sırasında).
     limit: Option<usize>,
@@ -65,6 +67,7 @@ impl<S: FrameSource> Tuned<S> {
             ch: channels.max(1),
             rate,
             tune: Tune::default(),
+            exact: None,
             st: None,
             limit: None,
         };
@@ -93,18 +96,45 @@ impl<S: FrameSource> Tuned<S> {
     /// Bir çıkış karesine düşen kaynak karesi.
     pub fn speed(&self) -> f64 {
         if self.st.is_some() {
-            f64::from(self.tune.speed)
+            self.exact.unwrap_or(f64::from(self.tune.speed))
         } else {
             1.0
+        }
+    }
+
+    /// The off-grid speed in force, if any.
+    pub fn exact_speed(&self) -> Option<f64> {
+        self.exact
+    }
+
+    /// Plays at `speed` (pitch kept) without touching the user's values; 1.0 ends it. Only
+    /// meaningful while the user's own speed is 1.0.
+    pub fn set_exact_speed(&mut self, speed: f64) {
+        self.exact = (speed != 1.0).then_some(speed);
+        if self.exact.is_some() && self.st.is_none() {
+            self.st = Some(Stretching::new(self.rate, self.ch, self.tune));
+        }
+        if let Some(st) = &mut self.st {
+            st.stretch.set_exact_speed(speed);
         }
     }
 
     /// Hız normale dönse de uzatıcı sonraki [`Tuned::reset`]'e kadar kalır: akışın ortasında
     /// çıkarmak sesi keser.
     pub fn set_tune(&mut self, tune: Tune) {
-        self.tune = tune.sanitized();
+        let tune = tune.sanitized();
+        // A speed the user changes wins over beat matching; the same speed leaves it alone.
+        if tune.speed != self.tune.speed {
+            self.exact = None;
+        }
+        self.tune = tune;
         match &mut self.st {
-            Some(st) => st.stretch.set_tune(self.tune),
+            Some(st) => {
+                st.stretch.set_tune(self.tune);
+                if let Some(speed) = self.exact {
+                    st.stretch.set_exact_speed(speed);
+                }
+            }
             None if !self.tune.is_identity() => {
                 self.st = Some(Stretching::new(self.rate, self.ch, self.tune));
             }
@@ -115,7 +145,7 @@ impl<S: FrameSource> Tuned<S> {
     /// Kaynağın konumu değişti: eski yerin sesi atılır.
     pub fn reset(&mut self) {
         self.limit = None;
-        if self.tune.is_identity() {
+        if self.tune.is_identity() && self.exact.is_none() {
             self.st = None;
         } else if let Some(st) = &mut self.st {
             st.reset();
@@ -128,6 +158,9 @@ impl<S: FrameSource> Tuned<S> {
         self.st = None;
         self.limit = None;
         self.set_tune(self.tune);
+        if let Some(speed) = self.exact {
+            self.set_exact_speed(speed);
+        }
     }
 
     /// Uzatma sırasında kaynaktan en çok bu kadar kare okunur (döngü B'yi geçmez).
@@ -146,10 +179,10 @@ impl<S: FrameSource> Tuned<S> {
             let ready = (st.ready_samples() / self.ch) as f64;
             let inside = match st.tail {
                 // Kuyrukta uzatıcıya dolgu da girildi; kalan ses çıkacak kare kadardır.
-                Some(left) => left as f64 * f64::from(self.tune.speed),
+                Some(left) => left as f64 * self.speed(),
                 None => st.stretch.lag_source_frames(),
             };
-            inside + ready * f64::from(self.tune.speed)
+            inside + ready * self.speed()
         })
     }
 
@@ -172,6 +205,7 @@ impl<S: FrameSource> Tuned<S> {
     /// Hazır çıkışı doldurur; karıştırıcıdan önce çağrılır. Uzatma yoksa bir şey yapmaz.
     pub fn pump(&mut self) {
         let ch = self.ch;
+        let speed = self.speed();
         let Some(st) = &mut self.st else { return };
         if st.at > 0 {
             st.ready.copy_within(st.at.., 0);
@@ -222,7 +256,6 @@ impl<S: FrameSource> Tuned<S> {
             if !self.src.finished() {
                 return;
             }
-            let speed = f64::from(self.tune.speed);
             st.tail = Some((st.stretch.lag_source_frames() / speed).round() as usize);
         }
     }
@@ -351,6 +384,49 @@ mod tests {
             speed: v,
             ..Tune::default()
         }
+    }
+
+    #[test]
+    fn an_exact_speed_is_not_snapped_and_gives_way_to_the_users_speed() {
+        let mut t = Tuned::new(Tone::new(440.0, 96_000), RATE, 1, Tune::default());
+        t.set_exact_speed(0.97);
+        assert_eq!(t.speed(), 0.97);
+        // The same user values again (the core resends them) leave it alone.
+        t.set_tune(Tune::default());
+        assert_eq!(t.speed(), 0.97);
+        let out = drain(&mut t, 480);
+        let want = 96_000.0 / 0.97;
+        assert!((out.len() as f64 - want).abs() < 1_500.0, "{}", out.len());
+        t.set_exact_speed(0.98);
+        t.set_tune(speed(1.25));
+        assert_eq!((t.exact_speed(), t.speed()), (None, 1.25));
+    }
+
+    /// Frames of the outgoing song left when the crossfade starts, and whether the beat
+    /// moment was reported missed.
+    fn fade_start(left: usize, beat: u64) -> (u64, bool) {
+        let mut m: Mixer<Tone> = Mixer::new(RATE, 1);
+        m.set_crossfade_ms(1_000);
+        m.set_current(Some(Tone::new(440.0, left)));
+        m.set_next(Some(Tone::new(440.0, 96_000)));
+        m.set_beat_fade(Some(beat));
+        let mut buf = vec![0.0; 480];
+        let mut missed = false;
+        loop {
+            m.mix(&mut buf);
+            missed |= m.take_beat_missed();
+            if m.take_crossfade_started() {
+                let mixed = m.fade_elapsed_frames().unwrap_or(0);
+                let now = m.current().and_then(|c| c.remaining_frames()).unwrap();
+                return (now + mixed, missed);
+            }
+        }
+    }
+
+    #[test]
+    fn the_beat_length_replaces_the_set_one_unless_its_moment_has_passed() {
+        assert_eq!(fade_start(192_000, 52_000), (52_000, false));
+        assert_eq!(fade_start(30_000, 52_000), (30_000, true));
     }
 
     fn drain(t: &mut Tuned<Tone>, block: usize) -> Vec<f32> {

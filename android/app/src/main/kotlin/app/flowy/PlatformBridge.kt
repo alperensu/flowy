@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.os.PersistableBundle
+import android.os.PowerManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowInsetsController
@@ -43,6 +44,11 @@ object PlatformBridge {
     /** "Animasyonları kaldır" (erişilebilirlik / geliştirici ölçeği 0) açık değilse `true`. */
     @JvmStatic
     fun animatorsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
+
+    /** Android pil tasarrufu açık mı (arka plan ölçümü bekler). */
+    @JvmStatic
+    fun powerSaving(): Boolean =
+        (ctx()?.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
 
     /**
      * Metni panoya yazar. `sensitive` ise (eşleşme kodu, MCP anahtarı gibi gizli metin) Android 13+

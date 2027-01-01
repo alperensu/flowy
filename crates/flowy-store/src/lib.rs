@@ -4,6 +4,7 @@ mod alternatives;
 mod audio_cache;
 mod auto_download;
 mod auto_lists;
+mod beats;
 mod cache;
 mod chords;
 mod downloads;
@@ -50,6 +51,7 @@ pub use audio_cache::{
 };
 pub use auto_download::*;
 pub use auto_lists::{Excluded, ListenBatch, ListenNote, SNOOZE_SECS, SongHistory, StoredList};
+pub use beats::StoredBeats;
 pub use downloads::{
     Claimed, CollectionKind, CollectionSync, DownloadCollection, DownloadRow, DownloadState,
     LOCAL_COLLECTION_PREFIX,

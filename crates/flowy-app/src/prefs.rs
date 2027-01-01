@@ -675,6 +675,12 @@ pub const ENTRIES: &[SettingEntry] = &[
         "yumuşak geçiş şarkı arası",
     ),
     e(
+        "beat-match",
+        2,
+        "Vuruşa uyumlu geçiş",
+        "geçiş crossfade vuruş tempo bpm dj uyum",
+    ),
+    e(
         "normalize",
         2,
         "Ses düzeyini eşitle",

@@ -399,6 +399,7 @@ pub struct AudioView {
     pub preset_names: Vec<String>,
     pub crossfeed: i32,
     pub smart_transitions: bool,
+    pub beat_match: bool,
     pub speed: f32,
     pub pitch: f32,
     pub preserve_pitch: bool,
@@ -430,6 +431,7 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
         preset_names: preset_names_with(&s.eq_user_presets),
         crossfeed: s.crossfeed.index() as i32,
         smart_transitions: s.smart_transitions,
+        beat_match: s.beat_match,
         speed: s.tune.speed,
         pitch: s.tune.pitch_semitones,
         preserve_pitch: s.tune.preserve_pitch,
@@ -571,6 +573,7 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_eq_per_device(v.eq_per_device);
     st.set_crossfeed(v.crossfeed);
     st.set_smart_transitions(v.smart_transitions);
+    st.set_beat_match(v.beat_match);
     st.set_speed(v.speed);
     st.set_speed_text(format_speed(v.speed).into());
     st.set_pitch(v.pitch);
@@ -743,6 +746,11 @@ pub fn install(ui: &AppWindow) {
     });
     st.on_set_smart_transitions(|on| {
         with_shell(|sh| sh.send(AppCommand::SetSmartTransitions(on)));
+    });
+    st.on_set_beat_match(|on| {
+        // Before the setting: nothing is measured where it should stay quiet.
+        crate::pages::controller::with_pages(|p| p.sync_beat_quiet(on));
+        with_shell(|sh| sh.send(AppCommand::SetBeatMatch(on)));
     });
     st.on_set_speed(|v| with_shell(|sh| sh.send(AppCommand::SetSpeed(v))));
     st.on_set_pitch(|v| with_shell(|sh| sh.send(AppCommand::SetPitch(v))));

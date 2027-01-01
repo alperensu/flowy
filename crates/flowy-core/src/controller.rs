@@ -218,6 +218,11 @@ impl ControllerHandle {
 }
 
 enum Internal {
+    /// A beat measurement ended (its `cancel` flag says whether it still counts).
+    BeatsDone {
+        key: String,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    },
     Resolved {
         epoch: u64,
         /// `private_epoch` when the request started (a private session that ended meanwhile
@@ -383,6 +388,18 @@ pub struct Controller {
     from_start: bool,
     /// The trimmed start that play was given.
     applied_start: u64,
+    /// The set crossfade length (beat matching is a mode of it).
+    crossfade_ms: u32,
+    /// No beat measurement now (`AppCommand::SetBeatQuiet`).
+    beat_quiet: bool,
+    /// The running beat measurement: track key and cancel flag.
+    beat_job: Option<(String, Arc<std::sync::atomic::AtomicBool>)>,
+    /// Current and next track the measurements were last looked at for.
+    beat_seen: Option<(Option<String>, Option<String>)>,
+    /// Tracks whose file could not be measured in this run.
+    beat_failed: HashSet<String>,
+    /// Preload id the engine holds a beat cue for.
+    beat_cued: u64,
     /// Real durations heard for trimmed songs (metadata may be missing or wrong).
     trim_lengths: HashMap<String, u64>,
     /// The trim and whether it applies, as last told to the UI.
@@ -859,6 +876,12 @@ impl Controller {
             from_start: false,
             applied_start: 0,
             trim_lengths: HashMap::new(),
+            crossfade_ms: 0,
+            beat_quiet: false,
+            beat_job: None,
+            beat_seen: None,
+            beat_failed: HashSet::new(),
+            beat_cued: 0,
             trim_shown: std::cell::Cell::new((None, true)),
             engine_tuned: false,
             next_tuned: 0,
@@ -1033,7 +1056,9 @@ impl Wiring {
             core.sync_listen();
             core.sync_sleep();
             core.sync_fill();
+            core.sync_beats();
         }
+        core.cancel_beat_job();
         core.peaks_urgent = false;
         core.sync_fill();
         // Quit (Shutdown or every handle dropped): save pending settings, flush the listen.
@@ -1145,6 +1170,151 @@ impl Controller {
             events: self.events.clone(),
             cancel,
         });
+    }
+
+    fn cancel_beat_job(&mut self) {
+        if let Some((_, cancel)) = self.beat_job.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    /// Keeps the beat grids of the playing and the next song measured, one file at a time,
+    /// while beat matching is on with a crossfade and nothing asks for quiet. Runs after
+    /// every event; the store is only asked when one of the two songs changes.
+    fn sync_beats(&mut self) {
+        if !self.ax.beat_match || self.crossfade_ms == 0 || self.beat_quiet || self.shared_tune() {
+            self.cancel_beat_job();
+            self.beat_seen = None;
+            return;
+        }
+        let next = self.queue.peek_next();
+        let seen = (
+            self.queue.current().map(track_key),
+            next.as_ref().map(track_key),
+        );
+        if self.beat_seen.as_ref() == Some(&seen) {
+            return;
+        }
+        if let Some((key, _)) = &self.beat_job
+            && seen.0.as_ref() != Some(key)
+            && seen.1.as_ref() != Some(key)
+        {
+            self.cancel_beat_job();
+        }
+        if self.beat_job.is_none() {
+            for track in self.queue.current().cloned().into_iter().chain(next) {
+                if self.start_beat_job(&track) {
+                    break;
+                }
+            }
+        }
+        self.beat_seen = Some(seen);
+    }
+
+    /// Measures `track` from its complete cached file, unless that is done or impossible.
+    fn start_beat_job(&mut self, track: &Track) -> bool {
+        let key = track_key(track);
+        if self.beat_failed.contains(&key)
+            || crate::beats::stored(&self.store, &track.provider, &track.id).is_some()
+        {
+            return false;
+        }
+        let Some(path) = self
+            .media
+            .as_ref()
+            .and_then(|m| m.lookup(track).map(|hit| m.complete_file(&hit.key)))
+        else {
+            return false;
+        };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.beat_job = Some((key.clone(), cancel.clone()));
+        let tx = self.internal_tx.clone();
+        let done_cancel = cancel.clone();
+        crate::beats::spawn(crate::beats::Job {
+            provider: track.provider.clone(),
+            track_id: track.id.clone(),
+            path,
+            store: self.store.clone(),
+            cancel,
+            done: Box::new(move || {
+                let _ = tx.send(Internal::BeatsDone {
+                    key,
+                    cancel: done_cancel,
+                });
+            }),
+        });
+        true
+    }
+
+    fn on_beats_done(&mut self, key: String) {
+        if self.beat_job.as_ref().is_none_or(|(k, _)| *k != key) {
+            return;
+        }
+        self.beat_job = None;
+        // The other song's turn; a file that gave no row is not tried again.
+        self.beat_seen = None;
+        let measured = self
+            .queue
+            .current()
+            .cloned()
+            .into_iter()
+            .chain(self.queue.peek_next())
+            .find(|t| track_key(t) == key)
+            .is_none_or(|t| crate::beats::stored(&self.store, &t.provider, &t.id).is_some());
+        if !measured {
+            self.beat_failed.insert(key);
+        }
+        self.refresh_beat_cue();
+    }
+
+    fn forget_beats(&mut self, track: &Track) {
+        self.store.beats_forget(&track.provider, &track.id);
+        self.beat_failed.remove(&track_key(track));
+        self.beat_seen = None;
+    }
+
+    /// The grids a beat-matched hand-over from the current song into `next` would use; `None`
+    /// keeps the normal transition.
+    fn beat_cue(&self, next: &Track) -> Option<(flowy_audio::BeatGrid, flowy_audio::BeatGrid)> {
+        /// The pulse is checked at the ends of the file: a trim further in than this is not.
+        const SLACK_MS: u64 = 5_000;
+        if !self.ax.beat_match || self.shared_tune() {
+            return None;
+        }
+        let current = self.queue.current()?;
+        if same_album(current, next) {
+            return None;
+        }
+        if let Some(end) = self.current_trim().and_then(|t| t.end_ms)
+            && self.duration_ms.is_none_or(|d| end + SLACK_MS < d)
+        {
+            return None;
+        }
+        if self
+            .song_trim_for(next)
+            .is_some_and(|t| t.start_ms > SLACK_MS)
+        {
+            return None;
+        }
+        let out = crate::beats::stored(&self.store, &current.provider, &current.id)?.tail?;
+        let inc = crate::beats::stored(&self.store, &next.provider, &next.id)?.head?;
+        Some((out, inc))
+    }
+
+    fn send_beat_cue(&mut self, id: u64, next: &Track) {
+        let cue = self.beat_cue(next);
+        if cue.is_some() || self.beat_cued == id {
+            self.beat_cued = if cue.is_some() { id } else { 0 };
+            self.sink.send(PlayerCommand::SetBeatCue { id, cue });
+        }
+    }
+
+    fn refresh_beat_cue(&mut self) {
+        if let Some(id) = self.engine_next()
+            && let Some(track) = self.preload_track(id).cloned()
+        {
+            self.send_beat_cue(id, &track);
+        }
     }
 
     /// Remembers what the engine reads through the cache, so `sync_fill` continues the very
@@ -1658,7 +1828,18 @@ impl Controller {
             AppCommand::RejectCurrentRecommendation { revision, track } => {
                 self.reject_current_recommendation(revision, track);
             }
-            AppCommand::SetCrossfadeMs(ms) => self.sink.send(PlayerCommand::SetCrossfadeMs(ms)),
+            AppCommand::SetCrossfadeMs(ms) => {
+                self.crossfade_ms = ms;
+                self.sink.send(PlayerCommand::SetCrossfadeMs(ms));
+            }
+            AppCommand::SetBeatMatch(on) => {
+                self.ax.beat_match = on;
+                self.sink.send(PlayerCommand::SetBeatMatch(on));
+                self.persist_setting(flowy_store::keys::AUDIO_BEAT_MATCH, &on);
+                self.refresh_beat_cue();
+                self.emit_audio_settings();
+            }
+            AppCommand::SetBeatQuiet(on) => self.beat_quiet = on,
             AppCommand::SetNormalize(on) => self.sink.send(PlayerCommand::SetNormalize(on)),
             AppCommand::StartRadio(seed) if artist_hidden(&seed, &self.hidden_set()) => {
                 self.toast("Bu sanatçı engelli: radyo başlatılmadı");
@@ -2024,6 +2205,8 @@ impl Controller {
                 self.sink.send(PlayerCommand::SetSmartTransitions(
                     self.ax.smart_transitions,
                 ));
+                self.sink
+                    .send(PlayerCommand::SetBeatMatch(self.ax.beat_match));
                 self.sink.send(PlayerCommand::SetEffect(self.ax.effect));
                 self.sink
                     .send(PlayerCommand::SetEqualizer(self.eq.params()));
@@ -3036,6 +3219,10 @@ impl Controller {
             .store
             .get::<bool>(keys::AUDIO_SMART_TRANSITIONS)
             .unwrap_or(false);
+        self.ax.beat_match = self
+            .store
+            .get::<bool>(keys::AUDIO_BEAT_MATCH)
+            .unwrap_or(false);
         self.ax.remember_tune = self
             .store
             .get::<bool>(keys::AUDIO_REMEMBER_TUNE)
@@ -3066,6 +3253,9 @@ impl Controller {
         }
         if self.ax.smart_transitions {
             self.sink.send(PlayerCommand::SetSmartTransitions(true));
+        }
+        if self.ax.beat_match {
+            self.sink.send(PlayerCommand::SetBeatMatch(true));
         }
         if !self.ax.tune.is_identity() {
             self.send_tune();
@@ -3382,6 +3572,7 @@ impl Controller {
         }
         self.emit_audio_settings();
         self.note_trim_length();
+        self.refresh_beat_cue();
     }
 
     fn listen_to_song_trim(&mut self) {
@@ -3427,6 +3618,7 @@ impl Controller {
         self.update_playback_tune();
         self.emit_audio_settings();
         self.note_trim_length();
+        self.refresh_beat_cue();
     }
 
     /// A shared session uses normal speed and pitch. An import preview uses the general values.
@@ -3606,6 +3798,7 @@ impl Controller {
             eq_user_presets: self.ax.presets.0.clone(),
             crossfeed: self.ax.crossfeed,
             smart_transitions: self.ax.smart_transitions,
+            beat_match: self.ax.beat_match,
             tune: self.ax.tune,
             song_tune: self.ax.song.remembered,
             effect: self.ax.effect,
@@ -4507,8 +4700,9 @@ impl Controller {
                 .send(PlayerCommand::PreloadCached { stream, key, id }),
             None => self.sink.send(PlayerCommand::Preload { stream, id }),
         }
-        // Consecutive tracks of one album hand over gaplessly (smart transitions).
-        if self.ax.smart_transitions
+        // Consecutive tracks of one album hand over gaplessly (smart or beat-matched
+        // transitions).
+        if (self.ax.smart_transitions || self.ax.beat_match)
             && let Some(current) = self.queue.current()
             && same_album(current, track)
         {
@@ -4521,6 +4715,7 @@ impl Controller {
         self.preloads.push((id, track.clone()));
         self.send_next_tune(id, track);
         self.send_next_trim(id, track);
+        self.send_beat_cue(id, track);
     }
 
     fn memo_fresh(stream: &AudioStream, at: Instant) -> bool {
@@ -4681,6 +4876,7 @@ impl Controller {
         let key = track_key(&track);
         self.memo.remove(&key);
         self.trim_lengths.remove(&key);
+        self.forget_beats(&track);
         for slot in self.resolved_ahead.iter_mut() {
             if slot.as_ref().is_some_and(|(k, _)| *k == key) {
                 *slot = None;
@@ -5403,6 +5599,7 @@ impl Controller {
                     self.alt_epoch += 1;
                     self.memo.remove(&track_key(&track));
                     self.trim_lengths.remove(&track_key(&track));
+                    self.forget_beats(&track);
                     self.toast("Seçilen kayıt çalınamadı, varsayılana dönüldü");
                     self.load_gen += 1;
                     self.stream_pending();
@@ -6081,6 +6278,7 @@ impl Controller {
                 }
             }
             Internal::CacheComplete { provider, track_id } => {
+                self.beat_seen = None;
                 // The file is complete: now (and only now) its metadata is remembered.
                 if let Some(t) = self
                     .cache_meta
@@ -6102,6 +6300,11 @@ impl Controller {
                     .filter(|t| t.provider == provider && t.id == track_id)
                 {
                     self.compute_peaks(Some(t));
+                }
+            }
+            Internal::BeatsDone { key, cancel } => {
+                if !cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    self.on_beats_done(key);
                 }
             }
             Internal::Segments {

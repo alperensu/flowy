@@ -428,6 +428,8 @@ pub struct PagesCtl {
     art_timer_armed: bool,
     /// Oyun modu: söz satırı vurgusu güncellenmez (konum tutulur, çıkışta uygulanır).
     game_quiet: bool,
+    /// What the core was last told about measuring beats.
+    beat_quiet: std::cell::Cell<bool>,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
     /// Açık ortak hesap listesinin satırlarıyla aynı okumadan gelen giriş kimlikleri.
@@ -1156,6 +1158,7 @@ impl PagesCtl {
             art_batch: Vec::new(),
             art_timer_armed: false,
             game_quiet: false,
+            beat_quiet: std::cell::Cell::new(false),
             lists: HashMap::new(),
             account_rows: None,
             add: Default::default(),
@@ -1318,8 +1321,28 @@ impl PagesCtl {
         }
     }
 
+    /// With beat matching `on`, nothing is measured in game mode, with the power-saving
+    /// preset or while the system saves battery. The core is told only when that changes.
+    pub(crate) fn sync_beat_quiet(&self, on: bool) {
+        let quiet = on
+            && (crate::game::engaged()
+                || self.chords_battery_saver()
+                || crate::power::battery_saver());
+        if self.beat_quiet.replace(quiet) != quiet {
+            self.send_quiet(AppCommand::SetBeatQuiet(quiet));
+        }
+    }
+
+    /// The same, for the setting as it stands.
+    pub(crate) fn refresh_beat_quiet(&self) {
+        if let Some(ui) = self.ui() {
+            self.sync_beat_quiet(ui.global::<crate::AudioState>().get_beat_match());
+        }
+    }
+
     /// Ön yüklemeyi etkin değerle (oyunda en çok "yalnız adres") yeniden gönderir.
     pub fn game_preload(&self) {
+        self.refresh_beat_quiet();
         let Some(ui) = self.ui() else { return };
         self.send_quiet(AppCommand::SetPreload(
             perf_from_ui(&ui).effective_preload_mode(crate::game::engaged()),
@@ -7722,6 +7745,7 @@ impl PagesCtl {
         if self.batch.borrow().is_some() {
             return;
         }
+        self.refresh_beat_quiet();
         let perf = perf_from_ui(ui);
         let light = ui.global::<Settings>().get_light_mode();
         ui.global::<SettingsState>()
