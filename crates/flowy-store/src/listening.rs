@@ -564,6 +564,8 @@ pub(crate) fn erase_listens_in(
     tx.execute_batch(
         "DELETE FROM listen_artist_first; DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
     )?;
+    // The listen counts the lists are ordered by are statistics too; the last play time stays.
+    tx.execute("UPDATE played_sources SET plays = 0", [])?;
     if upto.is_some() {
         let mut stmt = tx.prepare(&format!(
             "SELECT provider, artists_json, started_at FROM listen_events WHERE {COUNTED_SQL}"

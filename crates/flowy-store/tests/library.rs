@@ -451,6 +451,18 @@ fn the_order_keeps_its_counts_until_refreshed() {
 }
 
 #[test]
+fn clearing_statistics_zeroes_the_listen_counts_and_keeps_the_play_times() {
+    let s = Store::open_in_memory().unwrap();
+    s.touch_played_source("album", "a", "Albüm", "", "")
+        .unwrap();
+    s.count_source_play("album", "a").unwrap();
+    let at = s.played_sources().unwrap()[0].played_at;
+    s.clear_listen_events().unwrap();
+    let all = s.played_sources().unwrap();
+    assert_eq!((all[0].plays, all[0].played_at), (0, at));
+}
+
+#[test]
 fn pruning_keeps_the_most_listened_sources() {
     let t = Arc::new(AtomicI64::new(100));
     let clock = t.clone();
