@@ -2,7 +2,8 @@ import { LiquidPill } from "../components/liquid.slint";
 import { Theme, Motion, Settings, Animations, Phone } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { NowState, AppState } from "../state.slint";
-import { PillButton } from "../components/buttons.slint";
+import { PillButton, PlayButton, IconButton } from "../components/buttons.slint";
+import { Slider } from "../components/slider.slint";
 import { ActionButton } from "../components/page_parts.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { Chip } from "../components/page_parts.slint";
@@ -573,7 +574,68 @@ export component LyricsPanel inherits Rectangle {
     }
 }
 
+// Tam ekranın çalma düğmeleri (bilgisayar): önceki, oynat, sonraki ve şarkı konumu.
+component FullscreenTransport inherits VerticalLayout {
+    spacing: Theme.sp-8;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.sp-16;
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/skip-back-fill.svg");
+            enabled: AppState.now.has-track;
+            label: @tr("Önceki");
+            tip: self.label;
+            clicked => { AppState.prev(); }
+        }
+        PlayButton {
+            width: 56px;
+            height: 56px;
+            glyph: 22px;
+            playing: AppState.now.playing;
+            enabled: AppState.now.has-track;
+            clicked => { AppState.toggle-play(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: @image-url("../icons/skip-forward-fill.svg");
+            enabled: AppState.now.has-track;
+            label: @tr("Sonraki");
+            tip: self.label;
+            clicked => { AppState.next(); }
+        }
+    }
+    HorizontalLayout {
+        spacing: Theme.sp-8;
+        Text {
+            text: AppState.position-text;
+            font-size: Theme.fs-12;
+            color: Theme.screen-muted;
+            vertical-alignment: center;
+        }
+        Slider {
+            horizontal-stretch: 1;
+            height: 16px;
+            immediate: true;
+            value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
+            enabled: AppState.now.has-track && AppState.now.duration-ms > 0;
+            label: @tr("Şarkı konumu");
+            released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * AppState.now.duration-ms); }
+        }
+        Text {
+            text: AppState.now.has-track ? AppState.now.duration-text : "0:00";
+            font-size: Theme.fs-12;
+            color: Theme.screen-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component FullscreenLyrics inherits Rectangle {
+    // Geniş pencerede kapak ve çalma düğmeleri sözlerin yanında; darda düğmeler altta.
+    property <bool> side: !Phone.active && root.width >= 900px;
+    property <length> side-w: clamp(root.width * 0.3, 280px, 420px);
+    property <length> art-side: max(120px, min(root.side-w, root.height - 260px));
     // Telefon: durum ve gezinme çubuğu boşlukları (masaüstünde 0).
     in property <length> top-inset: 0px;
     in property <length> bottom-inset: 0px;
@@ -637,7 +699,7 @@ export component FullscreenLyrics inherits Rectangle {
                     clicked => { LyricCard.begin(); }
                 }
             }
-            if !Phone.active: Rectangle {
+            if !Phone.active && !root.side: Rectangle {
                 height: title-text.preferred-height;
                 title-text := Text {
                     width: 100%;
@@ -655,12 +717,54 @@ export component FullscreenLyrics inherits Rectangle {
             HorizontalLayout {
                 alignment: center;
                 vertical-stretch: 1;
+                spacing: Theme.sp-32;
+                if root.side: VerticalLayout {
+                    width: root.side-w;
+                    alignment: center;
+                    spacing: Theme.sp-12;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: root.art-side;
+                            height: root.art-side;
+                            border-radius: Theme.r-cover-l;
+                            clip: true;
+                            background: Theme.text.with-alpha(0.051);
+                            Image {
+                                width: 100%;
+                                height: 100%;
+                                source: NowState.has-art ? NowState.art : AppState.cover;
+                                image-fit: ImageFit.cover;
+                            }
+                        }
+                    }
+                    Text {
+                        text: AppState.now.title;
+                        font-size: Theme.fs-20;
+                        font-weight: Theme.w-strong;
+                        color: Theme.screen-text;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: AppState.now.artist;
+                        font-size: Theme.fs-15;
+                        color: Theme.screen-muted;
+                        horizontal-alignment: center;
+                        overflow: elide;
+                    }
+                    FullscreenTransport { }
+                }
                 LyricsPanel {
                     large: true;
                     ust-baslik: Phone.active;
-                    preferred-width: min(1000px, root.width - 2 * Theme.sp-32);
+                    preferred-width: min(1000px, root.width - 2 * Theme.sp-32 - (root.side ? root.side-w + Theme.sp-32 : 0px));
                     max-width: 1000px;
                 }
+            }
+            if !Phone.active && !root.side: HorizontalLayout {
+                alignment: center;
+                FullscreenTransport { width: min(520px, root.width - 2 * Theme.sp-32); }
             }
         }
     }
