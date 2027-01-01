@@ -293,6 +293,25 @@ fn davranis(s: &Sahne) {
     s.sayfa(Page::Home);
     s.otur();
 
+    // Geri düğmesi bir tanedir; dar pencerede büyüteç dokununca sağdaki araçların üstüne açılır.
+    let say = |etiket: &str| {
+        ElementHandle::find_by_accessible_label(&s.ui, etiket)
+            .filter(|e| e.size().width > 1.0)
+            .count()
+    };
+    assert_eq!(say("Geri"), 1);
+    s.boyut(640, 720);
+    s.otur();
+    s.tikla(271.0, 32.0);
+    s.otur();
+    assert!(s.ui.global::<SearchState>().get_ust_odak());
+    s.cek("masa-640-arama", 640, 720);
+    s.tus(&esc);
+    s.ui.global::<SearchState>().set_ust_odak(false);
+    s.sayfa(Page::Home);
+    s.boyut(1280, 800);
+    s.otur();
+
     // Şarkı kırpma: menüden istenince açık gelir, sonraki açılışta kapalı satırdır.
     ses.set_song_trim_start_text("0:12".into());
     ses.set_song_trim_end_text("3:40".into());
