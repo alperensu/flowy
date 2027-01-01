@@ -129,7 +129,7 @@ export component FlowfyBaslik inherits Rectangle {
         if DetailState.automatic-status != "": Text {
             text: DetailState.automatic-status;
             font-size: Flowfy.yazi(14px);
-            color: #ffffffb3;
+            color: Flowfy.soluk(SayfaTonu.orta, 0.70);
             wrap: word-wrap;
         }
         HorizontalLayout {
@@ -164,7 +164,7 @@ export component FlowfyBaslik inherits Rectangle {
             if DetailState.meta != "": Text {
                 text: (root.kendi || DetailState.subtitle != "" ? "• " : "") + DetailState.meta;
                 font-size: Flowfy.yazi(14px);
-                color: #ffffffb3;
+                color: Flowfy.soluk(SayfaTonu.orta, 0.70);
                 overflow: elide;
                 vertical-alignment: center;
             }

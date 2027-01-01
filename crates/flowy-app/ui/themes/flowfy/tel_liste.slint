@@ -65,7 +65,7 @@ export component TelListeBasligi inherits Rectangle {
         if DetailState.automatic-status != "": Text {
             text: DetailState.automatic-status;
             font-size: Flowfy.yazi(13px);
-            color: #ffffffb3;
+            color: Flowfy.soluk(root.wide ? SayfaTonu.acik : SayfaTonu.koyu, 0.70);
             wrap: word-wrap;
         }
         if root.kendi || DetailState.subtitle != "": HorizontalLayout {
@@ -100,7 +100,7 @@ export component TelListeBasligi inherits Rectangle {
         Text {
             text: DetailState.meta != "" ? DetailState.meta : DetailState.eyebrow;
             font-size: Flowfy.yazi(13px);
-            color: #ffffffb3;
+            color: Flowfy.soluk(root.wide ? SayfaTonu.acik : SayfaTonu.koyu, 0.70);
             wrap: word-wrap;
             overflow: elide;
             height: min(self.preferred-height, self.font-size * 2.7) + 3px;
@@ -226,7 +226,7 @@ export component TelListeBasligi inherits Rectangle {
             min-width: 0px;
             text: self.visible ? DetailState.dl-label : "";
             font-size: Flowfy.yazi(13px);
-            color: DetailState.dl-state == 4 ? Theme.danger : #ffffffb3;
+            color: DetailState.dl-state == 4 ? Theme.danger : Flowfy.soluk(root.wide ? SayfaTonu.acik : SayfaTonu.koyu, 0.70);
             vertical-alignment: center;
             overflow: elide;
             accessible-role: none;

@@ -293,7 +293,7 @@ component AdYuzu inherits VerticalLayout {
     in property <string> artist;
     alignment: center;
     Text { text: root.title; font-family: Theme.font-display; font-size: Flowfy.yazi(24px); font-weight: 700; color: #ffffff; overflow: elide; }
-    Text { text: root.artist; font-size: Flowfy.yazi(16px); color: #ffffffc7; overflow: elide; }
+    Text { text: root.artist; font-size: Flowfy.yazi(16px); color: Flowfy.soluk(Phone.landscape ? CalanTonu.ust : CalanTonu.orta, 0.78); overflow: elide; }
 }
 
 component KapakYuzu inherits Rectangle {

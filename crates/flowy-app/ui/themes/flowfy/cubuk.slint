@@ -202,7 +202,7 @@ export component Cubuk inherits Rectangle {
 
     // Bağlantı yokken kapak ve çizgi yavaşça soluklaşır; saat yalnız o sırada, pencere
     // görünürken ve hareket açıkken çalışır.
-    property <bool> soluyor: Pages.offline && root.var && Animations.live && !Theme.lite && !AppState.window-minimized;
+    property <bool> soluyor: Pages.offline && root.var && AppState.now.playing && Animations.live && !Theme.lite && !AppState.window-minimized;
     property <int> soluk-ms: 0;
     property <float> soluk: root.soluyor ? 0.5 + 0.5 * sin(root.soluk-ms / 1700.0 * 360deg) : 0;
     changed soluyor => { if !self.soluyor { root.soluk-ms = 0; } }

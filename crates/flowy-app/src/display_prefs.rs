@@ -845,6 +845,30 @@ pub(crate) mod tests {
                                 }
                             }
                         };
+                        // Flowfy: kapak tonlarının üstünde beyaz ve ikinci derece yazı.
+                        if kind == 7 {
+                            let f = ui.global::<crate::Flowfy>();
+                            for (r, g, b) in [
+                                (0xff, 0xf3, 0xde),
+                                (0xff, 0xff, 0xff),
+                                (0xff, 0xe6, 0x00),
+                                (0x00, 0xff, 0xff),
+                                (0xa6, 0xff, 0x00),
+                                (0xcb, 0x4a, 0x22),
+                                (0x5f, 0x72, 0xc4),
+                                (0x80, 0x80, 0x80),
+                            ] {
+                                let color = Color::from_rgb_u8(r, g, b);
+                                for v in [0.80, 0.71, 0.48, 0.45, 0.35, 0.30] {
+                                    let tone = t.invoke_cover_tone(color, v);
+                                    check(&format!("kapak tonu {v}/yazı"), white, tone, 4.5);
+                                    for a in [0.78, 0.70] {
+                                        let ink = f.invoke_soluk(tone, a);
+                                        check(&format!("kapak tonu {v}/soluk {a}"), ink, tone, 4.5);
+                                    }
+                                }
+                            }
+                        }
                         let bg = t.get_bg();
                         let text = t.get_text();
                         let sub = t.get_text_2();

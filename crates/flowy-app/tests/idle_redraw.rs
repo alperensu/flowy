@@ -308,7 +308,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     stopped("Hi-Fi telefon, çalan ekranı kapalı");
     assert!(!wanted.get());
 
-    // Flowfy: sürekli hareket yoktur; çalarken, duraklatınca ve telefonda saat de çizim de durur.
+    // Flowfy: bağlantı varken sürekli hareket yoktur; çalarken, duraklatınca ve telefonda saat de çizim de durur.
     phone.set_enabled(false);
     window.set_size(PhysicalSize::new(1280, 800));
     g.set_rhythm_pulse(false);
@@ -325,6 +325,25 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     a.set_window_minimized(true);
     stopped("Flowfy arka planda");
     a.set_window_minimized(false);
+    // Bağlantı yokken çubuk soluklaşır: yalnız çalarken, hareket açıkken ve görünürken.
+    let pages = ui.global::<flowy_app::Pages>();
+    pages.set_offline(true);
+    let mut track = a.get_now();
+    track.playing = false;
+    a.set_now(track.clone());
+    stopped("Flowfy çevrimdışı, duraklatılmış");
+    track.playing = true;
+    a.set_now(track);
+    a.set_window_minimized(true);
+    stopped("Flowfy çevrimdışı, arka planda");
+    a.set_window_minimized(false);
+    g.set_light_mode(true);
+    stopped("Flowfy çevrimdışı, hafif mod");
+    g.set_light_mode(false);
+    g.set_motion_level(0);
+    stopped("Flowfy çevrimdışı, hareket kapalı");
+    g.set_motion_level(2);
+    pages.set_offline(false);
     phone.set_enabled(true);
     window.set_size(PhysicalSize::new(360, 780));
     stopped("Flowfy mini çalar");

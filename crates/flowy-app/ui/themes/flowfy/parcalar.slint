@@ -65,6 +65,13 @@ export global Flowfy {
         return false;
     }
 
+    // Kapak tonu üstünde ikinci derece yazı: taslaktaki saydam beyaz, zemin 4,5:1'e yetmeyecek
+    // kadar açıksa düz beyaz. `v` saydamlıktır (0,78 ya da 0,70).
+    public pure function soluk(zemin: color, v: float) -> color {
+        let isik = 0.2126 * pow(zemin.red / 255, 2.2) + 0.7152 * pow(zemin.green / 255, 2.2) + 0.0722 * pow(zemin.blue / 255, 2.2);
+        return isik < (v >= 0.78 ? 0.11 : 0.088) ? #ffffff.with-alpha(v) : #ffffff;
+    }
+
     // Simge düğmeleri: zemin çizmez, üstüne gelince simge parlar.
     out property <ControlColors> simge: {
         normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.accent,

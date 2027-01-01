@@ -91,7 +91,10 @@ export global PhoneList {
         else if o == @tr("Klasör ekle") { LocalFilesState.add-folder(); }
         else if o == @tr("Yeniden tara") { LocalFilesState.rescan-all(); }
         else if o == @tr("Sanatçı radyosu") { DetailState.radio(); }
-        else if o == @tr("Diğer seçenekler") { DetailState.more-menu(x, y); }
+        else if o == @tr("Diğer seçenekler") {
+            MenuState.next-art = DetailState.art;
+            DetailState.more-menu(x, y);
+        }
     }
 
     public function more(x: length, y: length) {
@@ -1364,7 +1367,7 @@ export component PhoneTrackList inherits Rectangle {
         property <bool> shown: root.bar-solid;
         x: 60px;
         y: 0px;
-        width: root.width - self.x - (root.editing ? done.width + 12px : (root.ust-menu ? 60px : 16px) + (bar-play.shown ? 48px : 0px));
+        width: root.width - self.x - (root.editing ? done.width + 12px : (Theme.kind != 7 || root.ust-menu ? 60px : 16px) + (bar-play.shown ? 48px : 0px));
         height: PhoneList.bar-h;
         visible: self.opacity > 0.01;
         text: DetailState.title;

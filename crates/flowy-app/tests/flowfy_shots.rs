@@ -8,8 +8,8 @@ use std::rc::{Rc, Weak};
 use flowy_app::{
     AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, Flowfy, HomeState,
     LayoutSlots, LibraryState, MenuEntry, MenuState, NowPlayingView, NowState, OptionSheet, Page,
-    Pages, Phone, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem, Theme,
-    TrackRow, UpdateState,
+    Pages, Phone, RelatedItem, SearchState, Settings, Shelf, SidebarItem, Theme, TrackRow,
+    UpdateState,
 };
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
@@ -325,6 +325,7 @@ impl Sahne {
             .is_some()
     }
 
+    /// Aynı ad sayfada da olabilir: çubuk en son çizildiği için son eşleşme alınır.
     /// Denetimler pencerenin içinde ve verilen sırayla yan yana, üst üste binmeden durur.
     fn sigar(&self, etiketler: &[&str]) {
         let genislik = self.yuzey.size.get().width as f32;
@@ -333,7 +334,8 @@ impl Sahne {
             let e = ElementQuery::from_root(&self.ui)
                 .match_descendants()
                 .match_accessible_label(etiket)
-                .find_first()
+                .find_all()
+                .pop()
                 .unwrap_or_else(|| panic!("denetim yok: {etiket}"));
             let (x, w) = (e.absolute_position().x, e.size().width);
             assert!(x >= son - 0.5, "{etiket} öncekiyle çakışıyor: {x} < {son}");
@@ -763,6 +765,22 @@ fn telefon(s: &Sahne) {
     s.ui.global::<Theme>()
         .set_cover_color(Color::from_rgb_u8(0xff, 0xf3, 0xde));
     s.cek("tel-calan-parlak", 390, 844);
+    s.calan();
+    let mut uzun = app.get_now();
+    uzun.title =
+        "Sabah Işığında Uzun Bir Yol ve Sonra Deniz Kenarına Doğru Yürüdüğümüz O Gün".into();
+    uzun.artist = "Büyük Ev Ablukada ve Uzun Adlı Bir Topluluk".into();
+    uzun.track_key = "uzun".into();
+    app.set_now(uzun);
+    s.cek("tel-calan-uzun", 360, 780);
+    phone.set_now_open(false);
+    s.ui.global::<DetailState>()
+        .set_title("Sabah Işığında Uzun Bir Yol ve Deniz Kenarı Şarkıları".into());
+    s.sayfa(Page::Playlist);
+    s.cek("tel-liste-uzun", 360, 780);
+    s.liste();
+    phone.set_now_open(true);
+    s.calan();
     now.set_lyrics_kind(2);
     now.set_plain_lines(model(vec!["Zamansız sözler".into(), "İkinci satır".into()]));
     now.set_fullscreen(true);

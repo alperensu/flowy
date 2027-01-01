@@ -247,6 +247,12 @@ export component AppWindow inherits Window {
             AppState.sidebar-tip = "";
             AppState.sidebar-filter-open = false;
             AppState.sidebar-query = "";
+            // Telefonda diğer temaların kütüphane süzgeci yoktur: açık kalan arama satırları gizlerdi.
+            if LibraryState.filter-open || LibraryState.query != "" {
+                LibraryState.filter-open = false;
+                LibraryState.query = "";
+                LibraryState.filter-items();
+            }
             root.restore-focus();
         }
     }
