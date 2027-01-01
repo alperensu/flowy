@@ -955,6 +955,12 @@ impl PagesCtl {
             }
         } else if card.kind == "playlist" {
             let source = QueueSource::Playlist(card.id.to_string());
+            let meta = PinMeta {
+                title: card.title.to_string(),
+                subtitle: card.subtitle.to_string(),
+                art_url: card.art_url.to_string(),
+            };
+            self.record_played(&source, Some(&meta));
             let ticket = self.begin_play();
             self.resolve_card(
                 card,

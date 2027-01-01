@@ -800,23 +800,24 @@ pub fn most_played_cards(
             .iter()
             .position(|c| c.kind.as_str() == kind && c.id.as_str() == id)
     };
-    // (kartın yeri, sayı, son çalınma): yerel listeler (klasördekiler klasör kartıyla), sonra
+    // (kartın yeri, sayı, son çalınma): yerel listeler (görünümde kendi kartı olmayan, içinde
+    // durduğu en yakın klasör kartıyla), sonra
     // diğer kartlar, en sonda içinde liste olmayan klasörler.
     let mut leaves: Vec<(usize, u32, i64)> = Vec::new();
     for p in playlists {
         let id = p.id.to_string();
-        let card = match p.folder {
-            None => find("local", &id),
-            Some(mut f) => {
-                // En üstteki klasör (kısır döngüye karşı sınırlı).
-                for _ in 0..folders.len() {
-                    let parent = folders.iter().find(|x| x.id == f).and_then(|x| x.parent);
-                    let Some(up) = parent else { break };
-                    f = up;
+        let card = find("local", &id).or_else(|| {
+            let mut folder = p.folder;
+            // Yakından uzağa (kısır döngüye karşı sınırlı).
+            for _ in 0..folders.len() {
+                let f = folder?;
+                if let Some(i) = find("folder", &f.to_string()) {
+                    return Some(i);
                 }
-                find("folder", &f.to_string())
+                folder = folders.iter().find(|x| x.id == f).and_then(|x| x.parent);
             }
-        };
+            None
+        });
         if let Some(card) = card {
             let (plays, at) = stat("local", &id);
             leaves.push((card, plays, at));
@@ -843,6 +844,12 @@ pub fn most_played_cards(
     for (card, ..) in most_played(leaves, |l| (l.1, l.2)) {
         if !order.contains(&card) {
             order.push(card);
+        }
+    }
+    // Hiçbir kart kaybolmaz: sırada yeri olmayan (ör. klasördeki sabitlenmiş liste) sona girer.
+    for i in 0..cards.len() {
+        if !order.contains(&i) {
+            order.push(i);
         }
     }
     let mut slots: Vec<Option<CardItem>> = cards.into_iter().map(Some).collect();
@@ -1490,5 +1497,35 @@ mod tests {
             .map(|r| r.0)
             .collect();
         assert_eq!(names, ["sayılı", "yeni", "eski"]);
+    }
+    #[test]
+    fn a_folder_stands_at_its_first_list_and_keeps_its_lists_inside() {
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        let top = s.create_folder("Üst", None).unwrap();
+        let sub = s.create_folder("Alt", Some(top)).unwrap();
+        let add = |name: &str, folder: Option<i64>| s.create_playlist(name, folder).unwrap();
+        let (root, inner, deep) = (
+            add("Kök", None),
+            add("İç", Some(top)),
+            add("Derin", Some(sub)),
+        );
+        let playlists = s.playlists_sorted(LibrarySort::Recent).unwrap();
+        let folders = s.folders().unwrap();
+        let list = |id: i64| local_card(playlists.iter().find(|p| p.id == id).unwrap(), false, "");
+        let folder = |id: i64| folder_card(folders.iter().find(|f| f.id == id).unwrap(), 1, 0);
+        let mut stats = flowy_store::SourceStats::new();
+        stats.insert(("local".into(), deep.to_string()), (9, 1));
+        stats.insert(("local".into(), root.to_string()), (1, 2));
+        let names = |cards: Vec<CardItem>| -> Vec<String> {
+            most_played_cards(cards, &playlists, &folders, &[], &stats)
+                .into_iter()
+                .map(|c| c.title.to_string())
+                .collect()
+        };
+        // En üstte: klasör, içindeki en çok dinlenen listenin yerinde.
+        assert_eq!(names(vec![folder(top), list(root)]), ["Üst", "Kök"]);
+        // Klasörün içinde: hiçbir liste kaybolmaz, alt klasör kendi listesinin yerinde.
+        assert_eq!(names(vec![folder(sub), list(inner)]), ["Alt", "İç"]);
+        assert_eq!(names(vec![list(deep)]), ["Derin"]);
     }
 }

@@ -5095,7 +5095,8 @@ impl PagesCtl {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
-        if list == "detail" {
+        // Sanatçı profilinden (şarkıları ya da beğenilenleri) başlatılan çalma sanatçınındır.
+        if list == "detail" || list == LIKED_LIST {
             let meta = self.detail_meta.clone();
             self.record_played(&source, meta.as_ref());
         }
