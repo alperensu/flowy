@@ -110,7 +110,12 @@ export component ListView inherits StdListView {
         root.place-pending = false;
         root.place-set = 0px;
         root.place-tries = 0;
-        if root.place == "" || !AppState.nav-back { return; }
+        if root.place == "" { return; }
+        if !AppState.nav-back {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
         root.place-want = Places.recall(root.place);
         root.place-pending = root.place-want.y < 0px;
         root.place-apply();
@@ -172,6 +177,47 @@ export component ListView inherits StdListView {
 }
 
 export component AutoScrollView inherits ScrollView {
+    // `ListView.place` ile aynı; boş anahtar hiçbir şey yapmaz.
+    in property <string> place;
+    property <Place> place-want;
+    property <bool> place-pending;
+    property <length> place-set;
+    function place-apply() {
+        if !root.place-pending || root.visible-height <= 0px || root.content-height <= 0px { return; }
+        let target = AutoScroll.place-y(root.place-want, root.content-height, root.visible-width);
+        root.place-set = AutoScroll.clamp-y(target, root.visible-height, root.content-height);
+        root.content-y = root.place-set;
+        if root.content-height - root.visible-height >= -target { root.place-pending = false; }
+    }
+    function place-restart() {
+        root.place-pending = false;
+        root.place-set = 0px;
+        if root.place == "" { return; }
+        if !AppState.nav-back {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
+        root.place-want = Places.recall(root.place);
+        root.place-pending = root.place-want.y < 0px;
+        root.place-apply();
+    }
+    init => { root.place-restart(); }
+    changed place => { root.place-restart(); }
+    property <length> place-content: self.content-height;
+    changed place-content => { root.place-apply(); }
+    property <length> place-view: self.visible-height;
+    changed place-view => { root.place-apply(); }
+    property <length> place-at: self.content-y;
+    changed place-at => {
+        if root.place-pending {
+            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px { return; }
+            root.place-pending = false;
+        }
+        if root.place != "" && root.content-height > 0px {
+            Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.visible-width });
+        }
+    }
     // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
     in property <int> zone-priority: 0;
     // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.
@@ -228,7 +274,12 @@ export component AutoFlickable inherits Flickable {
     function place-restart() {
         root.place-pending = false;
         root.place-set = 0px;
-        if root.place == "" || !AppState.nav-back { return; }
+        if root.place == "" { return; }
+        if !AppState.nav-back {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
         root.place-want = Places.recall(root.place);
         root.place-pending = root.place-want.y < 0px;
         root.place-apply();

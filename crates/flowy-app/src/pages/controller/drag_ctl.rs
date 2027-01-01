@@ -235,7 +235,7 @@ impl PagesCtl {
                 return;
             }
             "readonly" => {
-                toast(t("Bu liste telefondan düzenlenemez"));
+                toast(t("Bu liste düzenlenemez"));
                 return;
             }
             "insert" if target_id == "queue" => {
@@ -357,7 +357,9 @@ impl PagesCtl {
                     positions: Some(positions),
                     ..
                 },
-            ) if from_list == "detail" => self.reorder_local_playlist(rows, positions, gap),
+            ) if from_list == "detail" => {
+                self.reorder_local_playlist(rows, positions, gap);
+            }
             ("queue", DragPayload::Queue { rows, from, .. }) => {
                 with_shell(|sh| sh.drop_queue_rows(rows, from, gap));
             }
@@ -384,8 +386,15 @@ impl PagesCtl {
         } else {
             Some(last + 2).filter(|&g| g <= positions.len())
         };
-        if let Some(gap) = gap {
-            self.reorder_local_playlist(rows, positions, gap);
+        let Some(gap) = gap else { return };
+        let selected = self.playlist_selection.rows().contains(&index);
+        let new = moved_order(positions.len(), &rows, gap);
+        if self.reorder_local_playlist(rows.clone(), positions, gap) && selected {
+            // Blok seçili kalır: sonraki basış yine hepsini taşır.
+            let now = |old: usize| new.iter().position(|&i| i == old);
+            self.playlist_selection
+                .restore(rows.iter().filter_map(|&i| now(i)).collect(), now(index));
+            self.publish_playlist_selection();
         }
     }
 
@@ -394,33 +403,34 @@ impl PagesCtl {
         rows: Vec<usize>,
         positions: Vec<flowy_store::EntryRef>,
         gap: usize,
-    ) {
+    ) -> bool {
         let Some(id) = self.local_playlist_id() else {
-            return;
+            return false;
         };
         let Some(view) = &mut self.local_view else {
-            return;
+            return false;
         };
         if !matches!(view.sort.field, SortField::Added) {
-            return;
+            return false;
         }
         // Sürüklerken liste değiştiyse (başka bir düzenleme) eski dizinlerle yazılmaz.
         if view.rows != positions {
             toast(t("Liste değişti, yeniden sürükle"));
-            return;
+            return false;
         }
         let len = positions.len();
         if is_noop(len, &rows, gap) {
-            return;
+            return false;
         }
         let new = moved_order(len, &rows, gap);
         let (visible, order) = drag_plan(&positions, &new, view.sort.descending);
-        // Satır referansları görünen modelle aynı permütasyonla taşınır: depo yanıtından önce
-        // seçilip silinen satır gerçekten ekranda görülen satırdır. Sıralama sonra kabul
-        // edilirse bu referansların konumu eskir ve depo silmeyi reddeder; reddedilirse
-        // satırlar yerinde kalır ve aynı referans doğru satırı bulur. İki durumda da başka
-        // bir satır silinmez.
-        view.rows = visible;
+        // Satır referansları görünen modelle aynı permütasyonla taşınır ve deponun yazacağı
+        // konumları alır (aynı konum kümesi yeni sırayla dağıtılır): depo yanıtı gelmeden
+        // yapılan sonraki taşıma ya da silme ekranda görülen satırı bulur. Yazım reddedilirse
+        // konumlar tutmaz ve depo onları da reddeder; başka bir satıra dokunulmaz.
+        view.rows = renumbered(visible, &positions, view.sort.descending);
+        // Yolda olan eski bir yükleme bu sırayı ezmesin.
+        self.route_gen += 1;
         // Hemen görünsün: model satırları yeni sırada (depo yanıtıyla yeniden yüklenir).
         if let Some(ui) = self.ui() {
             let model = ui.global::<DetailState>().get_tracks();
@@ -468,6 +478,7 @@ impl PagesCtl {
                 post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
+        true
     }
 
     /// Sabitlenmiş satırı kendi aralarında taşır; yeni sıra `pins.pin_order`a yazılır.
@@ -1452,6 +1463,23 @@ fn undo_rows(
 
 /// Sürükleyerek sıralamanın planı: `new` permütasyonuyla görünen satırların yeni referans sırası
 /// (görünüm modeliyle aynı) ve depoya gidecek eklenme sırası (azalan görünümde ters).
+/// Görünen sıradaki `rows`, deponun bu sırayı yazınca vereceği konumlarla.
+fn renumbered(
+    mut rows: Vec<flowy_store::EntryRef>,
+    before: &[flowy_store::EntryRef],
+    descending: bool,
+) -> Vec<flowy_store::EntryRef> {
+    let mut slots: Vec<i64> = before.iter().map(|r| r.position).collect();
+    slots.sort_unstable();
+    if descending {
+        slots.reverse();
+    }
+    for (row, position) in rows.iter_mut().zip(slots) {
+        row.position = position;
+    }
+    rows
+}
+
 pub(super) fn drag_plan(
     view_rows: &[flowy_store::EntryRef],
     new: &[usize],

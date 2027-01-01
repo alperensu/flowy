@@ -3532,6 +3532,7 @@ impl PagesCtl {
                     cards.extend(p.automatic_cards(&pins));
                 }
                 l.set_in_folder(folder.is_some());
+                l.set_folder_id(folder.map(|f| f.to_string()).unwrap_or_default().into());
                 if !ui.global::<crate::Phone>().get_active() {
                     let query = l.get_query().trim().to_lowercase();
                     cards.retain(|c| {
@@ -9165,6 +9166,9 @@ fn wire_list_search(ui: &AppWindow) {
 
 #[cfg(all(test, not(target_os = "android")))]
 mod detail_refresh_tests;
+
+#[cfg(all(test, not(target_os = "android")))]
+mod places_tests;
 
 #[cfg(all(test, not(target_os = "android")))]
 mod phone_list_tests;

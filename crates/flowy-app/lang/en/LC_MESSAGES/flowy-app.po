@@ -1615,11 +1615,15 @@ msgstr "This list will no longer affect your taste"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "This list was opened from a share file. Flowy hasn’t connected to anything until you save or play it; the songs play through your own YouTube Music connection."
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "This list cannot be edited"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "This list is finished; choose the file again to import it once more."
 
-#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "This list cannot be edited from the phone"
 

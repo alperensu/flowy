@@ -1626,11 +1626,15 @@ msgstr "Этот список больше не влияет на ваши вк�
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Этот плейлист открыт из файла для обмена. Flowy подключится к сервису только при сохранении или воспроизведении плейлиста. Треки воспроизводятся через ваше подключение к YouTube Music."
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "Этот список нельзя изменить"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Этот список уже готов; чтобы импортировать его ещё раз, снова выберите файл."
 
-#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/account_edit.rs crates/flowy-app/src/pages/controller/drag_ctl.rs
+#: crates/flowy-app/src/account_edit.rs
 msgid "Bu liste telefondan düzenlenemez"
 msgstr "Этот список нельзя изменить с телефона"
 

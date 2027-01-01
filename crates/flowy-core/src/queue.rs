@@ -435,12 +435,29 @@ impl Queue {
         }
         self.context_edited = true;
         let at = (self.next_ctx + (gap - manual)).min(self.order.len());
-        for (k, t) in tracks.into_iter().enumerate() {
-            let id = self.fresh_id();
-            self.order.insert(at + k, self.tracks.len());
-            self.tracks.push(t);
-            self.ids.push(id);
+        // Özgün sıradaki yeri: karıştırma kapanınca da sonraki şarkının önünde durur ve
+        // çalma ondan sonra sürer. O şarkı özgün sırada çalanın gerisindeyse yeni şarkı
+        // çalanın hemen ardına yazılır (geride kalmasın).
+        let here = self
+            .cur_idx
+            .or_else(|| self.history.iter().rev().find_map(|(_, i, _)| *i));
+        let ins = match self.order.get(at) {
+            None => self.tracks.len(),
+            Some(&next) if here.is_none_or(|h| next > h) => next,
+            Some(_) => here.map_or(0, |h| h + 1),
+        };
+        let n = tracks.len();
+        let shift = |i: usize| if i >= ins { i + n } else { i };
+        self.order.iter_mut().for_each(|i| *i = shift(*i));
+        self.removed = self.removed.drain().map(shift).collect();
+        self.cur_idx = self.cur_idx.map(shift);
+        for (_, idx, _) in &mut self.history {
+            *idx = idx.map(shift);
         }
+        let ids: Vec<u64> = tracks.iter().map(|_| self.fresh_id()).collect();
+        self.ids.splice(ins..ins, ids);
+        self.tracks.splice(ins..ins, tracks);
+        self.order.splice(at..at, ins..ins + n);
     }
 
     /// Position in `order` of the most recently played context track that is still in the

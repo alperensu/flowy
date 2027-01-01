@@ -745,6 +745,10 @@ export component TrackListPage inherits Rectangle {
                 // Başlık yukarı kayınca yerine yapışan kopyası çıkar.
                 property <length> at: self.absolute-position.y - root.absolute-position.y - root.scroll-offset;
                 changed at => { root.header-at = self.at; }
+                property <length> left: self.absolute-position.x - root.absolute-position.x;
+                init => { root.header-at = self.at; root.header-x = self.left; root.header-w = self.width; }
+                changed left => { root.header-x = self.left; }
+                changed width => { root.header-w = self.width; }
                 show-plays: !root.narrow && DetailState.has-plays;
                 show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
                 show-art: Theme.kind != 3 && DetailState.kind != "album";
@@ -787,10 +791,12 @@ export component TrackListPage inherits Rectangle {
     // Yapışan sütun başlığı: yapışan oynatma şeridi varsa onun altında.
     property <bool> bar: !root.sutun && !DetailState.filter-open && root.scroll-offset < -(root.play-threshold + 64px);
     property <length> stick: (root.sutun ? 20px : 0px) + (root.bar ? 64px : 0px);
+    property <length> header-x;
+    property <length> header-w;
     if root.columns && DetailState.status == 1 && DetailState.tracks.length > 0 && root.header-at + root.scroll-offset < root.stick: Rectangle {
-        x: root.sinema ? root.bilgi-w + 16px : Theme.kind == 0 ? 0px : Theme.sp-16;
+        x: root.header-x;
         y: root.stick;
-        width: root.width - self.x - (root.sinema ? 0px : self.x);
+        width: root.header-w;
         height: 32px;
         background: Theme.popup;
         TouchArea { }

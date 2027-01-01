@@ -975,6 +975,70 @@ mod tests {
         assert_eq!(log.borrow().1, ["folder"]);
     }
 
+    /// Bekleyince açılan klasörde sürüklenen liste kartın üstünde de boşlukta da klasöre gider.
+    #[test]
+    fn headless_drag_of_a_list_inside_an_open_folder_targets_the_folder() {
+        let (ui, driver, _log) = window();
+        let d = ui.global::<Drag>();
+        let library = ui.global::<crate::LibraryState>();
+        library.set_status(1);
+        // Izgara: kartlar kendileri de bırakma alır.
+        library.set_density(3);
+        library.set_in_folder(true);
+        library.set_folder_id("7".into());
+        library.set_folder_name("Arşiv".into());
+        library.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            crate::CardItem {
+                kind: "local".into(),
+                id: "9".into(),
+                title: "İçerideki".into(),
+                ..Default::default()
+            },
+        ])));
+        ui.global::<AppState>().set_page(Page::Library);
+        mock_elapsed_time(Duration::from_millis(200));
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l.starts_with("İçerideki"))
+            })
+            .find_first()
+            .expect("liste satırı yok");
+        let at = row.absolute_position();
+        let over = (f64::from(at.x) + 60.0, f64::from(at.y) + 40.0);
+        let drag = |kind: &str| {
+            press_row(&ui, &driver, (400.0, 30.0));
+            d.set_kind(kind.into());
+            d.set_card(crate::CardItem {
+                kind: "local".into(),
+                id: "3".into(),
+                title: "Taşınan".into(),
+                ..Default::default()
+            });
+        };
+        let target = |to: (f64, f64)| {
+            cursor(&ui, &driver, to);
+            for _ in 0..3 {
+                mock_elapsed_time(FRAME);
+            }
+            (d.get_target().to_string(), d.get_target_id().to_string())
+        };
+        let folder = ("folder".to_string(), "7".to_string());
+        drag("card");
+        assert_eq!(target(over), folder, "kartın üstünde");
+        assert_eq!(target((over.0, over.1 + 420.0)), folder, "boşlukta");
+        left(&ui, &driver, ElementState::Released);
+        // Şarkı listenin üstünde o listeye eklenir.
+        drag("track");
+        assert_eq!(
+            target(over),
+            ("playlist".to_string(), "local:9".to_string())
+        );
+        assert_eq!(target((over.0, over.1 + 420.0)), folder);
+        left(&ui, &driver, ElementState::Released);
+    }
+
     static LOST_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
     #[test]

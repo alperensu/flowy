@@ -1,7 +1,7 @@
 import { AutoFlickable } from "autoscroll.slint";
 import { Lens } from "liquid.slint";
 import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
-import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet } from "../state.slint";
+import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet, LibraryState, Page } from "../state.slint";
 import { Card } from "cards.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
@@ -544,7 +544,8 @@ export component ArtCard inherits Card {
     if !Phone.active && Drag.active && root.accepts-drop: DropZone {
         width: root.width;
         height: root.height;
-        enabled: root.valid-drop;
+        // Açık klasörde sürüklenen liste kartın içine değil klasöre gider.
+        enabled: root.valid-drop && !(LibraryState.in-folder && AppState.page == Page.library && Drag.kind == "card" && Drag.card.kind == "local");
         owner: "card-" + root.item.kind + root.item.id;
         target: root.item.kind == "local" ? "playlist" : "liked";
         target-id: root.item.kind == "local" ? "local:" + root.item.id : "liked";
@@ -841,6 +842,8 @@ component ColumnHead inherits Rectangle {
 
 export component TableHeader inherits Rectangle {
     in property <bool> sortable;
+    // "Yerel müzik" süreye göre sıralanmaz.
+    in property <bool> time-sortable: DetailState.kind != "locallib";
     in property <bool> show-album: true;
     in property <bool> show-number: true;
     in property <bool> show-art: true;
@@ -899,10 +902,11 @@ export component TableHeader inherits Rectangle {
         clock := Rectangle {
             width: 44px;
             property <bool> current: root.sortable && DetailState.sort-field == 4;
+            property <bool> usable: root.sortable && root.time-sortable;
             accessible-role: button;
-            accessible-enabled: root.sortable;
+            accessible-enabled: clock.usable;
             accessible-label: @tr("Süre") + (!clock.current ? "" : DetailState.sort-descending ? " ↓" : " ↑");
-            accessible-action-default => { if root.sortable { DetailState.change-sort(4, clock.current && !DetailState.sort-descending); } }
+            accessible-action-default => { if clock.usable { DetailState.change-sort(4, clock.current && !DetailState.sort-descending); } }
             Image {
                 x: parent.width - self.width;
                 source: @image-url("../icons/clock-3.svg");
@@ -920,7 +924,7 @@ export component TableHeader inherits Rectangle {
                 vertical-alignment: center;
             }
             TouchArea {
-                enabled: root.sortable;
+                enabled: clock.usable;
                 mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                 clicked => { DetailState.change-sort(4, clock.current && !DetailState.sort-descending); }
             }

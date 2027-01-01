@@ -738,3 +738,34 @@ fn dropped_tracks_land_at_the_gap_in_their_order() {
         ["m1", "a", "b", "m2", "t1", "c", "d", "t2", "t3", "e"]
     );
 }
+
+#[test]
+fn a_dropped_track_keeps_its_place_when_shuffle_goes_off() {
+    for seed in 0..40 {
+        let mut q = Queue::with_seed(seed);
+        ctx(&mut q, 10, 3);
+        q.set_shuffle(true, &HashSet::new());
+        let before = q.upcoming()[2].id.clone();
+        q.add_at(2, vec![track("x")]);
+        assert_eq!(ids(&q.upcoming())[2..4], ["x".to_string(), before.clone()]);
+        // Calmadan kapatilirsa siradakilerde kalir, sonda degil ardindan calan sarki var.
+        let mut waiting = q.clone();
+        waiting.set_shuffle(false, &HashSet::new());
+        let up = ids(&waiting.upcoming());
+        let x = up.iter().position(|id| id == "x").expect("x siradakilerde");
+        if before[1..].parse::<usize>().unwrap() > 3 {
+            assert_eq!(up[x + 1], before, "seed {seed}");
+        } else {
+            assert_eq!(x, 0, "seed {seed}");
+        }
+        // Calarken kapatilirsa ardindan calma surer.
+        for _ in 0..3 {
+            q.next();
+        }
+        assert_eq!(q.current().unwrap().id, "x");
+        q.set_shuffle(false, &HashSet::new());
+        if before != "t9" || !q.upcoming().is_empty() {
+            assert!(q.next().is_some(), "seed {seed}: {before}");
+        }
+    }
+}
