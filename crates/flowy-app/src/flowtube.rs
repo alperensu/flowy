@@ -11,7 +11,7 @@ use crate::{AppWindow, Isik, MenuEntry, Theme};
 
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
-/// 0 ana sayfa ve kütüphane, 1 liste, 2 telefon sözleri.
+/// 0 ana sayfa ve kütüphane, 1 liste, 2 telefon sözleri, 3 telefon ana sayfası, 4 telefon listesi.
 const KIPLER: usize = 5;
 /// Işığın en parlak yerinde ışıklılık tavanı: üstüne gelinen satırda bile ikinci derece yazı 4,5:1 kalır.
 const TAVAN: f32 = 0.0595;
@@ -51,8 +51,9 @@ fn gonder(kuyruk: &Arc<Mutex<Kuyruk>>, kip: usize, is: Is) {
     }
     durum.calisiyor = true;
     drop(durum);
-    let kuyruk = kuyruk.clone();
-    std::thread::spawn(move || {
+    let isci = kuyruk.clone();
+    let acildi = std::thread::Builder::new().spawn(move || {
+        let kuyruk = isci;
         let mut birak = Birak(&kuyruk, true);
         loop {
             let (kip, is) = {
@@ -68,6 +69,11 @@ fn gonder(kuyruk: &Arc<Mutex<Kuyruk>>, kip: usize, is: Is) {
             (is.yayinla)(ciz(kip, &is.kapak));
         }
     });
+    if let Err(hata) = acildi {
+        crate::diag::log("kapak-isigi", hata);
+        // Bekleyen kapak sırada kalır; sonraki istek işçiyi yeniden açmayı dener.
+        kilit(&kuyruk).calisiyor = false;
+    }
 }
 
 /// İstenen son kapak ve istek numarası. Kapak tutulur ki adresi başka bir görsele geçmesin.

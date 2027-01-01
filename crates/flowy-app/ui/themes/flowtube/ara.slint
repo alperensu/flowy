@@ -295,11 +295,14 @@ export component AraOzet inherits AutoFlickable {
             padding-bottom: 24px;
             EnIyi { kart: root.en-iyi-kart; item: root.en-iyi; }
         }
-        for it in SearchState.albums: VerticalLayout {
-            if !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        // Özet her türden sınırlı sayıda satır kurar; tamamı türün kendi sekmesindedir.
+        for i in min(SearchState.albums.length, 12): VerticalLayout {
+            property <CardItem> it: SearchState.albums[i];
+            if !(root.en-iyi-kart && self.it.kind == root.en-iyi.kind && self.it.id == root.en-iyi.id): SonucSatiri { it: parent.it; }
         }
-        for it[i] in SearchState.artists: VerticalLayout {
-            if i < 6 && !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        for i in min(SearchState.artists.length, 6): VerticalLayout {
+            property <CardItem> it: SearchState.artists[i];
+            if !(root.en-iyi-kart && self.it.kind == root.en-iyi.kind && self.it.id == root.en-iyi.id): SonucSatiri { it: parent.it; }
         }
         for i in clamp(SearchState.tracks.length - root.bas, 0, 8): TrackTableRow {
             height: 80px * max(1, Settings.text-scale);
@@ -310,8 +313,9 @@ export component AraOzet inherits AutoFlickable {
             show-album: false;
             numarasiz: true;
         }
-        for it in SearchState.playlists: VerticalLayout {
-            if !(root.en-iyi-kart && it.kind == root.en-iyi.kind && it.id == root.en-iyi.id): SonucSatiri { it: it; }
+        for i in min(SearchState.playlists.length, 12): VerticalLayout {
+            property <CardItem> it: SearchState.playlists[i];
+            if !(root.en-iyi-kart && self.it.kind == root.en-iyi.kind && self.it.id == root.en-iyi.id): SonucSatiri { it: parent.it; }
         }
         // Yalnız kendi şarkıların listeleniyor: ağ bekleniyor ya da yanıt vermedi.
         if root.sarkili && SearchState.more-status >= 2: HorizontalLayout {
