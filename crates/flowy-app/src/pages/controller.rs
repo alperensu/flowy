@@ -259,6 +259,22 @@ enum MenuCtx {
     },
 }
 
+/// Telefon menüsünün başlığındaki ikinci satır: şarkıda "sanatçı • albüm", kartta alt yazı.
+fn menu_subtitle(ctx: &MenuCtx) -> String {
+    match ctx {
+        MenuCtx::Track { track, .. } => {
+            let artists = track.artist_line();
+            match track.album.as_ref().filter(|a| !a.name.is_empty()) {
+                Some(album) if !artists.is_empty() => format!("{artists} • {}", album.name),
+                Some(album) => album.name.clone(),
+                None => artists,
+            }
+        }
+        MenuCtx::Card(card, _) => card.subtitle.to_string(),
+        _ => String::new(),
+    }
+}
+
 enum RawDetail {
     Album(flowy_plugin_api::Album),
     Artist(flowy_plugin_api::Artist),
@@ -5426,6 +5442,9 @@ impl PagesCtl {
         self.menu_gen += 1;
         let m = ui.global::<MenuState>();
         m.set_title(super::ui_text(&title));
+        m.set_subtitle(super::ui_text(&menu_subtitle(&ctx)));
+        m.set_art(m.get_next_art());
+        m.set_next_art(Image::default());
         m.set_icons(entries.iter().any(|e| !e.icon.is_empty()));
         m.set_entries(vec_model(entries));
         m.invoke_close_sub();

@@ -7,6 +7,7 @@ import { IconButton, PillButton } from "../components/buttons.slint";
 import { PageTitle, Chip, EmptyState, CardGrid, TrackTableRow, TableHeader, TextField, SectionTitle, ShelfView } from "../components/page_parts.slint";
 import { AraCipleri, AraOzet, AraBos, KitaptaBulunan } from "../themes/flowfy/ara.slint";
 import { Flowfy } from "../themes/flowfy/parcalar.slint";
+import { TelUst } from "../themes/flowfy/telefon.slint";
 
 component SuggestionRow inherits Rectangle {
     in property <string> text;
@@ -192,7 +193,7 @@ component TopRow inherits Rectangle {
     }
     HorizontalLayout {
         padding: 10px;
-        padding-left: Theme.sp-12;
+        padding-left: Theme.kind == 7 ? 16px : Theme.sp-12;
         spacing: Theme.sp-12;
         TopCover { width: 52px; height: 52px; item: root.item; }
         VerticalLayout {
@@ -220,6 +221,10 @@ export component SearchPage inherits Rectangle {
     property <int> sugg-focus: -1;
     // Flowfy'de kutu üst çubuktadır; sayfada ikinci kutu ve başlık çizilmez.
     property <bool> ustte: !Phone.active && LayoutSlots.gezinme == 7;
+    // Flowfy telefon: başlık ve kutu temanın ölçüsündedir; şarkı satırları kenardan kenara uzanır.
+    property <bool> tel: Phone.active && Theme.kind == 7;
+    property <length> tel-pay: root.typing ? 4px : SearchState.status == 0 ? 0px
+        : SearchState.status == 2 && (root.kitapta || SearchState.tab == 0 || SearchState.tab == 4) ? 0px : 16px;
     property <bool> typing: ((root.ustte ? SearchState.ust-odak : field.has-focus) || root.sugg-focus >= 0) && SearchState.suggestions.length > 0;
 
 
@@ -249,23 +254,37 @@ export component SearchPage inherits Rectangle {
         x: Phone.active || root.ustte ? 0px : max(0px, (root.width - 1200px) / 2);
         width: Phone.active || root.ustte ? root.width : min(root.width, 1200px);
         // Flowfy: kart ızgarası 12, satırlar 24 px içeriden başlar (kartın kendi payı 12 px).
-        padding-left: root.ustte ? ((root.sonuclu && (SearchState.tab == 5 || root.kitapta)) || (!root.typing && SearchState.status == 0) ? 0px : root.sonuclu && SearchState.tab >= 1 && SearchState.tab <= 3 ? 12px : 24px) : Theme.sp-32;
-        padding-right: root.ustte ? self.padding-left : Theme.sp-16;
-        padding-top: root.ustte ? (root.sonuclu ? 16px + Flowfy.boy(32px) + 16px : 16px) : Theme.sp-32;
-        spacing: Theme.sp-16;
+        padding-left: root.tel ? root.tel-pay : root.ustte ? ((root.sonuclu && (SearchState.tab == 5 || root.kitapta)) || (!root.typing && SearchState.status == 0) ? 0px : root.sonuclu && SearchState.tab >= 1 && SearchState.tab <= 3 ? 12px : 24px) : Theme.sp-32;
+        padding-right: root.ustte || root.tel ? self.padding-left : Theme.sp-16;
+        padding-top: root.tel ? 0px : root.ustte ? (root.sonuclu ? 16px + Flowfy.boy(32px) + 16px : 16px) : Theme.sp-32;
+        spacing: root.tel ? 12px : Theme.sp-16;
 
-        if !root.ustte: PageTitle {
+        if root.tel: TelUst { text: @tr("Ara"); padding-left: 16px - root.tel-pay; }
+        if !root.ustte && !root.tel: PageTitle {
             text: @tr("Ara");
         }
 
         HorizontalLayout {
             visible: !root.ustte;
-            max-height: root.ustte ? 0px : 44px;
-            padding-right: Phone.active ? 0px : Theme.sp-16;
+            max-height: root.ustte ? 0px : root.tel ? 48px : 44px;
+            padding-left: root.tel ? 16px - root.tel-pay : 0px;
+            padding-right: root.tel ? 16px - root.tel-pay : Phone.active ? 0px : Theme.sp-16;
             field := TextField {
-                max-width: 640px;
+                // Flowfy telefon: beyaz, 4 px köşeli 48 px kutu.
+                height: root.tel ? 48px : 44px;
+                border-radius: root.tel ? 4px : Theme.corner(22px);
+                border-width: root.tel ? 0px : Theme.border-w;
+                background: root.tel ? #ffffff : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+                icon-size: root.tel ? 24px : 18px;
+                icon-x: root.tel ? 12px : 16px;
+                text-x: root.tel ? 46px : 44px;
+                yazi-boyu: root.tel ? Flowfy.yazi(16px) : Theme.fs-15;
+                ipucu-renk: root.tel ? #121212 : Theme.text-3;
+                yazi-renk: root.tel ? #121212 : Theme.text;
+                simge-renk: root.tel ? #121212 : Theme.text-2;
+                max-width: root.tel ? 10000px : 640px;
                 icon: @image-url("../icons/search.svg");
-                placeholder: @tr("Şarkı, sanatçı, albüm ya da liste ara");
+                placeholder: root.tel ? @tr("Ne dinlemek istersin?") : @tr("Şarkı, sanatçı, albüm ya da liste ara");
                 clearable: true;
                 text <=> SearchState.text;
                 edited(t) => { SearchState.edited(t); }
@@ -295,8 +314,8 @@ export component SearchPage inherits Rectangle {
         }
 
         // Son aramalar (henüz arama yapılmadıysa ve kutu boşsa)
-        if root.ustte && !root.typing && SearchState.status == 0: AraBos { vertical-stretch: 1; ust: 0px; }
-        if !root.ustte && !root.typing && SearchState.status == 0: VerticalLayout {
+        if (root.ustte || root.tel) && !root.typing && SearchState.status == 0: AraBos { vertical-stretch: 1; ust: root.tel ? 12px : 0px; kenar: root.tel ? 16px : 24px; }
+        if !root.ustte && !root.tel && !root.typing && SearchState.status == 0: VerticalLayout {
             spacing: Theme.sp-8;
             vertical-stretch: 1;
             BrowseSection { vertical-stretch: 0; }
@@ -369,7 +388,8 @@ export component SearchPage inherits Rectangle {
         if !root.typing && SearchState.status == 2: VerticalLayout {
             vertical-stretch: 1;
             spacing: Theme.sp-12;
-            if !root.ustte: tabs := Rectangle {
+            if root.tel: AraCipleri { sol: 16px - root.tel-pay; kitapta <=> root.kitapta; }
+            if !root.ustte && !root.tel: tabs := Rectangle {
               height: 40px;
               property <length> sel-x: SearchState.tab == 5 ? 0px : SearchState.tab == 0 ? t0.x : SearchState.tab == 1 ? t1.x : SearchState.tab == 2 ? t2.x : SearchState.tab == 4 ? t4.x : t3.x;
               property <length> sel-w: SearchState.tab == 5 ? 72px : SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : SearchState.tab == 4 ? t4.width : t3.width;
@@ -450,7 +470,7 @@ export component SearchPage inherits Rectangle {
               }
             }
 
-            if root.ustte && root.kitapta: KitaptaBulunan { vertical-stretch: 1; }
+            if (root.ustte || root.tel) && root.kitapta: KitaptaBulunan { vertical-stretch: 1; kenar: root.tel ? 8px : 16px; }
             if root.ustte && !root.kitapta && SearchState.tab == 5: AraOzet {
                 vertical-stretch: 1;
                 en-iyi-kart: root.top-card;

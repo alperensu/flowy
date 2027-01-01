@@ -520,6 +520,8 @@ export global LibraryState {
     in-out property <int> offline-status;
     callback toggle-offline();
     in-out property <int> density: 3;
+    // Görünüm bir kez seçilmiş mi (kayıtlı değer var); yoksa tema kendi varsayılanını kullanabilir.
+    in-out property <bool> density-chosen;
     callback density-committed(int);
     in-out property <bool> filter-open;
     in-out property <string> query;
@@ -767,6 +769,11 @@ export global MenuState {
     in-out property <length> x;
     in-out property <length> y;
     in-out property <string> title;
+    // Telefon menüsünün başlığı: şarkının sanatçısı ve albümü, kapağı. Menüyü açan satır kapağını
+    // `next-art`a koyar; Rust menüyü açarken `art`a taşır (koymayan satırda kapak çizilmez).
+    in-out property <string> subtitle;
+    in-out property <image> art;
+    in-out property <image> next-art;
     in-out property <[MenuEntry]> entries;
     // Menü klavyeyle açıldı: ilk etkin giriş odak alır.
     in-out property <bool> keyboard;

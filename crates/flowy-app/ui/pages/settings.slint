@@ -1,9 +1,10 @@
+import { Simge as GeriOku } from "../themes/flowfy/parcalar.slint";
 import { SetupState } from "../setup/state.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone, ScreenTones } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
+import { Page, Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { TypingGuard, KeyFocus } from "../components/focus.slint";
@@ -747,7 +748,23 @@ export component SettingsPage inherits Rectangle {
             padding-bottom: Theme.sp-32;
             spacing: Theme.sp-16;
 
-            if !Phone.active || root.p-list: PageTitle {
+            // Flowfy'de Ayarlar gezinmede değildir (profil dairesinden açılır): dönüş oku burada.
+            if root.p-list && Theme.kind == 7: HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    GeriOku {
+                        size: 44px;
+                        icon-size: 26px;
+                        show-dot: false;
+                        icon: @image-url("../icons/chevron-left.svg");
+                        label: @tr("Geri");
+                        clicked => { if AppState.can-go-back { AppState.go-back(); } else { AppState.navigate(Page.home, ""); } }
+                    }
+                }
+                PageTitle { horizontal-stretch: 1; text: @tr("Ayarlar"); }
+            }
+            if !Phone.active || (root.p-list && Theme.kind != 7): PageTitle {
                 text: @tr("Ayarlar");
             }
 

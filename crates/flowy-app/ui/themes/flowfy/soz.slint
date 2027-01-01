@@ -62,7 +62,7 @@ export component SozSecici inherits Rectangle {
 }
 
 // Renkli zeminde yazı düğmesi (söz zamanı, söz kartı).
-component YaziDugme inherits Rectangle {
+export component YaziDugme inherits Rectangle {
     in property <string> text;
     in property <string> label: root.text;
     in property <bool> enabled: true;
@@ -203,7 +203,7 @@ component Bolum inherits Text {
     color: #000000;
 }
 
-component KoyuCip inherits Cip {
+export component KoyuCip inherits Cip {
     zemin: #00000029;
     murekkep: #ffffff;
     secili-zemin: #ffffff;

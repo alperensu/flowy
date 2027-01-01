@@ -597,7 +597,7 @@ export component ArtCard inherits Card {
     changed item => { root.ask(); }
     changed near => { root.ask(); }
     clicked => { Pages.open-card(root.item); }
-    context(x, y) => { Pages.card-menu(root.item, x, y); }
+    context(x, y) => { MenuState.next-art = root.item.art; Pages.card-menu(root.item, x, y); }
     // Albüm, liste ve şarkı kartları bir listeye, kuyruğa ya da çalar çubuğuna sürüklenir.
     press => {
         if root.item.kind == "album" || root.item.kind == "playlist" || root.item.kind == "local" || root.item.kind == "automatic"
@@ -1092,6 +1092,7 @@ component TrackRowBody inherits Rectangle {
             root.lp-armed = false;
             root.lp-fired = true;
             MenuState.keyboard = false;
+            MenuState.next-art = root.track.art;
             Pages.row-menu(root.list, root.index, root.track.key, root.lp-x, root.lp-y);
         }
     }
@@ -1147,6 +1148,7 @@ component TrackRowBody inherits Rectangle {
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                 MenuState.keyboard = false;
+                MenuState.next-art = root.track.art;
                 Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
@@ -1355,6 +1357,7 @@ component TrackRowBody inherits Rectangle {
                             if e.kind == PointerEventKind.down { root.note-press(); }
                             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                                 MenuState.keyboard = false;
+                                MenuState.next-art = root.track.art;
                                 Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                             }
                         }
@@ -1379,6 +1382,7 @@ component TrackRowBody inherits Rectangle {
                 font-size: root.duz ? Flowfy.yazi(14px) : root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
@@ -1415,6 +1419,7 @@ component TrackRowBody inherits Rectangle {
                 pressed => { root.note-press(); }
                 context-menu(x, y) => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, x, y);
                 }
             }
@@ -1646,6 +1651,7 @@ component TrackRowBody inherits Rectangle {
                 changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
@@ -1667,6 +1673,7 @@ component TrackRowBody inherits Rectangle {
                 changed pressed => { if self.pressed { root.note-press(); } }
                 clicked => {
                     MenuState.keyboard = false;
+                    MenuState.next-art = root.track.art;
                     Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
@@ -1741,6 +1748,7 @@ component TrackRowBody inherits Rectangle {
         menu => {
             root.note-press();
             MenuState.keyboard = true;
+            MenuState.next-art = root.track.art;
             Pages.row-menu(root.list, root.index, root.track.key, self.absolute-position.x + 48px, self.absolute-position.y + self.height);
         }
         step(d) => {
@@ -1866,6 +1874,8 @@ export component TextField inherits Rectangle {
     in property <length> end-pad: root.show-clear ? 44px : 18px;
     in property <length> yazi-boyu: Theme.fs-15;
     in property <color> ipucu-renk: Theme.text-3;
+    in property <color> yazi-renk: Theme.text;
+    in property <color> simge-renk: Theme.text-2;
     // Metin saklı durur, kutu boş görünür (odaklanınca geri gelir).
     in property <bool> bekler: false;
     callback edited(string);
@@ -1926,7 +1936,7 @@ export component TextField inherits Rectangle {
         source: root.icon;
         width: root.icon-size;
         height: root.icon-size;
-        colorize: Theme.text-2;
+        colorize: root.simge-renk;
     }
 
     Text {
@@ -1971,10 +1981,10 @@ export component TextField inherits Rectangle {
                         }
                     }
                     font-size: root.yazi-boyu;
-                    color: root.bekler ? transparent : Theme.text;
+                    color: root.bekler ? transparent : root.yazi-renk;
                     key-pressed(e) => { root.tus(e) }
                     selection-background-color: Theme.accent.with-alpha(0.40);
-                    selection-foreground-color: Theme.text;
+                    selection-foreground-color: root.yazi-renk;
                     vertical-alignment: center;
                     single-line: true;
                     accessible-role: AccessibleRole.text-input;
@@ -2003,7 +2013,7 @@ export component TextField inherits Rectangle {
             source: @image-url("../icons/x.svg");
             width: 18px;
             height: 18px;
-            colorize: clear-ta.has-hover ? Theme.text : Theme.text-2;
+            colorize: clear-ta.has-hover ? root.yazi-renk : root.simge-renk;
         }
     }
 }

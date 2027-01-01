@@ -99,6 +99,8 @@ import { Kitaplik, KitaplikTutamak } from "themes/flowfy/kitaplik.slint";
 import { Cubuk as FlowfyCubuk } from "themes/flowfy/cubuk.slint";
 import { SagPanel } from "themes/flowfy/panel.slint";
 import { FlowfySoz, FlowfyTamSoz } from "themes/flowfy/soz.slint";
+import { TelAna as FlowfyTelAna, TelGezinme as FlowfyTelGezinme, TelMini as FlowfyTelMini } from "themes/flowfy/telefon.slint";
+import { TelCalanSayfa as FlowfyTelCalan, TelSoz as FlowfyTelSoz } from "themes/flowfy/tel_calan.slint";
 export { Hifi, Flowfy }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
@@ -173,16 +175,16 @@ export component AppWindow inherits Window {
         : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
         : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.kind == 1 ? Theme.bg-2 : Theme.bg, Theme.bg)
         : root.bar-panel ? root.acik(Theme.popup, Theme.bg)
-        : NowState.fullscreen ? root.bar-lyrics
+        : NowState.fullscreen ? Theme.kind != 7 && root.bar-lyrics
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
-        : Phone.now-open ? (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
+        : Phone.now-open ? Theme.kind != 7 && (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
             : root.acik(Theme.cover-tint ? Theme.source-accent.mix(Theme.bg, 0.5) : Theme.bg, Theme.bg))
         : root.acik(root.bar-detail && Theme.kind != 0 && Theme.kind != 3 ? DetailState.edge-color : Theme.bg, Theme.bg);
     out property <bool> bar-bottom-light: !root.phone || root.bar-dimmed ? false
         : root.bar-sheet || root.bar-panel ? root.acik(Theme.popup, Theme.bg)
         : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
         : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.bg, Theme.bg)
-        : NowState.fullscreen ? root.bar-lyrics
+        : NowState.fullscreen ? Theme.kind != 7 && root.bar-lyrics
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
         : Phone.now-open ? root.acik(LayoutSlots.tel-calan == 1 ? Theme.bar-bg : Theme.bg, Theme.bg)
         : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : Theme.bg, Theme.bg);
@@ -982,6 +984,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                 }
+                if slot-home.visible && root.phone && LayoutSlots.tel-ana == 7: FlowfyTelAna {
+                    width: 100%;
+                    height: 100%;
+                }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 2: SinemaTelAna {
                     width: 100%;
                     height: 100%;
@@ -1405,6 +1411,30 @@ export component AppWindow inherits Window {
             right-inset: root.safe-right;
             landscape: root.landscape;
         }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 7: FlowfyTelGezinme {
+            rail: root.landscape;
+            x: root.landscape ? root.safe-left : 0px;
+            y: root.landscape ? root.safe-top : root.height - root.safe-bottom - Phone.nav-h;
+            width: root.landscape ? Phone.rail-w : root.width;
+            height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
+            alt-bosluk: root.safe-bottom;
+        }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 7: FlowfyTelMini {
+            x: root.content-x + 8px;
+            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
+            width: root.width - root.content-x - root.content-right - 16px;
+        }
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 7: FlowfyTelCalan {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+            landscape: root.landscape;
+        }
         if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 1: TelCalanSayfa {
             x: 0;
             y: 0;
@@ -1538,7 +1568,17 @@ export component AppWindow inherits Window {
             ust-pay: root.safe-top;
             alt-pay: root.safe-bottom;
         }
-        if NowState.fullscreen && !root.flowfy: FullscreenLyrics {
+        if NowState.fullscreen && root.phone && Theme.kind == 7: FlowfyTelSoz {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+        }
+        if NowState.fullscreen && Theme.kind != 7: FullscreenLyrics {
             x: 0;
             y: 0;
             width: root.width;

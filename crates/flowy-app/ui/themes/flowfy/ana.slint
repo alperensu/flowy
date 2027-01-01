@@ -104,7 +104,7 @@ export component Kisayollar inherits Rectangle {
     in property <bool> telefon;
     in property <int> sutun: 2;
     property <length> h: root.telefon ? 52px : 48px;
-    property <int> adet: min(root.sutun == 2 ? 8 : 9, AppState.library.length);
+    property <int> adet: min(root.sutun == 3 ? 9 : 8, AppState.library.length);
     property <length> w: (root.width - (root.sutun - 1) * 8px) / root.sutun;
     height: root.adet == 0 ? 0px : ceil(root.adet / root.sutun) * (root.h + 8px) - 8px;
     for i in root.adet: Kisayol {

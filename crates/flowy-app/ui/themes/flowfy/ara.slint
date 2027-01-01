@@ -109,7 +109,8 @@ export component AraCipleri inherits Flickable {
         padding-left: root.sol;
         padding-right: root.sol;
         spacing: 8px;
-        Cip {
+        // Telefonda en iyi sonuç "Şarkılar"ın başındadır, ayrı özet yoktur.
+        if !Phone.active: Cip {
             text: @tr("Tümü");
             selected: !root.kitapta && SearchState.tab == 5;
             clicked => { root.kitapta = false; SearchState.tab = 5; }

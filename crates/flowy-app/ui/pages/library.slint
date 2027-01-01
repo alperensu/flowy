@@ -10,6 +10,8 @@ import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
 import { Drag } from "../components/drag.slint";
 import { KitaplikUst } from "../themes/flowfy/kitaplik_genis.slint";
+import { TelKitaplikUst, TelKitapSatir } from "../themes/flowfy/telefon.slint";
+import { Flowfy } from "../themes/flowfy/parcalar.slint";
 
 component SpotifyImportCard inherits Rectangle {
     property <bool> help;
@@ -236,6 +238,7 @@ export component LibraryPage inherits Rectangle {
             } else { LibraryState.set-sort(OptionSheet.pick-index); }
         } else if OptionSheet.pick-owner == "lib-density" {
             LibraryState.density = OptionSheet.pick-index;
+            LibraryState.density-chosen = true;
             LibraryState.density-committed(OptionSheet.pick-index);
         }
     }
@@ -243,6 +246,10 @@ export component LibraryPage inherits Rectangle {
     property <bool> narrow: root.width < 760px;
     // Flowfy geniş görünümü: üst bölümü tema çizer, kartlar 12 px içeriden başlar.
     property <bool> duz: Theme.kind == 7 && !Phone.active;
+    // Flowfy telefon: başlık, süzgeçler ve satırlar temanındır; satırlar kenardan kenara uzanır.
+    property <bool> tel: Theme.kind == 7 && Phone.active;
+    property <int> gorunum: root.tel ? Flowfy.kitap-gorunum : LibraryState.density;
+    property <length> tel-pay: root.offline-view ? 0px : root.downloads ? 8px : root.tagview ? 8px : LibraryState.status == 1 && root.gorunum < 2 ? 0px : 16px;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
@@ -251,19 +258,38 @@ export component LibraryPage inherits Rectangle {
     density-pill := LiquidPill { }
     ust := Rectangle {
         y: 0;
-        height: root.duz ? ust-ic.preferred-height : 0px;
+        height: root.duz || root.tel ? ust-ic.preferred-height : 0px;
         ust-ic := VerticalLayout {
             if root.duz: KitaplikUst { }
+            if root.tel: TelKitaplikUst { }
         }
     }
 
     VerticalLayout {
-        padding-left: Phone.active ? 12px : root.duz ? (root.downloads || root.tagview ? 24px : 12px) : Theme.sp-32;
-        padding-right: root.duz ? self.padding-left : Theme.sp-16;
-        padding-top: root.duz ? ust.height : Theme.sp-32;
-        spacing: root.duz ? Theme.sp-8 : Theme.sp-16;
+        padding-left: root.tel ? root.tel-pay : Phone.active ? 12px : root.duz ? (root.downloads || root.tagview ? 24px : 12px) : Theme.sp-32;
+        padding-right: root.duz || root.tel ? self.padding-left : Theme.sp-16;
+        padding-top: root.tel ? ust.height + 6px : root.duz ? ust.height : Theme.sp-32;
+        spacing: root.duz || root.tel ? Theme.sp-8 : Theme.sp-16;
 
-        if !root.duz: HorizontalLayout {
+        if root.tel && LibraryState.filter-open && !root.offline-view && !root.downloads && !root.tagview: HorizontalLayout {
+            padding-left: 16px - root.tel-pay;
+            padding-right: 16px - root.tel-pay;
+            TextField {
+                height: 44px;
+                border-radius: 4px;
+                border-width: 0px;
+                background: #2a2a2a;
+                icon: @image-url("../icons/search.svg");
+                clearable: true;
+                yazi-boyu: Flowfy.yazi(16px);
+                ipucu-renk: Theme.text-2;
+                text <=> LibraryState.query;
+                placeholder: @tr("Kitaplığı filtrele");
+                edited(t) => { LibraryState.filter-items(); }
+                init => { self.focus-input(); }
+            }
+        }
+        if !root.duz && !root.tel: HorizontalLayout {
             spacing: Theme.sp-12;
             padding-right: Phone.active ? 0px : Theme.sp-16;
             PageTitle {
@@ -451,7 +477,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
 
-        if Phone.active && !LibraryState.in-folder: Flickable {
+        if Phone.active && !root.tel && !LibraryState.in-folder: Flickable {
             height: 36px;
             content-width: offline-chips.preferred-width;
             offline-chips := HorizontalLayout {
@@ -491,7 +517,7 @@ export component LibraryPage inherits Rectangle {
         }
 
         // Telefon: filtre çipleri yatay kayar (sıralama çipleri yok).
-        if !root.offline-view && !LibraryState.in-folder && Phone.active: Flickable {
+        if !root.offline-view && !LibraryState.in-folder && Phone.active && !root.tel: Flickable {
             height: phone-chips.preferred-height;
             content-width: phone-chips.preferred-width;
             phone-pill := LiquidPill { }
@@ -685,7 +711,11 @@ export component LibraryPage inherits Rectangle {
                 clicked => { LibraryState.density = i; LibraryState.density-committed(i); }
             }
         }
-        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density < 2: ListView {
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && root.tel && root.gorunum < 2: ListView {
+            vertical-stretch: 1;
+            for card in LibraryState.items: TelKitapSatir { it: card; sikisik: root.gorunum == 0; }
+        }
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && !root.tel && root.gorunum < 2: ListView {
             vertical-stretch: 1;
             for card in LibraryState.items: Rectangle {
                 height: LibraryState.density == 0 ? (Phone.active ? 48px : 32px) : 64px;
@@ -719,10 +749,10 @@ export component LibraryPage inherits Rectangle {
                 KeyFocus { activate => { Pages.open-card(card); } }
             }
         }
-        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && LibraryState.density >= 2: CardGrid {
+        if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && root.gorunum >= 2: CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
-            dense: LibraryState.density == 2;
+            dense: root.gorunum == 2;
         }
         if LayoutSlots.bos-durum == 0 && (!root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3): EmptyState {
             vertical-stretch: 1;

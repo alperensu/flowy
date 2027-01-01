@@ -1,5 +1,5 @@
 import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, HomeState, Pages, SidebarItem } from "../../state.slint";
+import { AppState, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
 import { IconButton } from "../../components/buttons.slint";
 import { KeyFocus } from "../../components/focus.slint";
 
@@ -33,6 +33,9 @@ export global Flowfy {
             pinned: it.pinned,
         });
     }
+
+    // Telefonda kütüphanenin görünümü: kullanıcı seçene kadar taslaktaki gibi liste.
+    out property <int> kitap-gorunum: LibraryState.density-chosen ? LibraryState.density : 1;
 
     // Yükseltilmiş yüzeyler: düğme zemini, üstüne gelinen ya da seçili yüzey.
     out property <color> el: #1f1f1f;

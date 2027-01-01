@@ -22,7 +22,9 @@ export component BottomSheet inherits Rectangle {
     callback close();
 
     // 28 dp köşe yarıçapı, 32x4 dp tutamaç, 48 dp tutamaç bölgesi (Material 3).
-    property <length> head-h: 40px;
+    // Flowfy: 36x4 tutamaç, 24 px bölge, 16 px köşe.
+    property <bool> duz: Theme.kind == 7;
+    property <length> head-h: root.duz ? 24px : 40px;
     // Alt boşluk: klavye kapalıyken gezinme boşluğu, açıkken klavyenin yüksekliği.
     out property <length> eff-bottom: Keyboard.bottom(root.bottom-inset, Keyboard.height);
     property <length> max-h: Keyboard.height > 0px ? root.height - root.top-inset : (root.height - root.top-inset) * root.max-part;
@@ -64,8 +66,8 @@ export component BottomSheet inherits Rectangle {
     }
 
     scrim := Rectangle {
-        background: Theme.overlay;
-        property <float> base: root.entered && !root.leaving ? 0.55 : 0.0;
+        background: root.duz ? #000000 : Theme.overlay;
+        property <float> base: root.entered && !root.leaving ? (root.duz ? 0.65 : 0.55) : 0.0;
         opacity: self.base * (1 - clamp(root.drag-y / root.panel-h, 0, 1));
         animate opacity { duration: root.dragging ? 0ms : Motion.menus; easing: Motion.ease; }
         TouchArea {
@@ -82,9 +84,9 @@ export component BottomSheet inherits Rectangle {
         width: root.width;
         height: root.shown-h;
         y: root.height - self.height + root.off;
-        background: Theme.popup;
+        background: root.duz ? #1f1f1f : Theme.popup;
         // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
-        border-radius: Theme.corner(28px);
+        border-radius: root.duz ? 16px : Theme.corner(28px);
         accessible-role: groupbox;
         accessible-label: root.label;
         clip: true;
@@ -97,12 +99,12 @@ export component BottomSheet inherits Rectangle {
             Rectangle {
                 height: root.head-h;
                 Rectangle {
-                    y: 12px;
+                    y: root.duz ? 8px : 12px;
                     x: (parent.width - self.width) / 2;
-                    width: 32px;
+                    width: root.duz ? 36px : 32px;
                     height: 4px;
                     border-radius: Theme.corner(2px);
-                    background: Theme.text.with-alpha(0.32);
+                    background: root.duz ? #7c7c7c : Theme.text.with-alpha(0.32);
                 }
                 handle := TouchArea {
                     pointer-event(e) => {
