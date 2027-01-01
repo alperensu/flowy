@@ -128,6 +128,11 @@ impl PinKind {
 pub const MAX_PINS: i64 = 4;
 /// Rows kept in `played_sources` (the oldest are pruned).
 pub const MAX_PLAYED_SOURCES: i64 = 200;
+/// Rows kept besides the newest ones because they were listened to the most.
+const KEPT_MOST_PLAYED: i64 = 50;
+
+/// Listens counted and last play time of each source, by `(kind, key)`.
+pub type SourceStats = std::collections::HashMap<(String, String), (u32, i64)>;
 
 /// A source (album, playlist, artist) the user started playback from.
 #[derive(Debug, Clone, PartialEq)]
@@ -139,6 +144,8 @@ pub struct PlayedSource {
     pub subtitle: String,
     pub art_url: String,
     pub played_at: i64,
+    /// Tracks counted as listened to while playing from this source.
+    pub plays: u32,
 }
 
 pub(crate) fn track_from_json(json: String) -> rusqlite::Result<Track> {
@@ -919,7 +926,7 @@ impl Store {
     /// "album" or "artist"; `key` is its route id). The play time is strictly later than every
     /// earlier one, so two plays within one clock tick keep their order. Empty `title`,
     /// `subtitle` or `art_url` keep what is stored. The table keeps the newest
-    /// [`MAX_PLAYED_SOURCES`] rows.
+    /// [`MAX_PLAYED_SOURCES`] rows and the most listened ones besides.
     pub fn touch_played_source(
         &self,
         kind: &str,
@@ -962,8 +969,11 @@ impl Store {
         tx.execute(
             "DELETE FROM played_sources WHERE (kind, key) NOT IN
                  (SELECT kind, key FROM played_sources
-                  ORDER BY played_at DESC, kind, key LIMIT ?1)",
-            params![MAX_PLAYED_SOURCES],
+                  ORDER BY played_at DESC, kind, key LIMIT ?1)
+             AND (kind, key) NOT IN
+                 (SELECT kind, key FROM played_sources WHERE plays > 0
+                  ORDER BY plays DESC, played_at DESC, kind, key LIMIT ?2)",
+            params![MAX_PLAYED_SOURCES, KEPT_MOST_PLAYED],
         )?;
         tx.commit()?;
         Ok(())
@@ -974,7 +984,7 @@ impl Store {
         let conn = self.conn();
         let mut stmt = conn.prepare(
             "SELECT kind, key, COALESCE(title, ''), COALESCE(subtitle, ''),
-                    COALESCE(art_url, ''), played_at
+                    COALESCE(art_url, ''), played_at, plays
              FROM played_sources ORDER BY played_at DESC, kind, key",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -985,9 +995,50 @@ impl Store {
                 subtitle: r.get(3)?,
                 art_url: r.get(4)?,
                 played_at: r.get(5)?,
+                plays: u32::try_from(r.get::<_, i64>(6)?).unwrap_or(0),
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// A track played from this source counted as listened to. A source that was never
+    /// recorded by [`Store::touch_played_source`] gets no row.
+    pub fn count_source_play(&self, kind: &str, key: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "UPDATE played_sources SET plays = plays + 1 WHERE kind = ?1 AND key = ?2",
+            params![kind, key],
+        )?;
+        Ok(())
+    }
+
+    /// The counts the lists are ordered by: read once, then the same until
+    /// [`Store::refresh_source_stats`], so a list never moves while it is looked at.
+    pub fn source_stats(&self) -> anyhow::Result<SourceStats> {
+        let kept = self.source_order.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(stats) = &*kept {
+            return Ok(stats.clone());
+        }
+        drop(kept);
+        let stats = self.read_source_stats()?;
+        *self.source_order.lock().unwrap_or_else(|e| e.into_inner()) = Some(stats.clone());
+        Ok(stats)
+    }
+
+    /// Takes the current counts for the order. True when they differ from the ones in use.
+    pub fn refresh_source_stats(&self) -> anyhow::Result<bool> {
+        let stats = self.read_source_stats()?;
+        let mut kept = self.source_order.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = kept.as_ref() != Some(&stats);
+        *kept = Some(stats);
+        Ok(changed)
+    }
+
+    fn read_source_stats(&self) -> anyhow::Result<SourceStats> {
+        Ok(self
+            .played_sources()?
+            .into_iter()
+            .map(|p| ((p.kind, p.key), (p.plays, p.played_at)))
+            .collect())
     }
 }
 

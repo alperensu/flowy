@@ -422,6 +422,57 @@ fn played_sources_are_ordered_by_last_play_and_pruned() {
 }
 
 #[test]
+fn listens_are_counted_only_for_recorded_sources() {
+    let s = Store::open_in_memory().unwrap();
+    s.count_source_play("album", "a").unwrap();
+    assert!(s.played_sources().unwrap().is_empty());
+    s.touch_played_source("album", "a", "Albüm", "", "")
+        .unwrap();
+    assert_eq!(s.played_sources().unwrap()[0].plays, 0);
+    s.count_source_play("album", "a").unwrap();
+    s.count_source_play("album", "a").unwrap();
+    // Yeniden çalmak sayıyı sıfırlamaz.
+    s.touch_played_source("album", "a", "", "", "").unwrap();
+    assert_eq!(s.played_sources().unwrap()[0].plays, 2);
+}
+
+#[test]
+fn the_order_keeps_its_counts_until_refreshed() {
+    let s = Store::open_in_memory().unwrap();
+    s.touch_played_source("album", "a", "Albüm", "", "")
+        .unwrap();
+    let key = ("album".to_string(), "a".to_string());
+    assert_eq!(s.source_stats().unwrap()[&key].0, 0);
+    s.count_source_play("album", "a").unwrap();
+    assert_eq!(s.source_stats().unwrap()[&key].0, 0);
+    assert!(s.refresh_source_stats().unwrap());
+    assert_eq!(s.source_stats().unwrap()[&key].0, 1);
+    assert!(!s.refresh_source_stats().unwrap());
+}
+
+#[test]
+fn pruning_keeps_the_most_listened_sources() {
+    let t = Arc::new(AtomicI64::new(100));
+    let clock = t.clone();
+    let s = Store::open_in_memory()
+        .unwrap()
+        .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
+    s.touch_played_source("local", "7", "", "", "").unwrap();
+    s.count_source_play("local", "7").unwrap();
+    s.touch_played_source("album", "silent", "t", "", "")
+        .unwrap();
+    for i in 0..(flowy_store::MAX_PLAYED_SOURCES + 5) {
+        t.store(1000 + i, Ordering::SeqCst);
+        s.touch_played_source("album", &format!("m{i}"), "t", "", "")
+            .unwrap();
+    }
+    let all = s.played_sources().unwrap();
+    assert_eq!(all.len() as i64, flowy_store::MAX_PLAYED_SOURCES + 1);
+    assert!(all.iter().any(|p| p.key == "7" && p.plays == 1));
+    assert!(all.iter().all(|p| p.key != "silent"));
+}
+
+#[test]
 fn playlist_entries_record_when_they_were_added_and_undo_keeps_it() {
     let t = Arc::new(AtomicI64::new(100));
     let clock = t.clone();
