@@ -1,4 +1,4 @@
-import { Theme, Motion } from "../../theme.slint";
+import { Theme, Motion, Phone } from "../../theme.slint";
 
 // Sayfanın üstünden siyaha eriyen kapak ışığı. Görsel Rust'ta bir kez bulanıklaştırılıp koyultulur
 // (`src/flowtube.rs`): burada yalnız esnetilir, süren bir hareket yoktur.
@@ -7,7 +7,7 @@ export global Isik {
     in-out property <image> ana;
     in-out property <image> liste;
     in-out property <image> soz;
-    // (kapak, kip): 0 ana, 1 liste, 2 telefon sözleri.
+    // (kapak, kip): 0 ana, 1 liste, 2 telefon sözleri, 3 telefon ana, 4 telefon listesi.
     callback iste(image, int);
     // Kapağın baskın rengi (arama kartının zemini).
     pure callback renk(image) -> color;
@@ -25,11 +25,14 @@ export component IsikZemin inherits Rectangle {
     in property <length> liste-kayma;
     background: Theme.bg;
     clip: true;
-    init => {
-        if !Theme.lite { Isik.iste(root.kapak, 0); Isik.iste(root.liste-kapak, 1); }
+    property <bool> tel: Phone.active;
+    function iste() {
+        if !Theme.lite { Isik.iste(root.kapak, root.tel ? 3 : 0); Isik.iste(root.liste-kapak, root.tel ? 4 : 1); }
     }
-    changed kapak => { if !Theme.lite { Isik.iste(root.kapak, 0); } }
-    changed liste-kapak => { if !Theme.lite { Isik.iste(root.liste-kapak, 1); } }
+    init => { root.iste(); }
+    changed tel => { root.iste(); }
+    changed kapak => { if !Theme.lite { Isik.iste(root.kapak, root.tel ? 3 : 0); } }
+    changed liste-kapak => { if !Theme.lite { Isik.iste(root.liste-kapak, root.tel ? 4 : 1); } }
     Image {
         x: 0;
         y: 0;

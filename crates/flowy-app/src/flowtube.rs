@@ -12,7 +12,7 @@ use crate::{AppWindow, Isik, MenuEntry, Theme};
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
 
 /// 0 ana sayfa ve kütüphane, 1 liste, 2 telefon sözleri.
-const KIPLER: usize = 3;
+const KIPLER: usize = 5;
 /// Işığın en parlak yerinde ışıklılık tavanı: üstüne gelinen satırda bile ikinci derece yazı 4,5:1 kalır.
 const TAVAN: f32 = 0.0595;
 const ZEMIN: f32 = 3.0;
@@ -101,7 +101,11 @@ fn baglan(ui: &AppWindow, hemen: bool) {
             yaz(&ui, kip, resim);
         }
     });
-    ui.global::<Isik>().on_renk(|resim| baskin(&resim));
+    ui.global::<Isik>().on_renk(|resim| {
+        resim
+            .to_rgba8()
+            .map_or_else(slint::Color::default, |p| baskin(&p))
+    });
     let weak = ui.as_weak();
     ui.global::<Isik>().on_iste(move |resim, kip| {
         let (Some(ui), Ok(kip)) = (weak.upgrade(), usize::try_from(kip)) else {
@@ -147,8 +151,8 @@ fn baglan(ui: &AppWindow, hemen: bool) {
 fn yaz(ui: &AppWindow, kip: usize, resim: Image) {
     let g = ui.global::<Isik>();
     match kip {
-        0 => g.set_ana(resim),
-        1 => g.set_liste(resim),
+        0 | 3 => g.set_ana(resim),
+        1 | 4 => g.set_liste(resim),
         _ => g.set_soz(resim),
     }
 }
@@ -166,21 +170,11 @@ fn isiklilik([r, g, b]: [f32; 3]) -> f32 {
     0.2126 * dogrusal(r) + 0.7152 * dogrusal(g) + 0.0722 * dogrusal(b)
 }
 
-/// Kapağın baskın rengi: seyrek örnekler doygunluklarıyla ağırlıklanır.
-fn baskin(resim: &Image) -> slint::Color {
-    let Some(p) = resim.to_rgba8() else {
-        return slint::Color::default();
-    };
-    let adim = (p.as_slice().len() / 400).max(1) | 1;
-    let mut toplam = [0.0f32; 4];
-    for r in p.as_slice().iter().step_by(adim) {
-        let [a, b, c] = [r.r, r.g, r.b].map(f32::from);
-        let agirlik = 4.0 + a.max(b).max(c) - a.min(b).min(c);
-        for (t, v) in toplam.iter_mut().zip([a, b, c, 1.0]) {
-            *t += v * agirlik;
-        }
-    }
-    let [r, g, b] = [0, 1, 2].map(|i| (toplam[i] / toplam[3].max(1.0)) as u8);
+/// Kapağın baskın rengi. Seyrek örnek yeter.
+fn baskin(p: &Pixels) -> slint::Color {
+    let adim = (p.as_slice().len() / 4000).max(1) | 1;
+    let ornek: Vec<_> = p.as_slice().iter().step_by(adim).copied().collect();
+    let [r, g, b] = crate::plakci::raf::baskin(&ornek).unwrap_or_default();
     slint::Color::from_rgb_u8(r, g, b)
 }
 
@@ -190,8 +184,18 @@ fn ciz(kip: usize, kapak: &Pixels) -> Pixels {
     let (w, h, guc, son) = [
         (260u32, 98u32, 0.30f32, 1.0f32),
         (260, 184, 0.62, 0.95),
-        (130, 220, 0.52, 0.0),
+        (130, 220, 0.26, 0.0),
+        (130, 110, 0.34, 1.0),
+        (130, 190, 0.62, 0.95),
     ][kip];
+    // Söz sayfasında ışık kapağın baskın rengiyle yarı yarıya karışır, altı da o rengin koyusudur.
+    let (ton, pay, zemin) = if kip == 2 {
+        let t = baskin(kapak);
+        let t = [t.red(), t.green(), t.blue()].map(f32::from);
+        (t, 0.5, t.map(|c| c * 0.088))
+    } else {
+        ([0.0; 3], 0.0, [ZEMIN; 3])
+    };
     let kaynak = RgbaImage::from_raw(kapak.width(), kapak.height(), kapak.as_bytes().to_vec())
         .unwrap_or_else(|| RgbaImage::new(1, 1));
     // Küçük kopyada bulanıklaştırıp büyütmek aynı yumuşaklığı çok daha ucuza verir.
@@ -210,7 +214,8 @@ fn ciz(kip: usize, kapak: &Pixels) -> Pixels {
             1.0
         };
         let g_ = guc * uzak * f32::from(a) / 255.0;
-        let mut renk = [r, g, b].map(|c| f32::from(c) * g_ + ZEMIN * (1.0 - g_));
+        let mut renk = [(r, 0), (g, 1), (b, 2)]
+            .map(|(c, k)| (f32::from(c) * (1.0 - pay) + ton[k] * pay) * g_ + zemin[k] * (1.0 - g_));
         let isik = isiklilik(renk);
         if isik > TAVAN {
             // Doğrusal ışıkta oranlamak tonu korur; sRGB üssü yaklaşık 2,2'dir, kalan fark aşağı kırpılır.
@@ -297,7 +302,7 @@ mod tests {
                         assert!(oran >= 4.5, "{rgb:?} kip {kip} perde {perde}: {oran:.2}");
                     }
                 }
-                if kip < 2 {
+                if kip != 2 {
                     let son = isik.as_slice().last().unwrap();
                     assert!(son.r <= 6 && son.g <= 6 && son.b <= 6, "altı siyah değil");
                 }

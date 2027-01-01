@@ -1,7 +1,7 @@
 //! Plakçı temasının Rust tarafı: üst sıranın sürükleme alanı ve daire plak göbeği.
 //! Düzenler `ui/themes/plakci`de, uygulama durumu ortak global'lerdedir.
 
-mod raf;
+pub(crate) mod raf;
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};

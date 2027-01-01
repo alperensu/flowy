@@ -127,9 +127,9 @@ export component Card inherits Rectangle {
         }
         if root.cover.width == 0 && root.placeholder-icon.width > 0 && !root.liked-tile: Image {
             source: root.placeholder-icon;
-            width: root.duz ? 48% : 40%;
-            height: root.duz ? 48% : 40%;
-            colorize: root.duz ? Theme.text-2 : Theme.text-3;
+            width: root.duz ? 48% : root.tube ? 42% : 40%;
+            height: root.duz ? 48% : root.tube ? 42% : 40%;
+            colorize: root.tube ? Theme.text : root.duz ? Theme.text-2 : Theme.text-3;
         }
 
         Image {

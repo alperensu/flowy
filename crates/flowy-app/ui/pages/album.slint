@@ -646,7 +646,7 @@ export component TrackListPage inherits Rectangle {
 
     if root.tube-sutun && DetailState.status == 1: FlowtubeSutun {
         property <length> kisa: root.height < 540px ? 160px : 240px;
-        x: root.tube-kenar + 9px;
+        x: root.tube-kenar - 15px;
         y: root.height < 540px ? 15px : 63px;
         width: 288px;
         height: root.height - self.y;

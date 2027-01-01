@@ -129,7 +129,7 @@ export component SongIdentity inherits Rectangle {
     artist-measure := Text {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;
-        text: AppState.now.has-track ? AppState.now.artist : root.empty-hint;
+        text: !AppState.now.has-track ? root.empty-hint : AppState.now.artist + (Theme.kind == 9 && root.album != "" ? " • " + root.album : "");
         font-family: Theme.font-text;
         font-size: root.artist-size;
         wrap: no-wrap;

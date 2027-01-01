@@ -98,11 +98,13 @@ component Yazilar inherits VerticalLayout {
         TouchArea { enabled: DetailState.local; double-clicked => { DetailState.rename(); } }
     }
     if DetailState.local || DetailState.subtitle != "": Rectangle {
-        height: 24px * Settings.text-scale;
+        height: 8px + 20px * Settings.text-scale;
         Text {
+            y: 8px;
             width: 100%;
+            height: parent.height - 8px;
             horizontal-alignment: root.hiza;
-            vertical-alignment: bottom;
+            vertical-alignment: center;
             text: DetailState.subtitle != "" ? DetailState.subtitle : @tr("Senin listen");
             font-size: Flowfy.yazi(12px);
             font-weight: 500;
@@ -120,6 +122,7 @@ component Yazilar inherits VerticalLayout {
             KeyFocus { enabled: root.bag; radius: 4px; activate => { AppState.navigate(Page.artist, DetailState.artist-id); } }
         }
     }
+    Rectangle { height: 8px; }
     Text {
         property <string> tur: DetailState.local ? @tr("Çalma listesi") : DetailState.eyebrow;
         text: self.tur + (self.tur != "" && DetailState.meta != "" ? (root.orta ? "\n" : " • ") : "") + DetailState.meta;

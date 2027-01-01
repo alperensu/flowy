@@ -186,7 +186,7 @@ component Haplar inherits Rectangle {
                 clicked => { AudioState.tune-open = true; }
             }
             Cip { hap: true; secilir: false; enabled: root.var; icon: @image-url("../../icons/list-music.svg"); text: @tr("Benzer"); clicked => { Flowtube.soz-ac(2); } }
-            Cip { hap: true; secilir: false; enabled: root.var; icon: @image-url("../../icons/disa.svg"); text: @tr("Paylaş"); clicked => { NowState.share-now(); } }
+            Cip { hap: true; secilir: false; enabled: root.var; icon: @image-url("../../icons/ok-disa.svg"); text: @tr("Paylaş"); clicked => { NowState.share-now(); } }
         }
     }
 }
@@ -546,8 +546,8 @@ export component TelSoz inherits Rectangle {
             width: parent.width - 60px;
             height: parent.height - 64px - (LyricCard.selecting ? root.bottom-inset : 0px);
             boy: 20px * Settings.text-scale;
-            ust: 38px;
-            ara: 16px;
+            ust: 39px;
+            ara: 19px;
             gecmis: #ffffff80;
             parlak: #ffffff;
             gelecek: #ffffff80;
@@ -573,7 +573,7 @@ export component TelSoz inherits Rectangle {
                 birincil: true;
                 height: 44px;
                 sol: 20px;
-                icon: @image-url("../../icons/disa.svg");
+                icon: @image-url("../../icons/ok-disa.svg");
                 text: @tr("Paylaş");
                 label: @tr("Söz kartı");
                 clicked => { LyricCard.begin(); }

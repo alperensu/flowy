@@ -97,14 +97,14 @@ export component TelKonum inherits Rectangle {
     }
     Text {
         x: 0;
-        y: 22px;
+        y: root.ray == #ffffff4d ? 22px : 25px;
         text: surgu.dragging ? Plakci.sure(root.simdi) : AppState.position-text;
         font-size: Flowfy.yazi(12px);
         color: root.ray == #ffffff4d ? #ffffffc7 : #ffffff;
     }
     Text {
         x: parent.width - self.width;
-        y: 22px;
+        y: root.ray == #ffffff4d ? 22px : 25px;
         text: root.sure <= 0 ? "0:00" : root.kalan ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : AppState.now.duration-text;
         font-size: Flowfy.yazi(12px);
         color: root.ray == #ffffff4d ? #ffffffc7 : #ffffff;

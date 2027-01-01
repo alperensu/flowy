@@ -85,8 +85,8 @@ component MenuItemRow inherits Rectangle {
             : root.tube && root.entry.icon == "heart-fill" ? @image-url("../icons/begen-dolu.svg")
             : root.entry.icon == "sonra" ? @image-url("../icons/skip-forward.svg")
             : root.entry.icon == "listeye" ? @image-url("../icons/list-plus.svg")
-            : root.entry.icon == "disa" ? @image-url("../icons/disa.svg")
-            : root.tube && root.entry.icon == "share-2" ? @image-url("../icons/disa.svg")
+            : root.entry.icon == "disa" && !root.tube ? @image-url("../icons/disa.svg")
+            : root.tube && (root.entry.icon == "share-2" || root.entry.icon == "disa") ? @image-url("../icons/ok-disa.svg")
             : Theme.kind == 7 && root.entry.icon == "heart" ? @image-url("../icons/circle-plus.svg")
             : Theme.kind == 7 && root.entry.icon == "heart-fill" ? @image-url("../icons/circle-check-fill.svg")
             : Theme.kind == 7 && root.entry.icon == "download" ? @image-url("../icons/asagi-daire.svg")
@@ -365,7 +365,7 @@ component MenuKutusu inherits Rectangle {
         Image {
             height: 22px;
             source: root.entry.icon == "sonra" ? @image-url("../icons/skip-forward.svg")
-                : root.kart ? @image-url("../icons/disa.svg") : @image-url("../icons/list-plus.svg");
+                : root.kart ? @image-url("../icons/ok-disa.svg") : @image-url("../icons/list-plus.svg");
             colorize: Theme.text;
         }
         Text {
@@ -397,6 +397,7 @@ component PhoneMenuSheet inherits BottomSheet {
     pure function ustte(icon: string) -> bool {
         return root.sarki && (icon == "sonra" || icon == "listeye" || icon == "disa" || icon == "heart" || icon == "heart-fill");
     }
+    property <length> baslik-alt: root.tube ? 12px : 8px;
     property <length> baslik-h: root.tube ? max(60px, 52px * Settings.text-scale) + 1px : root.kapakli ? max(60px, 52px * Settings.text-scale) : 40px;
     max-part: root.kapakli ? 0.88 : 0.78;
     content-h: (root.in-sub ? 52px : (MenuState.title != "" ? root.baslik-h : 0px)) + (root.sarki ? root.kutu-h + 22px : 0px) + (root.in-sub && MenuState.sub-search ? 52px : 0px)
@@ -409,7 +410,7 @@ component PhoneMenuSheet inherits BottomSheet {
         property <length> yazi-x: MenuState.art.width > 0 ? 60px + (root.tube ? 20px : 16px) : self.sol;
         if MenuState.art.width > 0: Rectangle {
             x: parent.sol;
-            y: (parent.height - 8px - self.height) / 2;
+            y: (parent.height - root.baslik-alt - self.height) / 2;
             width: 48px;
             height: 48px;
             border-radius: 4px;
@@ -420,15 +421,17 @@ component PhoneMenuSheet inherits BottomSheet {
             x: parent.yazi-x;
             y: 0;
             width: parent.width - self.x - (root.sarki ? 120px : 16px);
-            height: parent.height - 8px;
+            height: parent.height - root.baslik-alt;
             alignment: center;
+            spacing: root.tube ? 3px : 0px;
             Text { text: MenuState.title; font-size: 16px * Settings.text-scale; font-weight: root.tube ? 500 : 400; color: Theme.text; overflow: elide; }
             if MenuState.subtitle != "": Text { text: MenuState.subtitle; font-size: 14px * Settings.text-scale; color: Theme.text-2; overflow: elide; }
         }
         if root.sarki: Rectangle {
             x: parent.width - 116px;
+            y: 0;
             width: 104px;
-            height: parent.height - 8px;
+            height: parent.height - root.baslik-alt;
             for e in MenuState.entries: Rectangle {
                 property <bool> red: e.icon == "ban";
                 property <bool> dolu: e.icon == "heart-fill";

@@ -127,17 +127,19 @@ export component Cip inherits Rectangle {
     in property <bool> secilir: true;
     in property <bool> enabled: true;
     in property <bool> kucuk;
+    // Telefonda raf başlığının yanındaki 28 px düğme.
+    in property <bool> ince;
     in property <bool> cizgili;
     // Yuvarlak uçlu düğme; `birincil` beyaz dolgulu.
     in property <bool> hap;
     in property <bool> birincil;
-    in property <length> sol: root.hap ? 16px : 12px;
-    in property <length> yazi: 14px;
+    in property <length> sol: root.hap && !root.ince ? 16px : 12px;
+    in property <length> yazi: root.ince ? 12px : 14px;
     property <bool> beyaz: root.selected || root.birincil;
     property <color> renk: root.beyaz ? #030303 : root.enabled ? Theme.text : Theme.text.with-alpha(0.4);
     out property <length> dogal: ic.preferred-width;
     callback clicked;
-    height: Flowfy.boy(root.kucuk ? 32px : 36px);
+    height: Flowfy.boy(root.ince ? 28px : root.kucuk ? 32px : 36px);
     width: root.dogal;
     horizontal-stretch: 0;
     border-radius: root.hap ? self.height / 2 : 8px;
@@ -175,7 +177,7 @@ export component Cip inherits Rectangle {
         }
     }
     ta := TouchArea {
-        y: Phone.active ? -6px : 0px;
+        y: !Phone.active ? 0px : root.ince ? -10px : -6px;
         height: parent.height - 2 * self.y;
         enabled: root.enabled;
         mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
@@ -388,7 +390,7 @@ export component RafBasligi inherits HorizontalLayout {
             label: root.eylem + ": " + root.title;
             hap: true;
             cizgili: true;
-            kucuk: Phone.active;
+            ince: Phone.active;
             clicked => { root.eylem-secildi(); }
         }
     }

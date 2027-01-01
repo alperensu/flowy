@@ -26,7 +26,7 @@ component Surgu inherits VerticalLayout {
         Text { text: root.deger; font-size: Flowfy.yazi(root.punto); font-weight: root.tube ? 500 : 700; color: Theme.text; }
     }
     HorizontalLayout {
-        padding-left: root.tube ? 0px : 6px;
+        padding-left: 6px;
         padding-right: self.padding-left;
         Slider {
             height: 16px;
@@ -67,20 +67,20 @@ component Satir inherits Rectangle {
     HorizontalLayout {
         padding-left: root.tel ? 20px : root.tube ? 16px : 12px;
         padding-right: self.padding-left;
-        spacing: root.tel ? 18px : root.tube ? 16px : 12px;
+        spacing: root.tel ? (root.tube ? 20px : 18px) : root.tube ? 16px : 12px;
         VerticalLayout {
             alignment: center;
             Image {
-                width: root.tel ? 22px : root.tube ? 20px : 16px;
+                width: root.tel ? (root.tube ? 23px : 22px) : root.tube ? 20px : 16px;
                 height: self.width;
                 source: root.icon;
-                colorize: root.tel ? Theme.text-2 : Theme.text;
+                colorize: root.tel && !root.tube ? Theme.text-2 : Theme.text;
             }
         }
         Text {
             text: root.text;
             font-size: Flowfy.yazi(root.tel ? 16px : 14px);
-            color: #ffffffe6;
+            color: root.tube ? #ffffff : #ffffffe6;
             vertical-alignment: center;
         }
         Text {
@@ -99,7 +99,7 @@ component Satir inherits Rectangle {
                 width: root.tel ? 18px : 16px;
                 height: self.width;
                 source: root.acik ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-right.svg");
-                colorize: root.tel ? Theme.text-2 : Theme.text;
+                colorize: root.tel && !root.tube ? Theme.text-2 : Theme.text;
             }
         }
     }
@@ -264,7 +264,7 @@ export component Hiz inherits VerticalLayout {
         Text {
             horizontal-stretch: 1;
             text: @tr("Hız ve ton");
-            font-size: Flowfy.yazi(root.tel ? 20px : 16px);
+            font-size: Flowfy.yazi(root.tel ? (root.tube ? 18px : 20px) : 16px);
             font-weight: root.tube ? 500 : 700;
             color: Theme.text;
             vertical-alignment: center;

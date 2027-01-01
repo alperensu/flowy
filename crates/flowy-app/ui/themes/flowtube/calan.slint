@@ -193,6 +193,7 @@ export component AkorSutunu inherits Rectangle {
             }
             VerticalLayout {
                 padding-bottom: 14px;
+                spacing: 3px;
                 if NowState.chord-key-text != "": Ad { text: NowState.chord-key-text; wrap: word-wrap; }
                 Text {
                     text: @tr("Otomatik algılandı — hatalı olabilir");
@@ -204,7 +205,8 @@ export component AkorSutunu inherits Rectangle {
             HorizontalLayout {
                 alignment: start;
                 spacing: 8px;
-                padding-bottom: 14px;
+                padding-top: 3px;
+                padding-bottom: 16px;
                 for ad[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Cip {
                     text: ad;
                     kucuk: true;
@@ -533,8 +535,8 @@ export component FlowtubeCalan inherits Rectangle {
                 y: 49px;
                 height: parent.height - 49px - (root.sozlu ? 46px : 0px);
                 boy: 22px * Settings.text-scale;
-                ust: 26px;
-                ara: 17px;
+                ust: 28px;
+                ara: 20px;
                 gecmis: #ffffff80;
                 parlak: #ffffff;
                 gelecek: #ffffff80;

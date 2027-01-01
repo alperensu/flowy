@@ -292,7 +292,7 @@ export component LyricsPanel inherits Rectangle {
                         y: root.picking ? Theme.sp-6 : 0px;
                         width: parent.width;
                         text: l;
-                        font-family: root.yalin ? Theme.font-display : Theme.font-text;
+                        font-family: root.yalin && Theme.kind != 9 ? Theme.font-display : Theme.font-text;
                         font-weight: root.yalin ? 700 : Theme.kind == 0 ? 0 : Theme.w-text;
                         font-size: (root.yalin ? root.boy * 0.75 : root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
                         color: root.yalin ? (root.picking && !plain-row.picked ? root.gelecek : root.parlak) : root.picking && !plain-row.picked ? Theme.screen-text-2 : Theme.screen-text;
@@ -336,7 +336,7 @@ export component LyricsPanel inherits Rectangle {
                 text: line;
                 sub: root.reading(i);
                 sub-color: root.yalin ? (self.on ? root.parlak : root.gelecek) : self.on && !root.picking ? Theme.screen-text : Theme.screen-text-2;
-                font-family: Theme.kind == 3 ? Theme.font-text : Theme.font-display;
+                font-family: Theme.kind == 3 || Theme.kind == 9 ? Theme.font-text : Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
                 font-size: root.yalin ? root.boy * Settings.lyric-scale
                     : Theme.siyah && (!root.large || Phone.active) ? (self.on && !root.picking ? (Phone.active ? 27px : 30px) : Phone.active ? 21px : 24px) * Settings.text-scale * Settings.lyric-scale

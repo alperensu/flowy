@@ -305,7 +305,7 @@ export component SearchPage inherits Rectangle {
             : root.ustte && root.tube ? (root.sonuclu && (SearchState.tab == 5 || root.kitapta)) || (!root.typing && SearchState.status == 0) ? 0px : root.tube-kenar + (root.sonuclu && SearchState.tab >= 1 && SearchState.tab <= 3 ? 15px : 0px)
             : root.ustte ? ((root.sonuclu && (SearchState.tab == 5 || root.kitapta)) || (!root.typing && SearchState.status == 0) ? 0px : root.sonuclu && SearchState.tab >= 1 && SearchState.tab <= 3 ? 12px : 24px) : Theme.sp-32;
         padding-right: root.ustte || root.tel ? self.padding-left : Theme.sp-16;
-        padding-top: root.tel ? 0px : root.ustte ? (root.sonuclu ? (root.tube ? 23px : 16px) + Flowfy.boy(32px) : root.tube ? 5px : 0px) : Theme.sp-32;
+        padding-top: root.tel ? 0px : root.ustte ? (root.sonuclu ? (root.tube ? 19px : 16px) + Flowfy.boy(32px) : root.tube ? 5px : 0px) : Theme.sp-32;
         spacing: root.tel ? 12px : Theme.sp-16;
 
         if root.tel && !root.tube: TelUst { text: @tr("Ara"); padding-left: 16px - root.tel-pay; }

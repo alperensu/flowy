@@ -701,8 +701,8 @@ export component ShelfView inherits VerticalLayout {
         let offset = clamp(-shelf.content-x, (root.selected + 1) * root.stride - root.gap - shelf.width, root.selected * root.stride);
         shelf.scroll-to({ x: max(0px, offset), y: 0px }, ScrollBehavior.instant);
     }
-    spacing: root.tube ? (Phone.active ? 12px : 16px) : root.duz ? (Phone.active ? 12px : 2px) : Theme.sp-8;
-    padding-bottom: root.tube ? (Phone.active ? 24px : 22px) : root.duz ? (Phone.active ? 20px : 14px) : 0px;
+    spacing: root.tube ? (Phone.active ? 14px : 16px) : root.duz ? (Phone.active ? 12px : 2px) : Theme.sp-8;
+    padding-bottom: root.tube ? (Phone.active ? 26px : 39px) : root.duz ? (Phone.active ? 20px : 14px) : 0px;
 
     if root.tube: HorizontalLayout {
         padding-left: root.baslik-pay;
@@ -1179,7 +1179,7 @@ component TrackRowBody inherits Rectangle {
         normal: Theme.screen-text, secondary: Theme.screen-text-2, muted: Theme.screen-text-2,
         active: Theme.screen-text, hover: Theme.tones.row-hover, pressed: Theme.tones.row-pressed
     } : Theme.controls;
-    background: root.active-row ? Theme.row-active-bg
+    background: root.active-row && !root.tube ? Theme.row-active-bg
         : Theme.kind == 3 ? (root.selected || root.hot ? Theme.tones.row-hover : mod(root.index, 2) == 0 ? Theme.screen-bg : Theme.tones.row-alt)
         : root.selected ? Theme.row-selected-bg
         : Drag.active ? transparent : ta.pressed ? Theme.pressed : root.hot ? Theme.hover : transparent;
@@ -1457,7 +1457,7 @@ component TrackRowBody inherits Rectangle {
             min-width: root.genis ? max(0px, 6 * root.fr - (root.show-art ? 52px : 0px)) : 0px;
             preferred-width: self.min-width;
             alignment: center;
-            spacing: root.ozet ? 3px : root.tube ? 5px : 2px;
+            spacing: root.ozet || (root.tube && Phone.active) ? 3px : root.tube ? 5px : 2px;
             HorizontalLayout {
                 spacing: Theme.sp-4;
                 Text {
@@ -1557,6 +1557,7 @@ component TrackRowBody inherits Rectangle {
                 hover-color: root.colors.normal;
                 artists: root.track.artists;
                 fallback: root.track.artist;
+                ek: root.tube && Phone.active && root.track.duration != "" ? (root.track.artist != "" ? " • " : "") + root.track.duration : "";
                 pressed => { root.note-press(); }
                 font-size: root.duz || root.tube ? Flowfy.yazi(14px) : root.phone-detail ? Theme.fs-13 : Theme.fs-12;
                 context-menu(x, y) => {

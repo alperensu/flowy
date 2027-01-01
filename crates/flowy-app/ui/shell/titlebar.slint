@@ -396,8 +396,8 @@ export component TitleBar inherits Rectangle {
         ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap
         : Settings.tb-margin;
 
-    // Flowfy'nin geri ve ileri düğmeleri üst çubuğunun kendi öbeğindedir.
-    if LayoutSlots.gezinme != 7: NavButtons {
+    // Flowfy'nin ve Flowtube'un geri ve ileri düğmeleri üst çubuğun kendi öbeğindedir.
+    if LayoutSlots.gezinme != 7 && LayoutSlots.gezinme != 9: NavButtons {
         x: root.nav-x;
         y: root.btn-y;
     }

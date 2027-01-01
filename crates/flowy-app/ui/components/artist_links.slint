@@ -54,6 +54,8 @@ component ArtistSegment inherits Text {
 export component ArtistLinks inherits HorizontalLayout {
     in property <[ArtistLink]> artists;
     in property <string> fallback;
+    // Adların arkasına eklenen düz metin (Flowtube telefon satırında süre).
+    in property <string> ek;
     in property <length> font-size: Theme.fs-12;
     in property <string> font-family;
     in property <color> base-color: Theme.text-2;
@@ -103,6 +105,13 @@ export component ArtistLinks inherits HorizontalLayout {
             color: root.base-color;
             horizontal-stretch: 0;
         }
+    }
+    if root.ek != "": Text {
+        text: root.ek;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        color: root.base-color;
+        horizontal-stretch: 0;
     }
 }
 
