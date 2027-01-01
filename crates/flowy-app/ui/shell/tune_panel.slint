@@ -7,6 +7,7 @@ import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle } from "../pages/settings_parts.slint";
 import { Chip } from "../components/page_parts.slint";
+import { Hiz } from "../themes/flowfy/hiz.slint";
 
 // Bir ayar satırı: solda ad, sağda değer, altta kaydırıcı.
 component TuneSlider inherits VerticalLayout {
@@ -291,7 +292,7 @@ component TuneContent inherits VerticalLayout {
                 AudioState.tune-open = false;
                 SettingsState.query = "";
                 SettingsState.search("");
-                SettingsState.category = 3;
+                SettingsState.aim(3);
                 AppState.navigate(Page.settings, "");
             }
         }
@@ -394,7 +395,7 @@ component ToolSlider inherits HorizontalLayout {
         horizontal-stretch: 1;
         // Yüksekliksiz kaydırıcı satırın üstüne yapışır.
         height: 44px;
-        fill: Theme.text-2;
+        fill: Theme.siyah ? Theme.accent : Theme.text-2;
         value: root.value;
         label: root.label;
         always-knob: true;
@@ -564,7 +565,7 @@ component ClassicTune inherits VerticalLayout {
             AudioState.tune-open = false;
             SettingsState.query = "";
             SettingsState.search("");
-            SettingsState.category = 3;
+            SettingsState.aim(3);
             AppState.navigate(Page.settings, "");
         }
     }
@@ -699,7 +700,10 @@ export component TunePanel inherits Rectangle {
             min-height: 0px;
             content-width: self.width;
             content-height: phone-content.preferred-height;
-            phone-content := TuneContent { }
+            phone-content := VerticalLayout {
+                if Theme.kind != 7: TuneContent { }
+                if Theme.kind == 7: Hiz { tel: true; }
+            }
         }
     }
 
@@ -726,15 +730,15 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(Theme.kind == 0 ? 344px : 360px, root.width - 2 * Theme.sp-16);
+            width: min(Theme.kind == 0 ? 344px : Theme.kind == 7 ? 300px : 360px, root.width - 2 * Theme.sp-16);
             // Kısa pencerede içerik panelin içinde kayar.
             height: min(desktop-content.preferred-height, max(160px, root.bottom-y - 2 * Theme.sp-8));
-            x: root.width - self.width - Theme.sp-16 + self.offset-x;
-            y: root.bottom-y - self.height - (Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8) + self.offset-y;
-            border-radius: Theme.r-panel;
+            x: root.width - self.width - (Theme.kind == 7 && root.width >= 760px ? 120px : Theme.sp-16) + self.offset-x;
+            y: root.bottom-y - self.height - (Theme.kind == 0 ? Theme.sp-12 : Theme.kind == 7 ? 4px : Theme.sp-8) + self.offset-y;
+            border-radius: Theme.kind == 7 ? 4px : Theme.r-panel;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            background: Theme.kind == 0 ? Theme.popup : Theme.bg;
+            background: Theme.kind == 0 || Theme.kind == 7 ? Theme.popup : Theme.bg;
             drop-shadow-blur: Theme.kind == 0 && !Theme.lite ? 24px : Theme.elevation(24px);
             drop-shadow-color: Theme.shadow;
             accessible-role: groupbox;
@@ -747,7 +751,8 @@ export component TunePanel inherits Rectangle {
                 desktop-content := VerticalLayout {
                     width: parent.width;
                     if Theme.kind == 0: ClassicTune { short: root.width < 900px; }
-                    if Theme.kind != 0: TuneContent { }
+                    if Theme.kind != 0 && Theme.kind != 7: TuneContent { }
+                    if Theme.kind == 7: Hiz { }
                 }
             }
         }

@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { ListView, AutoScroll } from "../components/autoscroll.slint";
 import { Theme, Motion, Phone } from "../theme.slint";
 import { AppState, Pages, QueueItem, NowState } from "../state.slint";
@@ -448,6 +449,7 @@ export component QueuePanel inherits VerticalLayout {
                     opacity: AppState.has-cover ? 1 : 0;
                     animate opacity { duration: Motion.base; easing: Motion.ease; }
                 }
+                if Theme.siyah: CoverLine { border-radius: Theme.r-cover-s; }
             }
             VerticalLayout {
                 alignment: center;

@@ -16,7 +16,7 @@ export struct Lens { x: length, y: length, w: length, h: length }
 
 export component LiquidPill inherits Rectangle {
     in property <duration> span: Motion.controls;
-    in property <brush> fill: Theme.text;
+    in property <brush> fill: Theme.siyah ? transparent : Theme.text;
     // Eksi ise çip köşesi.
     in property <length> radius: -1px;
     // Durağanda seçili zemini olmayan gruplar (telefon gezinmesi): sonda solarak kaybolur.

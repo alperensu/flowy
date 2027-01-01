@@ -157,7 +157,7 @@ component TelAraclar inherits HorizontalLayout {
     changed secim => {
         if OptionSheet.pick-owner == "handoff" && HandoffState.sheet-pick(OptionSheet.pick-index) {
             Phone.now-open = false;
-            SettingsState.phone-section = 14;
+            SettingsState.aim(14);
             AppState.navigate(Page.settings, "");
         }
     }

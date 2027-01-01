@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill, Lens } from "../components/liquid.slint";
 import { AutoFlickable, AutoScroll, ListView } from "../components/autoscroll.slint";
 import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
@@ -230,6 +231,7 @@ export component ReleaseCover inherits Rectangle {
         opacity: self.source.width > 0 ? 1 : 0;
         animate opacity { duration: Motion.base; easing: Motion.ease; }
     }
+    if Theme.siyah: CoverLine { border-radius: Theme.r-cover-s; }
 }
 
 // Yayın bloğu: başlık (kapak, ad, düğmeler) ve altında şarkıları.

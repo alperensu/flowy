@@ -429,6 +429,8 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         // Kişisel puan ve not satır kurulunca `decorate_rows` ile yazılır.
         rating: 0,
         note: SharedString::new(),
+        // Yalnız eklenme zamanı bilinen yerel listede dolar.
+        added: SharedString::new(),
     }
 }
 

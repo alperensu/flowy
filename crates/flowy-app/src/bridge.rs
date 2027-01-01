@@ -536,6 +536,9 @@ impl Shell {
         if let Some(ui) = self.ui.upgrade() {
             let theme = ui.global::<crate::Theme>();
             theme.set_accent_fallback(self.prefs.accent_fixed.is_none() && c == DEFAULT_ACCENT);
+            // Simsiyah vurguyu kapaktan almaz: sabit seçim, yoksa Mercan.
+            let (fr, fg, fb) = self.prefs.accent_fixed.unwrap_or(DEFAULT_ACCENT);
+            theme.set_fixed_accent(slint::Color::from_rgb_u8(fr, fg, fb));
             let (r, g, b) = self.cover_accent;
             theme.set_cover_color(slint::Color::from_rgb_u8(r, g, b));
             crate::accent_tween::set_board(&ui, self.cover_accent);

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::i18n::t;
 use crate::meta::guarded;
-use crate::pages::now_panel::{about_line, about_target, context_title, wave_bars};
+use crate::pages::now_panel::{about_line, about_target, context_name, context_title, wave_bars};
 use crate::pages::{card_art_px, panel_art_px, panel_art_url, sized_thumb};
 use crate::{AppState, NowState, RelatedItem, SettingsState, keys, warn};
 
@@ -100,13 +100,17 @@ impl PagesCtl {
     pub(super) fn panel_now_playing(&mut self, np: &NowPlaying) {
         let Some(ui) = self.ui() else { return };
         let library = ui.global::<AppState>().get_library();
-        let title = context_title(np.source.as_ref(), np.track.as_ref(), |id| {
+        let name = context_name(np.source.as_ref(), np.track.as_ref(), |id| {
             (0..library.row_count())
                 .filter_map(|i| library.row_data(i))
                 .find(|r| r.id.as_str() == id)
                 .map(|r| r.title.to_string())
         });
         let n = ui.global::<NowState>();
+        let title = context_title(&name);
+        if n.get_context_name().as_str() != name {
+            n.set_context_name(name.into());
+        }
         if n.get_context_title().as_str() != title {
             n.set_context_title(title.into());
         }

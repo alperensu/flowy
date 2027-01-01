@@ -6,15 +6,23 @@ use flowy_plugin_api::Track;
 use crate::i18n::{t, tf};
 use crate::pages::{SmartPlaylist, detail::compact_audience};
 
-/// Panelin üstündeki bağlam başlığı: "<liste adı> çalınıyor". Tek şarkı çalarken ya da kaynak
-/// bilinmiyorsa boş döner (panel "Şimdi çalıyor" der). `library_title`: kenar çubuğundaki
-/// liste kimliğinden ad bulur (yerel listeler, sabitlenenler).
-pub fn context_title(
+/// Panelin üstündeki bağlam başlığı: "<liste adı> çalınıyor". Ad boşsa boş döner (panel
+/// "Şimdi çalıyor" der).
+pub fn context_title(name: &str) -> String {
+    if name.is_empty() {
+        return String::new();
+    }
+    tf("{name} çalınıyor", &[("name", &name)])
+}
+
+/// Çalan sıranın adı (liste, albüm, sanatçı). Tek şarkı çalarken ya da kaynak bilinmiyorsa boş.
+/// `library_title`: kenar çubuğundaki liste kimliğinden ad bulur (yerel listeler, sabitlenenler).
+pub fn context_name(
     source: Option<&QueueSource>,
     track: Option<&Track>,
     library_title: impl Fn(&str) -> Option<String>,
 ) -> String {
-    let named = |name: &str| tf("{name} çalınıyor", &[("name", &name)]);
+    let named = |name: &str| name.to_string();
     match source {
         None | Some(QueueSource::Single) => String::new(),
         Some(QueueSource::Liked) => named(t("Beğenilenler")),
@@ -149,56 +157,58 @@ mod tests {
     #[test]
     fn titles_follow_the_queue_source() {
         let none = |_: &str| None;
-        assert_eq!(context_title(None, Some(&track()), none), "");
+        assert_eq!(context_name(None, Some(&track()), none), "");
         assert_eq!(
-            context_title(Some(&QueueSource::Single), Some(&track()), none),
+            context_name(Some(&QueueSource::Single), Some(&track()), none),
             ""
         );
         assert_eq!(
-            context_title(Some(&QueueSource::Liked), None, none),
-            "Beğenilenler çalınıyor"
+            context_name(Some(&QueueSource::Liked), None, none),
+            "Beğenilenler"
         );
         assert_eq!(
-            context_title(
+            context_name(
                 Some(&QueueSource::Album("MPREb_1".into())),
                 Some(&track()),
                 none
             ),
-            "Albümüm çalınıyor"
+            "Albümüm"
         );
         assert_eq!(
-            context_title(
+            context_name(
                 Some(&QueueSource::Album("baska".into())),
                 Some(&track()),
                 none
             ),
-            "Albüm çalınıyor"
+            "Albüm"
         );
         assert_eq!(
-            context_title(
+            context_name(
                 Some(&QueueSource::Artist("UC1".into())),
                 Some(&track()),
                 none
             ),
-            "Ana çalınıyor"
+            "Ana"
         );
         assert_eq!(
-            context_title(
+            context_name(
                 Some(&QueueSource::Playlist("smart:forgotten-likes".into())),
                 None,
                 none
             ),
-            "Unutulan beğeniler çalınıyor"
+            "Unutulan beğeniler"
         );
         let lib = |id: &str| (id == "local:3").then(|| "Yol listesi".to_string());
         assert_eq!(
-            context_title(Some(&QueueSource::Playlist("local:3".into())), None, lib),
-            "Yol listesi çalınıyor"
+            context_name(Some(&QueueSource::Playlist("local:3".into())), None, lib),
+            "Yol listesi"
         );
         assert_eq!(
-            context_title(Some(&QueueSource::Playlist("local:9".into())), None, lib),
-            "Çalma listesi çalınıyor"
+            context_name(Some(&QueueSource::Playlist("local:9".into())), None, lib),
+            "Çalma listesi"
         );
+        assert_eq!(context_title("Gece"), "Gece çalınıyor");
+        assert_eq!(context_title(""), "");
     }
 
     #[test]

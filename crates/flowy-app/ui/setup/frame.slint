@@ -53,7 +53,7 @@ export component SetupFrame inherits Rectangle {
         ? max(3000px, root.width * 5.6, root.list-end / 0.19)
         : max(root.width * 1.65, root.height * 2.64, (root.left + languages.list-right) / 0.42,
             root.header-end / 0.17, root.list-end / 0.21);
-    property <color> ground: root.brand ? #1e0a1c : Theme.kind == 0 && !Theme.light ? #17111a : Theme.bg;
+    property <color> ground: root.brand ? #1e0a1c : Theme.kind == 0 && !Theme.siyah && !Theme.light ? #17111a : Theme.bg;
     property <int> kind: Theme.kind;
     property <color> previous: root.ground;
     property <color> past: root.ground;
@@ -213,7 +213,7 @@ export component SetupFrame inherits Rectangle {
             width: root.width;
             height: root.bar + root.bottom-inset;
             background: root.wood ? @linear-gradient(180deg, #dcae72 0%, #c08f54 100%) :
-                root.narrow || root.brand ? transparent : Theme.kind == 0 && !Theme.light ? #241b29 : Theme.surface;
+                root.narrow || root.brand ? transparent : Theme.kind == 0 && !Theme.siyah && !Theme.light ? #241b29 : Theme.surface;
         }
         next := SetupButton {
             scrollable: false;
@@ -222,7 +222,7 @@ export component SetupFrame inherits Rectangle {
             width: root.landscape ? root.width * 0.4 - 32px : root.narrow ? root.area : max(root.done ? 190px : 150px, self.preferred-width);
             row-height: root.narrow ? 54px : 46px;
             label: root.done ? @tr("Flowy’yi aç") : root.page == 6 ? @tr("Kurulumu bitir") : root.narrow && root.page == 2 ?
-                @tr("{0} ile devam et", SetupState.theme-name(Theme.kind)) : @tr("Devam");
+                @tr("{0} ile devam et", SetupState.theme-name(Theme.chosen)) : @tr("Devam");
             primary: true;
             start: root.done;
             enabled: !SetupState.saving;

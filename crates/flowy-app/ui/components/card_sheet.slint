@@ -42,8 +42,8 @@ export global CardSheet {
 }
 
 global Tone {
-    out property <color> surface: #1c1d23;
-    out property <color> well: #2b2c34;
+    out property <color> surface: Theme.siyah ? Theme.popup : #1c1d23;
+    out property <color> well: Theme.siyah ? #000000 : #2b2c34;
     out property <color> text: #f2f1ee;
     out property <color> text-2: #a9a8a8;
     out property <color> line: #ffffff1f;
