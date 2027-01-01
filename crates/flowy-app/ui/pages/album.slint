@@ -12,6 +12,8 @@ import { LocalFilesState } from "local_files.slint";
 import { EnrichState, EnrichPanel } from "../components/enrich.slint";
 import { Kunye, KunyeSutun } from "../themes/sinema/liste.slint";
 import { PlakciBaslik } from "../themes/plakci/liste_basligi.slint";
+import { KunyeSutun as FlowtubeSutun, KunyeYatay as FlowtubeYatay, SarkiAraclari } from "../themes/flowtube/liste.slint";
+import { Flowtube } from "../themes/flowtube/parcalar.slint";
 import { FlowfyBaslik, YapisikBaslik } from "../themes/flowfy/liste.slint";
 
 export component DetailHeader inherits Rectangle {
@@ -595,14 +597,20 @@ export component TrackListPage inherits Rectangle {
     property <length> bilgi-w: !root.sutun ? 0px : root.width >= 1050px ? 304px : 232px;
     // Flowfy: Klasik gibi araçlar başlıktadır, satırlar panel kenarından 24 px içeridedir.
     property <bool> flowfy: Theme.kind == 7;
-    property <bool> basta: Theme.kind == 0 || root.flowfy;
-    property <bool> narrow: root.width - root.bilgi-w < (root.flowfy ? 580px : 760px);
-    property <bool> eklenme: root.flowfy && DetailState.has-added && root.width >= 800px;
+    property <bool> basta: Theme.kind == 0 || root.flowfy || Theme.kind == 9;
+    // Flowtube: solda ortalı künye, şarkılar sağ sütunda; dar pencerede künye listenin üstündedir.
+    property <bool> tube: LayoutSlots.liste-basligi == 9 && !Phone.active;
+    property <bool> tube-sutun: root.tube && root.width >= 820px;
+    property <length> tube-kenar: root.tube-sutun ? Flowtube.kenar(root.width) : 24px;
+    property <length> tube-x: root.tube-sutun ? root.tube-kenar + 325px : 24px;
+    property <length> tube-w: root.width - root.tube-x - (root.tube-sutun ? root.tube-kenar - 28px : 12px);
+    property <bool> narrow: root.tube ? root.tube-w < 700px : root.width - root.bilgi-w < (root.flowfy ? 580px : 760px);
+    property <bool> eklenme: (root.flowfy || (root.tube && root.tube-w >= 900px)) && DetailState.has-added && root.width >= 800px;
     property <bool> dinlenme: !root.narrow && DetailState.has-plays && (!root.flowfy || root.width >= (root.eklenme ? 1000px : 700px));
     property <bool> compact: root.height < 600px || root.width < 700px;
     property <length> scroll-offset;
     // Sütun adlarından sıralanabilen liste (bilgisayar).
-    property <bool> columns: !Phone.active && PhoneList.can-sort;
+    property <bool> columns: !Phone.active && !root.tube && PhoneList.can-sort;
     // Sütun başlığının kaydırılmamış yeri (sayfaya göre); ölçülene kadar yapışmaz.
     property <length> header-at: 100000px;
     property <int> pick-seq: OptionSheet.pick-seq;
@@ -636,6 +644,20 @@ export component TrackListPage inherits Rectangle {
         act => { DetailState.retry(); }
     }
 
+    if root.tube-sutun && DetailState.status == 1: FlowtubeSutun {
+        property <length> kisa: root.height < 540px ? 160px : 240px;
+        x: root.tube-kenar + 9px;
+        y: root.height < 540px ? 15px : 63px;
+        width: 288px;
+        height: root.height - self.y;
+        kare: self.kisa;
+    }
+    if root.tube-sutun && DetailState.status == 1: SarkiAraclari {
+        x: root.tube-x;
+        y: 15px;
+        width: root.tube-w;
+        kutulu: true;
+    }
     if root.sutun && DetailState.status == 1: KunyeSutun {
         x: 24px;
         y: 8px;
@@ -652,11 +674,14 @@ export component TrackListPage inherits Rectangle {
         border-radius: Theme.r-panel;
     }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length == 0: VerticalLayout {
-        x: root.bilgi-w;
-        width: root.width - self.x;
-        padding-left: root.flowfy ? 24px : Theme.sp-32;
-        padding-right: root.flowfy ? 24px : Theme.sp-32;
-        padding-top: root.flowfy ? 0px : Theme.sp-16;
+        x: root.tube ? root.tube-x : root.bilgi-w;
+        y: root.tube-sutun ? 59px : 0px;
+        width: root.tube ? root.tube-w : root.width - self.x;
+        height: root.height - self.y;
+        padding-left: root.tube ? 0px : root.flowfy ? 24px : Theme.sp-32;
+        padding-right: root.tube ? 0px : root.flowfy ? 24px : Theme.sp-32;
+        padding-top: root.flowfy || root.tube ? 0px : Theme.sp-16;
+        if root.tube && !root.tube-sutun: FlowtubeYatay { }
         if LayoutSlots.liste-basligi == 7: Rectangle {
             height: bos-baslik.height;
             bos-baslik := FlowfyBaslik { x: -24px; width: parent.width + 48px; compact: root.compact; }
@@ -697,9 +722,9 @@ export component TrackListPage inherits Rectangle {
     }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
         place: root.place-key;
-        x: root.sinema ? root.bilgi-w + 16px : root.basta ? 0px : Theme.sp-16;
-        y: root.sinema ? 20px : 0px;
-        height: root.sinema ? root.height - 40px : root.height;
+        x: root.tube ? root.tube-x : root.sinema ? root.bilgi-w + 16px : root.basta ? 0px : Theme.sp-16;
+        y: root.tube-sutun ? 59px : root.sinema ? 20px : 0px;
+        height: root.tube-sutun ? root.height - 59px : root.sinema ? root.height - 40px : root.height;
         changed content-y => { root.scroll-offset = self.content-y; }
         property <int> open-seq: DetailState.open-seq;
         changed open-seq => { self.content-y = 0px; }
@@ -711,10 +736,10 @@ export component TrackListPage inherits Rectangle {
                 self.ensure-row-visible(Pages.focus-index, ScrollBehavior.instant);
             }
         }
-        width: root.width - self.x - (root.sinema ? 40px : 0px);
+        width: root.tube ? root.tube-w : root.width - self.x - (root.sinema ? 40px : 0px);
         for t[i] in DetailState.tracks: VerticalLayout {
-            padding-left: root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
-            padding-right: root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
+            padding-left: root.tube ? 0px : root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
+            padding-right: root.tube ? 0px : root.flowfy ? 24px : Theme.kind == 0 ? 20px : Theme.sp-16;
             if i == 0 && LayoutSlots.liste-basligi == 7: Rectangle {
                 height: baslik.height;
                 baslik := FlowfyBaslik {
@@ -723,6 +748,9 @@ export component TrackListPage inherits Rectangle {
                     compact: root.compact;
                     changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
                 }
+            }
+            if i == 0 && root.tube && !root.tube-sutun: FlowtubeYatay {
+                changed play-edge => { root.play-threshold = self.play-edge - root.absolute-position.y - root.scroll-offset; }
             }
             if i == 0 && root.sinema && !root.sutun: Kunye {
                 yatay: true;
@@ -754,12 +782,12 @@ export component TrackListPage inherits Rectangle {
                     clicked => { DetailState.resume(); }
                 }
             }
-            if i == 0 && DetailState.filter-open: TextField {
+            if i == 0 && DetailState.filter-open && !root.tube-sutun: TextField {
                 placeholder: root.basta ? @tr("Listede ara") : @tr("Kitaplığı filtrele");
                 text <=> DetailState.filter-query;
                 init => { self.focus-input(); }
             }
-            if i == 0 && (Theme.kind != 0 || root.columns): TableHeader {
+            if i == 0 && !root.tube && (Theme.kind != 0 || root.columns): TableHeader {
                 sortable: root.columns;
                 // Başlık yukarı kayınca yerine yapışan kopyası çıkar.
                 property <length> at: self.absolute-position.y - root.absolute-position.y - root.scroll-offset;
@@ -773,7 +801,7 @@ export component TrackListPage inherits Rectangle {
                 show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
                 show-art: Theme.kind != 3 && DetailState.kind != "album";
             }
-            if i == 0: Rectangle { height: root.flowfy ? 12px : Theme.sp-8; }
+            if i == 0 && !root.tube-sutun: Rectangle { height: root.flowfy ? 12px : Theme.sp-8; }
             if !DetailState.filter-open || LibraryState.sidebar-matches(t.title, t.artist + " " + t.album, DetailState.filter-query): TrackTableRow {
                 track: t;
                 list: "detail";
@@ -797,7 +825,7 @@ export component TrackListPage inherits Rectangle {
         height: 64px;
         width: root.width;
     }
-    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px) && !root.flowfy: Rectangle {
+    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px) && !root.flowfy && !root.tube-sutun: Rectangle {
         y: 0px;
         height: 64px;
         width: root.width;

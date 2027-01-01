@@ -25,14 +25,14 @@ export global PhoneList {
     // Arama açıkken liste bu kadar aşağı iner: üst çubuk + kutu.
     out property <length> search-h: 116px;
     // Satırların kapağıyla aynı kenar boşluğu.
-    out property <length> edge: Theme.kind == 0 || Theme.kind == 7 ? 16px : 20px;
+    out property <length> edge: Theme.kind == 0 || Theme.akis ? 16px : 20px;
     out property <length> chips-h: 44px;
     // Düzenleme satırı şarkı satırıyla aynı boydadır: kip değişince liste yerinde kalır.
-    out property <length> edit-row-h: Theme.kind == 0 || Theme.kind == 7 ? Theme.row-h : 68px;
+    out property <length> edit-row-h: Theme.kind == 0 || Theme.akis ? Theme.row-h : 68px;
 
     out property <bool> can-sort: DetailState.tracks.length > 0
         && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
-    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || Theme.kind == 7 || DetailState.kind != "locallib")
+    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || Theme.akis || DetailState.kind != "locallib")
         && (DetailState.kind != "lanhost" || DetailState.account-edit);
     out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit || DetailState.songs-edit;
     // Şarkı eklenip çıkarılabilen ve sırası değiştirilebilen listeler.

@@ -92,7 +92,16 @@ fn masaustu(s: &Sahne) {
     s.cek("masa-ana-120", 1280, 800);
     ayar.set_text_scale(1.0);
     s.sayfa(Page::Playlist);
-    s.cek("masa-liste", 1280, 800);
+    for (w, h) in [(640, 680), (900, 800), (1280, 800), (1920, 1080)] {
+        s.cek(&format!("masa-liste-{w}"), w, h);
+        for ad in ["Listede ara", "Karıştırarak çal", "Diğer seçenekler"] {
+            assert!(s.var(ad), "{w}x{h}: liste denetimi yok: {ad}");
+        }
+    }
+    s.bas("Listede ara");
+    s.cek("masa-liste-ara", 1280, 800);
+    s.bas("Aramayı kapat");
+    s.boyut(1280, 800);
     menu(s, 958.0, 180.0);
     s.cek("masa-menu", 1280, 800);
     s.ui.global::<MenuState>().set_open(false);
