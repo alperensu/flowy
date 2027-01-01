@@ -207,10 +207,13 @@ fn a_selected_block_moves_twice_before_the_store_answers() {
 }
 
 #[test]
-fn flowfy_homes_and_side_library_come_back_where_they_were() {
+fn flowfy_phone_home_comes_back_where_it_was() {
     let ui = home(7, true);
     stays(&ui, "Kart 02-00", (195.0, 600.0), (0.0, -500.0));
-    drop(ui);
+}
+
+#[test]
+fn flowfy_desktop_home_and_side_library_come_back_where_they_were() {
     let ui = home(7, false);
     let library: Vec<SidebarItem> = (0..60)
         .map(|i| SidebarItem {
