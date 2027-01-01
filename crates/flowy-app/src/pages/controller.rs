@@ -445,7 +445,7 @@ pub struct PagesCtl {
     /// Oyun modu: söz satırı vurgusu güncellenmez (konum tutulur, çıkışta uygulanır).
     game_quiet: bool,
     /// What the core was last told about measuring beats.
-    beat_quiet: std::cell::Cell<bool>,
+    beat_quiet: std::cell::Cell<Option<bool>>,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
     /// Açık ortak hesap listesinin satırlarıyla aynı okumadan gelen giriş kimlikleri.
@@ -1176,7 +1176,7 @@ impl PagesCtl {
             art_batch: Vec::new(),
             art_timer_armed: false,
             game_quiet: false,
-            beat_quiet: std::cell::Cell::new(false),
+            beat_quiet: std::cell::Cell::new(None),
             lists: HashMap::new(),
             account_rows: None,
             add: Default::default(),
@@ -1340,22 +1340,14 @@ impl PagesCtl {
         }
     }
 
-    /// With beat matching `on`, nothing is measured in game mode, with the power-saving
-    /// preset or while the system saves battery. The core is told only when that changes.
-    pub(crate) fn sync_beat_quiet(&self, on: bool) {
-        let quiet = on
-            && (crate::game::engaged()
-                || self.chords_battery_saver()
-                || crate::power::battery_saver());
-        if self.beat_quiet.replace(quiet) != quiet {
-            self.send_quiet(AppCommand::SetBeatQuiet(quiet));
-        }
-    }
-
-    /// The same, for the setting as it stands.
+    /// Tells the core whether beats may be measured now: not in game mode, on battery saver or
+    /// with the power-saving preset. Independent of the beat-matching setting, so a setting
+    /// read from a file never finds a stale answer.
     pub(crate) fn refresh_beat_quiet(&self) {
-        if let Some(ui) = self.ui() {
-            self.sync_beat_quiet(ui.global::<crate::AudioState>().get_beat_match());
+        let quiet =
+            crate::game::engaged() || self.chords_battery_saver() || crate::power::battery_saver();
+        if self.beat_quiet.replace(Some(quiet)) != Some(quiet) {
+            self.send_quiet(AppCommand::SetBeatQuiet(quiet));
         }
     }
 
@@ -1609,6 +1601,9 @@ impl PagesCtl {
             ));
         }
         self.handle = Some(h);
+        // The core measures no beat until it has been told how things stand.
+        self.beat_quiet.set(None);
+        self.refresh_beat_quiet();
     }
 
     fn cancel_song_link(&mut self) {

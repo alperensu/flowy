@@ -266,7 +266,8 @@ pub enum AppCommand {
     SetSmartTransitions(bool),
     /// Beat-matched transitions (default off, only effective with a crossfade). Persisted.
     SetBeatMatch(bool),
-    /// Beats are not measured now (game mode, battery saver, the power-saving preset).
+    /// Beats are not measured now (game mode, battery saver, the power-saving preset). On
+    /// until the app has said otherwise.
     SetBeatQuiet(bool),
     /// The persisted audio settings were replaced behind the core's back (settings import):
     /// read them again, apply them to the engine and tell the UI.

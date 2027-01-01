@@ -23,6 +23,24 @@ struct Stretching {
     tail: Option<usize>,
 }
 
+/// A stretcher built ahead, away from the mixer thread.
+pub struct SpareStretch {
+    st: Box<Stretching>,
+    rate: u32,
+    ch: usize,
+}
+
+impl SpareStretch {
+    pub fn new(rate: u32, channels: usize) -> Self {
+        let ch = channels.max(1);
+        SpareStretch {
+            st: Stretching::new(rate, ch, Tune::default()),
+            rate,
+            ch,
+        }
+    }
+}
+
 pub struct Tuned<S> {
     src: S,
     ch: usize,
@@ -30,6 +48,8 @@ pub struct Tuned<S> {
     tune: Tune,
     /// A speed off the 0.05 grid while beats are matched; `tune` keeps the user's values.
     exact: Option<f64>,
+    /// Used by the first `set_exact_speed` instead of allocating then.
+    spare: Option<SpareStretch>,
     st: Option<Box<Stretching>>,
     /// A-B döngüsünde B'ye kadar kaynaktan okunabilecek kare (yalnız uzatma sırasında).
     limit: Option<usize>,
@@ -68,6 +88,7 @@ impl<S: FrameSource> Tuned<S> {
             rate,
             tune: Tune::default(),
             exact: None,
+            spare: None,
             st: None,
             limit: None,
         };
@@ -107,15 +128,30 @@ impl<S: FrameSource> Tuned<S> {
         self.exact
     }
 
-    /// Plays at `speed` (pitch kept) without touching the user's values; 1.0 ends it. Only
-    /// meaningful while the user's own speed is 1.0.
+    /// Keeps `spare` for [`Tuned::set_exact_speed`], if it fits this source's format.
+    pub fn give_spare(&mut self, spare: SpareStretch) {
+        if (spare.rate, spare.ch) == (self.rate, self.ch) {
+            self.spare = Some(spare);
+        }
+    }
+
+    /// Plays at `speed` (pitch kept) without touching the user's values; 1.0 ends it and the
+    /// user's own speed is back in force. Only used while that speed is 1.0.
     pub fn set_exact_speed(&mut self, speed: f64) {
         self.exact = (speed != 1.0).then_some(speed);
         if self.exact.is_some() && self.st.is_none() {
-            self.st = Some(Stretching::new(self.rate, self.ch, self.tune));
+            let mut st = self
+                .spare
+                .take()
+                .map_or_else(|| Stretching::new(self.rate, self.ch, self.tune), |s| s.st);
+            st.stretch.set_tune(self.tune);
+            self.st = Some(st);
         }
         if let Some(st) = &mut self.st {
-            st.stretch.set_exact_speed(speed);
+            match self.exact {
+                Some(speed) => st.stretch.set_exact_speed(speed),
+                None => st.stretch.set_tune(self.tune),
+            }
         }
     }
 
@@ -156,6 +192,7 @@ impl<S: FrameSource> Tuned<S> {
         self.rate = rate;
         self.ch = channels.max(1);
         self.st = None;
+        self.spare = None;
         self.limit = None;
         self.set_tune(self.tune);
         if let Some(speed) = self.exact {
@@ -400,6 +437,18 @@ mod tests {
         t.set_exact_speed(0.98);
         t.set_tune(speed(1.25));
         assert_eq!((t.exact_speed(), t.speed()), (None, 1.25));
+    }
+
+    #[test]
+    fn ending_a_beat_speed_gives_the_stretcher_the_users_speed_back() {
+        let mut t = Tuned::new(Tone::new(440.0, 96_000), RATE, 1, Tune::default());
+        t.give_spare(SpareStretch::new(RATE, 1));
+        t.set_exact_speed(0.98);
+        assert!(t.spare.is_none() && t.is_stretching());
+        t.set_tune(speed(1.25));
+        t.set_exact_speed(1.0);
+        assert_eq!(t.speed(), 1.25);
+        assert_eq!(t.st.as_ref().map(|s| s.stretch.speed()), Some(1.25));
     }
 
     /// Frames of the outgoing song left when the crossfade starts, and whether the beat

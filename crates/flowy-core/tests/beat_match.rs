@@ -113,6 +113,43 @@ fn the_cue_carries_the_end_of_this_song_and_the_start_of_the_next() {
 }
 
 #[test]
+fn turning_it_on_after_the_preload_still_keeps_an_album_gapless() {
+    let album = |id: &str| {
+        let mut t = track(id);
+        t.album = Some(flowy_plugin_api::AlbumRef {
+            id: "x".into(),
+            name: "X".into(),
+        });
+        t
+    };
+    let r = rig();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![album("a"), album("b")],
+        start: 0,
+        source: QueueSource::Search,
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink
+        .wait_for("preload", |c| matches!(c, PlayerCommand::Preload { .. }));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!r.sent(|c| matches!(c, PlayerCommand::PreloadHint { .. })));
+    r.handle.send(AppCommand::SetBeatMatch(true));
+    r.sink.wait_for("same album", |c| {
+        matches!(
+            c,
+            PlayerCommand::PreloadHint {
+                same_album: true,
+                ..
+            }
+        )
+    });
+}
+
+#[test]
 fn no_cue_for_one_album_a_deep_trim_or_a_shared_session() {
     let album = |id: &str| {
         let mut t = track(id);

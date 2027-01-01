@@ -15,13 +15,13 @@ use crate::decoder::{DecodeError, SourceOptions, TrackSource};
 use crate::effects::{Effect, Effects};
 use crate::eq::{EqParams, Equalizer};
 use crate::fade::VolumeFade;
-use crate::mixer::{MixResult, Mixer, SourceFailure};
+use crate::mixer::{FrameSource, MixResult, Mixer, SourceFailure};
 use crate::output::{Output, Taps};
 use crate::parametric::{FixedProfile, ParametricEq};
 use crate::range_reader::{RangeReader, shared_client};
 use crate::spectrum::SpectrumShared;
 use crate::stretch::Tune;
-use crate::tuned::Tuned;
+use crate::tuned::{SpareStretch, Tuned};
 
 const MIX_FRAMES: usize = 1024;
 const MIN_MIX_FRAMES: usize = 128;
@@ -232,6 +232,11 @@ pub const DEVICE_ERROR_PREFIX: &str = "audio device unavailable";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum PlayerEvent {
+    /// The speed beat matching plays the current song at, in thousandths: sent with the
+    /// position while it is not the user's, and once more when it is again.
+    PlayingSpeed {
+        milli: u32,
+    },
     State(PlaybackState),
     Position {
         ms: u64,
@@ -446,6 +451,8 @@ struct Loaded {
     id: u64,
     slot: Slot,
     result: Result<TrackSource, DecodeError>,
+    /// For a next song that may be beat matched: built here, not on the mixer thread.
+    spare: Option<SpareStretch>,
 }
 
 struct Priming {
@@ -506,6 +513,8 @@ struct Engine {
     beat_on: bool,
     /// Preload id and the grids of both songs, from the core.
     beat_cue: Option<(u64, BeatGrid, BeatGrid)>,
+    /// A [`PlayerEvent::PlayingSpeed`] other than the user's was the last one sent.
+    beat_speed_told: bool,
     /// The preload id whose beat plan is in force in the mixer (0: none).
     beat_planned: u64,
     /// The song that took over returning to its own speed: where it started and when.
@@ -620,6 +629,7 @@ impl Engine {
             smart: false,
             beat_on: false,
             beat_cue: None,
+            beat_speed_told: false,
             beat_planned: 0,
             beat_ramp: None,
             loop_wrap_at: None,
@@ -855,8 +865,10 @@ impl Engine {
         if let Some(e) = &entry {
             e.set_loudness(stream.loudness_db);
         }
+        let beat_next = self.beat_on && matches!(slot, Slot::Next);
         std::thread::spawn(move || {
             crate::realtime::raise_producer_thread();
+            let spare = beat_next.then(|| SpareStretch::new(device.0, device.1));
             let result = TrackSource::open_with_reader(
                 client, stream, rewriter, device, start_ms, opts, entry, reader,
             );
@@ -865,6 +877,7 @@ impl Engine {
                 id,
                 slot,
                 result,
+                spare,
             });
         });
         token
@@ -1437,6 +1450,9 @@ impl Engine {
                     }
                     src.set_trim_end_ms(end_ms);
                     let mut src = Tuned::new(src, rate, ch, self.wanted_next_tune());
+                    if let Some(spare) = l.spare {
+                        src.give_spare(spare);
+                    }
                     set_lookahead(&mut src, self.lookahead_ms());
                     self.mixer.set_next(Some(src));
                 }
@@ -1569,6 +1585,18 @@ impl Engine {
             None => return None,
         };
         let duration = cur.source().duration_ms();
+        // While a beat-matched speed eases back, the queued frames were mixed a little
+        // faster or slower than now: weigh them with the speed at their middle.
+        let speed = match self.beat_ramp {
+            Some((from, since)) if cur.exact_speed().is_some() => ramped_speed(
+                from,
+                self.produced
+                    .saturating_sub(queued / 2)
+                    .saturating_sub(since),
+                rate,
+            ),
+            _ => cur.speed(),
+        };
         // A loop wrap still in the queue: audio before it is the end of the previous lap.
         if let Some(&(boundary, b)) = self.loop_wraps.front() {
             let before_b = queued
@@ -1584,7 +1612,7 @@ impl Engine {
         Some((
             cur.source()
                 .position_ms()
-                .saturating_sub(source_ms(queued, rate, cur.speed()))
+                .saturating_sub(source_ms(queued, rate, speed))
                 .saturating_sub(cur.held_source_ms()),
             duration,
         ))
@@ -1607,11 +1635,22 @@ impl Engine {
         {
             return None;
         }
-        let end_ms = self.mixer.current()?.source().end_ms()?;
+        let current = self.mixer.current()?;
+        let end_ms = current.source().end_ms()?;
         let start_ms = self.next_trim_of(id).0;
         let t =
             crate::beat::plan_transition(out, end_ms, inc, start_ms, u64::from(self.crossfade_ms))?;
-        Some((t.fade_ms * u64::from(rate) / 1000, t.speed))
+        let frames = t.fade_ms * u64::from(rate) / 1000;
+        // Too late to start on the beat: decided here, before the incoming song is read at
+        // the beat speed.
+        if !self.mixer.is_fading()
+            && current
+                .remaining_frames()
+                .is_some_and(|left| left + u64::from(rate / 20) < frames)
+        {
+            return None;
+        }
+        Some((frames, t.speed))
     }
 
     /// Puts the plan into the mixer and the incoming source, or takes it back.
@@ -1638,16 +1677,12 @@ impl Engine {
         // A reopened device counts from zero again.
         let since = since.min(self.produced);
         self.beat_ramp = Some((from, since));
-        let t = (self.produced - since) as f64 / (f64::from(rate) * BEAT_RAMP_SECS);
+        let speed = ramped_speed(from, self.produced - since, rate);
         match self.mixer.current_mut() {
             // A speed the user set meanwhile has cleared it: nothing left to do.
             Some(cur) if cur.exact_speed().is_some() => {
-                cur.set_exact_speed(if t >= 1.0 {
-                    1.0
-                } else {
-                    from + (1.0 - from) * t
-                });
-                if t >= 1.0 {
+                cur.set_exact_speed(speed);
+                if speed == 1.0 {
                     self.beat_ramp = None;
                 }
             }
@@ -1933,6 +1968,17 @@ impl Engine {
                 });
             }
         }
+        let matched = self
+            .mixer
+            .current()
+            .is_some_and(|c| c.exact_speed().is_some());
+        if matched || self.beat_speed_told {
+            let speed = self.mixer.current().map_or(1.0, Tuned::speed);
+            self.beat_speed_told = matched;
+            self.emit(PlayerEvent::PlayingSpeed {
+                milli: (speed * 1000.0).round() as u32,
+            });
+        }
     }
 
     fn emit_periodic(&mut self) {
@@ -1965,6 +2011,16 @@ impl Engine {
         {
             self.emit_position();
         }
+    }
+}
+
+/// The speed `frames` after a beat-matched song at `from` took over.
+fn ramped_speed(from: f64, frames: u64, rate: u32) -> f64 {
+    let t = frames as f64 / (f64::from(rate.max(1)) * BEAT_RAMP_SECS);
+    if t >= 1.0 {
+        1.0
+    } else {
+        from + (1.0 - from) * t
     }
 }
 
@@ -2739,7 +2795,7 @@ mod tests {
         crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
         let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
         let (_cmd_tx, cmd_rx) = unbounded();
-        let (ev_tx, _ev_rx) = unbounded();
+        let (ev_tx, ev_rx) = unbounded();
         let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
         e.headless = true;
         e.handle(PlayerCommand::SetCrossfadeMs(1_000));
@@ -2799,7 +2855,17 @@ mod tests {
         let at_ms = read + fade_at.expect("crossfaded") / 48;
         assert!(at_ms.abs_diff(1_902) <= 5, "{at_ms}");
 
-        // The song that took over eases back to its own speed.
+        // The song that took over eases back to its own speed, and says so.
+        let told = |rx: &Receiver<PlayerEvent>| {
+            rx.try_iter()
+                .filter_map(|ev| match ev {
+                    PlayerEvent::PlayingSpeed { milli } => Some(milli),
+                    _ => None,
+                })
+                .last()
+        };
+        e.emit_position();
+        assert_eq!(told(&ev_rx), Some(1_020));
         e.beat_ramp = Some((speed, 0));
         e.produced = 4 * 48_000;
         e.ramp_beat_speed(48_000);
@@ -2809,6 +2875,54 @@ mod tests {
         e.ramp_beat_speed(48_000);
         assert_eq!(e.mixer.current().unwrap().exact_speed(), None);
         assert_eq!(e.beat_ramp, None);
+        e.emit_position();
+        assert_eq!(told(&ev_rx), Some(1_000));
+        e.emit_position();
+        assert_eq!(told(&ev_rx), None);
+    }
+
+    #[test]
+    fn a_beat_start_that_is_already_past_is_not_planned() {
+        let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(3.0)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.handle(PlayerCommand::SetCrossfadeMs(1_000));
+        e.handle(PlayerCommand::Load {
+            stream: crate::local::stream_for("one", 1, Some("wav")),
+            start_ms: 0,
+            autoplay: true,
+            id: 9,
+        });
+        wait_loaded(&mut e);
+        let grid = BeatGrid {
+            period_ms: 500.0,
+            anchor_ms: 0.0,
+        };
+        e.handle(PlayerCommand::SetBeatMatch(true));
+        e.next_id = 1;
+        e.handle(PlayerCommand::SetBeatCue {
+            id: 1,
+            cue: Some((grid, grid)),
+        });
+        assert!(e.wanted_beat(48_000).is_some());
+        // Half a second of the song is left, less than the fade.
+        let mut buf = vec![0.0; 960];
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while e
+            .mixer
+            .current()
+            .and_then(|c| c.remaining_frames())
+            .is_none_or(|left| left > 24_000)
+        {
+            e.mixer.mix(&mut buf);
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(e.wanted_beat(48_000), None);
     }
 
     /// Mixes until the current song has ended; returns the frames it took and whether a

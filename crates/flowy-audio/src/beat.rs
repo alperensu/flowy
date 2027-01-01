@@ -9,7 +9,7 @@
 //! better choice.
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::decoder::DecodeError;
 use crate::pcm::decode_mono;
@@ -30,6 +30,9 @@ const MIN_WINDOW_MS: f64 = 8_000.0;
 const EDGE_MS: f64 = 12_000.0;
 /// Longer files (mixes, audiobooks) are not measured.
 const MAX_FRAMES: usize = 30 * 60 * FRAMES_PER_SEC as usize;
+/// A bigger file is not opened for measuring: half an hour of the best stream fits, and what
+/// the decoder can be made to allocate stays bounded by the file.
+const MAX_FILE_BYTES: u64 = 64 << 20;
 const MIN_BPM: f64 = 60.0;
 const MAX_BPM: f64 = 200.0;
 /// Autocorrelation of the envelope at one beat, relative to its variance.
@@ -105,10 +108,15 @@ impl OnsetBuilder {
         // One-pole split near 200 Hz: the kick on one side, everything else on the other.
         let a = (std::f32::consts::TAU * 200.0 / self.rate as f32).min(1.0);
         for &s in mono {
-            if self.env.len() > MAX_FRAMES {
+            if self.is_full() {
                 return;
             }
-            let s = if s.is_finite() { s } else { 0.0 };
+            // Clamped so that no sum of squares can overflow into a NaN envelope.
+            let s = if s.is_finite() {
+                s.clamp(-4.0, 4.0)
+            } else {
+                0.0
+            };
             self.low += a * (s - self.low);
             self.energy[0] += f64::from(self.low * self.low);
             self.energy[1] += f64::from((s - self.low) * (s - self.low));
@@ -130,9 +138,20 @@ impl OnsetBuilder {
         }
     }
 
+    /// Longer than what is measured: nothing more is taken in.
+    pub fn is_full(&self) -> bool {
+        self.env.len() > MAX_FRAMES
+    }
+
     pub fn finish(self) -> SongBeats {
-        if self.hop == 0 || self.env.len() > MAX_FRAMES {
-            return SongBeats::default();
+        self.finish_unless(&AtomicBool::new(false))
+            .unwrap_or_default()
+    }
+
+    /// [`Self::finish`], given up (`None`) once `cancel` is set.
+    pub fn finish_unless(self, cancel: &AtomicBool) -> Option<SongBeats> {
+        if self.hop == 0 || self.is_full() {
+            return Some(SongBeats::default());
         }
         let frame_ms = self.hop as f64 * 1000.0 / f64::from(self.rate);
         let env = above_local_mean(&self.env);
@@ -141,26 +160,39 @@ impl OnsetBuilder {
         let from = env.len().saturating_sub(window);
         let head = &env[..env.len().min(window)];
         let tail = &env[from..];
-        SongBeats {
-            head: grid(head, frame_ms, 0, 0..head.len().min(edge)),
+        let beats = SongBeats {
+            head: grid(head, frame_ms, 0, 0..head.len().min(edge), cancel),
             tail: grid(
                 tail,
                 frame_ms,
                 from,
                 tail.len().saturating_sub(edge)..tail.len(),
+                cancel,
             ),
-        }
+        };
+        (!cancel.load(Ordering::Relaxed)).then_some(beats)
     }
 }
 
-/// Measures a complete audio file; `Ok(None)` when cancelled.
+/// Measures a complete audio file; `Ok(None)` when cancelled. A file too big or too long to
+/// be measured has no beat.
 pub fn beats_of_file(path: &Path, cancel: &AtomicBool) -> Result<Option<SongBeats>, DecodeError> {
+    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        return Ok(Some(SongBeats::default()));
+    }
     let mut b = OnsetBuilder::default();
     let finished = decode_mono(path, cancel, |mono, rate, _progress| {
         b.push(mono, rate);
-        true
+        !b.is_full()
     })?;
-    Ok(finished.then(|| b.finish()))
+    if b.is_full() {
+        return Ok(Some(SongBeats::default()));
+    }
+    Ok(if finished {
+        b.finish_unless(cancel)
+    } else {
+        None
+    })
 }
 
 fn above_local_mean(env: &[f32]) -> Vec<f32> {
@@ -185,6 +217,7 @@ fn grid(
     frame_ms: f64,
     offset: usize,
     edge: std::ops::Range<usize>,
+    cancel: &AtomicBool,
 ) -> Option<BeatGrid> {
     let n = raw.len();
     if (n as f64) * frame_ms < MIN_WINDOW_MS {
@@ -203,7 +236,11 @@ fn grid(
     }
     let min_lag = (60_000.0 / MAX_BPM / frame_ms) as usize;
     let max_lag = (60_000.0 / MIN_BPM / frame_ms).ceil() as usize;
+    // A cancelled job finds no tempo, quickly.
     let corr = |lag: usize| {
+        if cancel.load(Ordering::Relaxed) {
+            return 0.0;
+        }
         (0..n - lag)
             .map(|i| (env[i] - mean) * (env[i + lag] - mean))
             .sum::<f64>()
@@ -247,6 +284,9 @@ fn grid(
     let fit = |lag: usize| {
         let mut best = (0.0, lag as f64, 0.0);
         for step in -150..=150 {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             let period = lag as f64 + f64::from(step) * 0.01;
             let mut phase = 0.0;
             while phase < period {
@@ -311,7 +351,9 @@ pub fn plan_transition(
     let speed = [same_tempo, same_tempo * 2.0, same_tempo / 2.0]
         .into_iter()
         .min_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs()))?;
-    if !speed.is_finite() || (speed - 1.0).abs() > MAX_SPEED_CHANGE || fade_ms == 0 {
+    // The limit itself is allowed: 520 over 500 is not quite 1.04 in floating point.
+    let allowed = 1.0 - MAX_SPEED_CHANGE - 1e-9..=1.0 + MAX_SPEED_CHANGE + 1e-9;
+    if !allowed.contains(&speed) || fade_ms == 0 {
         return None;
     }
     // Output time from the start of the incoming song to its first beat.
@@ -320,13 +362,14 @@ pub fn plan_transition(
     let nominal = end - fade_ms as f64;
     // The outgoing beat whose start is nearest to the set one.
     let k = ((nominal + lead - out.anchor_ms) / out.period_ms).round();
-    let start = out.anchor_ms + k * out.period_ms - lead;
-    let start = if start >= end {
-        start - out.period_ms
-    } else {
-        start
-    };
-    (start >= 0.0 && start < end).then(|| BeatTransition {
+    let mut start = out.anchor_ms + k * out.period_ms - lead;
+    // The first shared beat lies well inside the fade, not where the outgoing song is all but
+    // gone: otherwise one beat earlier.
+    while end - start <= 0.0 || lead > 0.75 * (end - start) {
+        start -= out.period_ms;
+    }
+    // A short fade is not stretched into a long one for it.
+    (start >= 0.0 && end - start <= 2.0 * fade_ms as f64).then(|| BeatTransition {
         fade_ms: (end - start).round() as u64,
         speed,
     })
@@ -498,6 +541,52 @@ mod tests {
         let beat_in_song = 300.0 + (10_000.0f64 - 300.0).div_euclid(468.75) * 468.75 + 468.75;
         let first_beat = (200_000 - t.fade_ms) as f64 + (beat_in_song - 10_000.0) / t.speed;
         assert!(off_beat(first_beat, 124.0, 130.0) < 2.0);
+    }
+
+    #[test]
+    fn a_short_fade_still_holds_a_shared_beat() {
+        let t =
+            plan_transition(grid_of(60.0, 0.0), 100_000, grid_of(60.0, 900.0), 0, 1_000).unwrap();
+        assert_eq!(t.fade_ms, 1_900);
+        // No room for it within twice the set length: the normal transition.
+        assert!(
+            plan_transition(grid_of(60.0, 0.0), 100_000, grid_of(60.0, 900.0), 0, 500).is_none()
+        );
+        // Exactly four percent is still allowed.
+        let period = |period_ms| BeatGrid {
+            period_ms,
+            anchor_ms: 0.0,
+        };
+        assert!(plan_transition(period(500.0), 100_000, period(520.0), 0, 4_000).is_some());
+        assert!(plan_transition(period(500.0), 100_000, period(480.0), 0, 4_000).is_some());
+    }
+
+    #[test]
+    fn cancelled_too_long_or_too_big_is_not_measured_and_huge_samples_do_no_harm() {
+        let mut song = clicks(120.0, 250.0, 30.0);
+        song[1_000] = f32::MAX;
+        song[2_000] = f32::NAN;
+        let mut b = OnsetBuilder::default();
+        b.push(&song, RATE);
+        assert_grid(b.finish().head, 120.0, 250.0);
+
+        let mut b = OnsetBuilder::default();
+        b.push(&song, RATE);
+        assert_eq!(b.finish_unless(&AtomicBool::new(true)), None);
+
+        // One sample per onset frame.
+        let mut b = OnsetBuilder::default();
+        b.push(&vec![0.1; MAX_FRAMES + 2], FRAMES_PER_SEC);
+        assert!(b.is_full());
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("big");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_FILE_BYTES + 1).unwrap();
+        assert_eq!(
+            beats_of_file(&path, &AtomicBool::new(false)).unwrap(),
+            Some(SongBeats::default())
+        );
     }
 
     #[test]

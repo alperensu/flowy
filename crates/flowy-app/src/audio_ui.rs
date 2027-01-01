@@ -749,7 +749,7 @@ pub fn install(ui: &AppWindow) {
     });
     st.on_set_beat_match(|on| {
         // Before the setting: nothing is measured where it should stay quiet.
-        crate::pages::controller::with_pages(|p| p.sync_beat_quiet(on));
+        crate::pages::controller::with_pages(|p| p.refresh_beat_quiet());
         with_shell(|sh| sh.send(AppCommand::SetBeatMatch(on)));
     });
     st.on_set_speed(|v| with_shell(|sh| sh.send(AppCommand::SetSpeed(v))));
