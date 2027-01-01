@@ -7,7 +7,7 @@ import { AppState, AudioState, NowState } from "../state.slint";
 export global Karaoke {
     // Dolgu açık mı: hareket kapalıyken ("Pil dostu") ve "Söz vurgusu" kapalıyken yok.
     pure public function enabled(playing: bool, kind: int) -> bool {
-        return Animations.live && Theme.kind != 3 && (Theme.kind != 2 || (Motion.ambient && !Theme.lite)) && Animations.lyric-ms > 0 && playing && kind == 1;
+        return Animations.live && Theme.kind != 3 && ((Theme.kind != 2 && Theme.kind != 7) || (Motion.ambient && !Theme.lite)) && Animations.lyric-ms > 0 && playing && kind == 1;
     }
     pure public function fraction(i: int, pos: int, times: [int], duration: int, chars: int) -> float {
         if i < 0 || i >= times.length {
@@ -180,6 +180,7 @@ export component KaraokeText inherits Rectangle {
     // Yalnız çizimi ve saati durdurur; yerleşim buna bağlanırsa döngü oluşur.
     in property <bool> on-screen: true;
     in property <length> gap-space;
+    in property <color> dot-color: Theme.screen-text-2;
     out property <bool> replace-ellipsis: root.dots && NowState.gap.empty;
     property <bool> running: root.on-screen && (root.timed || root.dots);
     // Son konum ve geldiği an: aradaki süre çalma hızıyla eklenir. Konum en geç ~350 ms'de bir
@@ -288,7 +289,7 @@ export component KaraokeText inherits Rectangle {
             width: self.size;
             height: self.size;
             border-radius: Theme.chip-radius(self.size);
-            background: Theme.screen-text-2;
+            background: root.dot-color;
             clip: true;
             dot-ink := Rectangle {
                 x: 0px;

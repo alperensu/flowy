@@ -1,20 +1,23 @@
+import { Simge as GeriOku } from "../themes/flowfy/parcalar.slint";
 import { SetupState } from "../setup/state.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ComboBox } from "std-widgets.slint";
 import { Theme, Motion, Settings, Animations, Phone, ScreenTones } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
-import { Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
+import { Page, Pages, SettingsState, AppState, UpdateState, FeedbackState, AudioState, PhoneUpdate, OptionSheet, NowState } from "../state.slint";
 import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { TypingGuard, KeyFocus } from "../components/focus.slint";
 import { PageTitle, Chip, TextField } from "../components/page_parts.slint";
 import { AccountState, AccountLibraryState, AccountButton } from "account_library.slint";
 import { Toggle, Row } from "settings_parts.slint";
+import { BlackCombo } from "../components/black_combo.slint";
 import { TitleBarPreview } from "../shell/titlebar.slint";
 import { ConnectionsSection } from "settings_connections.slint";
 import { LocalFilesSection } from "local_files.slint";
 import { DevicesSection } from "devices.slint";
 import { HeadphoneState } from "headphones.slint";
+import { Sinema } from "../themes/sinema/perde.slint";
 import { ComboBox } from "std-widgets.slint";
 
 // Seçim çipleri için ortak sarmalayıcı yok: her satır kendi `Chip`lerini dizer.
@@ -91,9 +94,9 @@ component PresetCard inherits Rectangle {
     preferred-width: 0px;
     horizontal-stretch: 1;
     border-radius: Theme.corner(14px);
-    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.text.with-alpha(0.031));
+    background: Theme.siyah ? (root.hot ? Theme.hover : transparent) : root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.group-fill);
     border-width: root.selected ? 1.5px : 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.text.with-alpha(0.071));
+    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.siyah ? Theme.separator : Theme.text.with-alpha(0.071));
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
     drop-shadow-blur: root.hot ? Theme.elevation(18px) : 0px;
     drop-shadow-offset-y: root.hot ? Theme.offset-y(6px) : 0px;
@@ -170,7 +173,7 @@ component PresetCard inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
-                border-radius: Theme.corner(8px);
+                border-radius: Theme.kind == 7 ? 8px : Theme.corner(8px);
                 border-width: root.selected ? 0px : 1.5px;
                 border-color: Theme.text.with-alpha(0.251);
                 background: root.selected ? Theme.control-fill : transparent;
@@ -229,13 +232,21 @@ component NavItem inherits Rectangle {
     changed selected => { root.place(root.selected, root.absolute-position.x, root.absolute-position.y, root.width, root.height); }
     height: 36px;
     border-radius: Theme.corner(8px);
-    background: root.selected ? (root.glide > 0 ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
+    background: root.selected ? (root.glide > 0 || Theme.siyah ? transparent : Theme.text.with-alpha(0.078)) : (ta.has-hover ? Theme.text.with-alpha(0.039) : transparent);
     animate background { duration: root.selected || root.glide > 0 ? Motion.instant : Motion.fast; easing: Motion.ease; }
     accessible-role: tab;
     accessible-label: root.text;
     accessible-checked: root.selected;
     accessible-action-default => { root.clicked(); }
 
+    if Theme.siyah && root.selected: Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: 20px;
+        border-radius: 2px;
+        background: Theme.accent;
+    }
     Text {
         x: 14px;
         width: parent.width - 20px;
@@ -277,9 +288,9 @@ component WideRow inherits Rectangle {
 
     height: body.preferred-height + 28px;
     border-radius: Theme.corner(10px);
-    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
+    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.group-fill;
     border-width: Theme.border-w;
-    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.group-line;
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     body := VerticalLayout {
@@ -331,7 +342,9 @@ component PresetGrid inherits Rectangle {
         height: root.tile-h;
         property <bool> on: AudioState.preset-index == i;
         border-radius: Theme.chip-radius(self.height);
-        background: self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        background: Theme.siyah ? (tile-ta.has-hover && !self.on ? Theme.hover : transparent) : self.on ? Theme.text : (tile-ta.has-hover ? Theme.pressed : Theme.text.with-alpha(0.059));
+        border-width: Theme.siyah ? 1px : 0px;
+        border-color: self.on ? Theme.text : Theme.separator;
         animate background { duration: Motion.fast; easing: Motion.ease; }
         accessible-role: button;
         accessible-label: name;
@@ -343,7 +356,7 @@ component PresetGrid inherits Rectangle {
             text: name;
             font-size: Theme.fs-13;
             font-weight: parent.on ? Theme.w-strong : Theme.w-text;
-            color: parent.on ? Theme.bg : Theme.text;
+            color: parent.on && !Theme.siyah ? Theme.bg : Theme.text;
             horizontal-alignment: center;
             vertical-alignment: center;
             overflow: elide;
@@ -626,6 +639,31 @@ component AccountBlock inherits VerticalLayout {
     }
 }
 
+// Tema çipleri: eşit genişlikte sütunlar, sığmayan alt satıra iner (360 px ve %120 yazıda da).
+component ThemeChips inherits Rectangle {
+    in property <length> avail;
+    property <length> gap: 8px;
+    // En uzun adın çipi; seçili ad kalınlaşınca sütun oynamasın diye pay bırakılır.
+    property <length> widest: 72px;
+    property <length> cell: min(root.avail, root.widest + 8px);
+    property <int> count: SetupState.themes.length;
+    property <int> cols: clamp(floor((root.avail + root.gap) / (root.cell + root.gap)), 1, root.count);
+    property <int> rows: ceil(root.count / root.cols);
+    width: root.cols * (root.cell + root.gap) - root.gap;
+    height: root.rows * (32px + root.gap) - root.gap;
+    for item[i] in SetupState.themes: Chip {
+        property <length> need: self.natural;
+        x: mod(i, root.cols) * (root.cell + root.gap);
+        y: floor(i / root.cols) * (self.height + root.gap);
+        width: root.cell;
+        text: item.name;
+        selected: Theme.chosen == item.kind;
+        init => { root.widest = max(root.widest, self.need); }
+        changed need => { root.widest = max(root.widest, self.need); }
+        clicked => { SettingsState.select-theme(item.kind); }
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     function choose-accent(index: int) {
         if Theme.kind == 4 {
@@ -718,7 +756,26 @@ export component SettingsPage inherits Rectangle {
     changed phone-section => {
         fl.content-y = root.phone-section == -1 ? root.list-y : 0px;
     }
-    init => { SettingsState.phone-section = -1; }
+    // Hedef yoksa liste açılır. Sayfa zaten açıkken gelen hedef de burada işlenir.
+    // Masaüstünde sayfa hedef bölüme kayar: yoksa Hesap ve Performans ekranı doldurur, bölüm görünmez.
+    property <bool> to-target;
+    Timer {
+        interval: 16ms;
+        running: root.to-target;
+        triggered => {
+            root.to-target = false;
+            let field = content.absolute-position.y - col.absolute-position.y - Theme.sp-16 - 40px;
+            fl.content-y = -max(0px, min(field - Theme.sp-16, col.preferred-height - fl.height));
+        }
+    }
+    function take-target() {
+        if !Phone.active && SettingsState.phone-target != -1 { root.to-target = true; }
+        SettingsState.phone-section = Phone.active ? SettingsState.phone-target : -1;
+        SettingsState.phone-target = -1;
+    }
+    property <int> phone-target: SettingsState.phone-target;
+    changed phone-target => { if root.phone-target != -1 { root.take-target(); } }
+    init => { root.take-target(); }
 
     // Arama sonucu görünür alanın dışında kaldıysa arama kutusu üste gelecek kadar kaydırılır:
     // kutu ekrandan çıkarsa odak düşer ve ilk harften sonrası yazılmaz.
@@ -746,7 +803,23 @@ export component SettingsPage inherits Rectangle {
             padding-bottom: Theme.sp-32;
             spacing: Theme.sp-16;
 
-            if !Phone.active || root.p-list: PageTitle {
+            // Flowfy'de Ayarlar gezinmede değildir (profil dairesinden açılır): dönüş oku burada.
+            if root.p-list && Theme.kind == 7: HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    alignment: center;
+                    GeriOku {
+                        size: 44px;
+                        icon-size: 26px;
+                        show-dot: false;
+                        icon: @image-url("../icons/chevron-left.svg");
+                        label: @tr("Geri");
+                        clicked => { if AppState.can-go-back { AppState.go-back(); } else { AppState.navigate(Page.home, ""); } }
+                    }
+                }
+                PageTitle { horizontal-stretch: 1; text: @tr("Ayarlar"); }
+            }
+            if !Phone.active || (root.p-list && Theme.kind != 7): PageTitle {
                 text: @tr("Ayarlar");
             }
 
@@ -897,7 +970,9 @@ export component SettingsPage inherits Rectangle {
                 for id in root.p-ids: Rectangle {
                     height: 72px;
                     border-radius: Theme.corner(14px);
-                    background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.047);
+                    background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.siyah ? transparent : Theme.text.with-alpha(0.047);
+                    border-width: Theme.siyah ? 1px : 0px;
+                    border-color: Theme.separator;
                     accessible-role: button;
                     accessible-label: root.p-title(id) + ". " + root.p-desc(id);
                     accessible-action-default => { root.open-section(id); }
@@ -961,7 +1036,7 @@ export component SettingsPage inherits Rectangle {
                     opacity: root.searching ? 0.45 : 1;
                     animate opacity { duration: Motion.fast; easing: Motion.ease; }
                     nav-pill := LiquidPill {
-                        fill: Theme.text.with-alpha(0.078);
+                        fill: Theme.siyah ? transparent : Theme.text.with-alpha(0.078);
                         radius: Theme.corner(8px);
                         springy: true;
                     }
@@ -1034,7 +1109,14 @@ export component SettingsPage inherits Rectangle {
                             text: root.lang-options[clamp(SettingsState.language, 0, root.lang-options.length - 1)];
                             clicked => { OptionSheet.show("language", @tr("Dil"), root.lang-options, SettingsState.language); }
                         }
-                        if !Phone.active: ComboBox {
+                        if !Phone.active && Theme.siyah: BlackCombo {
+                            width: 232px;
+                            label: @tr("Dil");
+                            model: root.lang-options;
+                            current-index <=> SettingsState.language;
+                            selected => { SettingsState.set-language(self.current-index); }
+                        }
+                        if !Phone.active && !Theme.siyah: ComboBox {
                             min-width: 232px;
                             accessible-label: @tr("Dil");
                             model: root.lang-options;
@@ -1057,16 +1139,12 @@ export component SettingsPage inherits Rectangle {
                             toggled(v) => { SettingsState.seasonal-effects = v; SettingsState.display-changed(); }
                         }
                     }
-                    if SettingsState.theme-picker && SettingsState.shown("theme-kind", 0): Row {
+                    if SettingsState.theme-picker && SettingsState.shown("theme-kind", 0): theme-row := Row {
                         sid: "theme-kind";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema düzeni");
                         hint: @tr("Yerleşim, renkler ve yazı tipi birlikte değişir.");
-                        for item in SetupState.themes: Chip {
-                            text: item.name;
-                            selected: Theme.kind == item.kind;
-                            clicked => { SettingsState.select-theme(item.kind); }
-                        }
+                        ThemeChips { avail: theme-row.width - 32px; }
                     }
                     if Theme.kind == 3 && SettingsState.shown("screen-light", 0): Row {
                         sid: "screen-light";
@@ -1080,6 +1158,21 @@ export component SettingsPage inherits Rectangle {
                             clicked => { Theme.screen-light = i; SettingsState.display-changed(); }
                         }
                     }
+                    if Theme.kind == 2 && SettingsState.shown("sinema-background", 0): Row {
+                        sid: "sinema-background";
+                        eyebrow: root.eyebrow(0);
+                        label: @tr("Arka plan görseli");
+                        hint: @tr("Seçtiğin görsel Sinema zemininde kullanılır.");
+                        PillButton {
+                            text: @tr("Resim seç");
+                            clicked => { Sinema.pick-background(); }
+                        }
+                        PillButton {
+                            text: @tr("Arka planı kaldır");
+                            enabled: Sinema.user-background.width > 0;
+                            clicked => { Sinema.remove-background(); }
+                        }
+                    }
                     if SettingsState.theme-picker && SettingsState.shown("setup", 0): Row {
                         sid: "setup";
                         eyebrow: root.eyebrow(0);
@@ -1090,7 +1183,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SetupState.reopen(); }
                         }
                     }
-                    if Theme.kind != 2 && SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && Theme.kind != 7 && !Theme.siyah && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");
@@ -1105,9 +1198,9 @@ export component SettingsPage inherits Rectangle {
                         sid: "accent";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Vurgu rengi");
-                        hint: (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
-                        // Kapaktan: çok renkli halka.
-                        Rectangle {
+                        hint: Theme.siyah ? @tr("Bu temada Mercan ile başlar.") : (Theme.kind == 4 ? Theme.poster-from-cover : SettingsState.accent == 0) ? @tr("Çalan şarkının kapağından alınır.") : @tr("Kapak değişse de aynı kalır.");
+                        // Kapaktan: çok renkli halka. Simsiyah'ta vurgu kapaktan alınmaz.
+                        if !Theme.siyah: Rectangle {
                             width: 28px;
                             height: 28px;
                             border-radius: Theme.corner(14px);
@@ -1153,7 +1246,7 @@ export component SettingsPage inherits Rectangle {
                             animate transform-scale { duration: Motion.buttons; easing: Motion.spring; }
                             accessible-role: radio-button;
                             accessible-label: @tr("Renk ") + (i + 1);
-                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1);
+                            accessible-checked: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0));
                             accessible-action-default => { root.choose-accent(i + 1); }
                             Rectangle {
                                 width: 28px;
@@ -1161,8 +1254,8 @@ export component SettingsPage inherits Rectangle {
                                 border-radius: Theme.corner(14px);
                                 border-width: 2px;
                                 border-color: Theme.text;
-                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1 : 0;
-                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1) ? 1.0 : 0.7) : 1.0;
+                                opacity: (Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1 : 0;
+                                transform-scale: Animations.jelly ? ((Theme.kind == 4 ? !Theme.poster-from-cover : SettingsState.accent == i + 1 || (Theme.siyah && SettingsState.accent == 0 && i == 0)) ? 1.0 : 0.7) : 1.0;
                                 animate opacity { duration: Motion.controls; easing: Motion.ease; }
                                 animate transform-scale { duration: Motion.controls; easing: Motion.spring; }
                             }
@@ -1854,7 +1947,14 @@ export component SettingsPage inherits Rectangle {
                             text: SettingsState.output-options[clamp(SettingsState.output-index, 0, SettingsState.output-options.length - 1)];
                             clicked => { OptionSheet.show("output", @tr("Çıkış aygıtı"), SettingsState.output-options, SettingsState.output-index); }
                         }
-                        if !Phone.active: ComboBox {
+                        if !Phone.active && Theme.siyah: BlackCombo {
+                            width: 225px;
+                            label: @tr("Çıkış aygıtı");
+                            model: SettingsState.output-options;
+                            current-index <=> SettingsState.output-index;
+                            selected => { SettingsState.select-output(self.current-index); }
+                        }
+                        if !Phone.active && !Theme.siyah: ComboBox {
                             width: 225px;
                             model: SettingsState.output-options;
                             current-index <=> SettingsState.output-index;
@@ -1937,7 +2037,7 @@ export component SettingsPage inherits Rectangle {
                             min-height: 56px;
                             preferred-height: 56px;
                             border-radius: Theme.corner(8px);
-                            background: Theme.text.with-alpha(0.031);
+                            background: Theme.group-fill;
                             opacity: AudioState.eq-enabled ? 1 : 0.4;
                             animate opacity { duration: Motion.base; easing: Motion.ease; }
                             Path {
@@ -2458,9 +2558,9 @@ export component SettingsPage inherits Rectangle {
                     }
                     if !root.searching && SettingsState.category == 7 && UpdateState.notes != "": Rectangle {
                         border-radius: Theme.corner(10px);
-                        background: Theme.text.with-alpha(0.031);
+                        background: Theme.group-fill;
                         border-width: Theme.border-w;
-                        border-color: Theme.text.with-alpha(0.051);
+                        border-color: Theme.group-line;
                         height: notes.preferred-height;
                         notes := VerticalLayout {
                             padding: 16px;

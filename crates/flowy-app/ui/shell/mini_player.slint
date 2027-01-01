@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { Theme, Motion, Animations, Settings } from "../theme.slint";
 
 export { Animations, Theme }
@@ -346,6 +347,7 @@ export component MiniPlayer inherits Window {
                     visible: self.opacity > 0;
                     animate opacity { duration: root.lively ? 180ms : 0ms; easing: Motion.ease; }
                 }
+                if Theme.siyah: CoverLine { }
             }
 
             // --- Dalga (çizim) ---

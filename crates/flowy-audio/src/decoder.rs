@@ -828,6 +828,12 @@ pub struct TrackSource {
     dev_rate: u32,
     dev_ch: usize,
     duration_ms: Option<u64>,
+    /// Per-song end cut (only below the duration).
+    trim_end_ms: Option<u64>,
+    /// The end cut applies: playback is before it and came there from inside.
+    trim_end_armed: bool,
+    /// An A-B loop that reaches beyond the end cut wins over it.
+    loop_b_ms: Option<u64>,
     loudness_db: Option<f32>,
     gain: f32,
     base_ms: u64,
@@ -1082,6 +1088,9 @@ impl TrackSource {
             dev_rate,
             dev_ch,
             duration_ms,
+            trim_end_ms: None,
+            trim_end_armed: false,
+            loop_b_ms: None,
             loudness_db,
             gain: 1.0,
             base_ms,
@@ -1128,8 +1137,45 @@ impl TrackSource {
         self.duration_ms
     }
 
+    /// Ends the track at `end_ms`. A position already past it keeps playing to the natural end;
+    /// seeking back before it arms the cut again.
+    pub fn set_trim_end_ms(&mut self, end_ms: Option<u64>) {
+        self.trim_end_ms = end_ms.filter(|end| self.duration_ms.is_none_or(|d| *end < d));
+        self.arm_trim(self.position_ms());
+    }
+
+    /// The B point of a running A-B loop (`None`: no loop).
+    pub fn set_loop_b_ms(&mut self, b_ms: Option<u64>) {
+        if self.loop_b_ms != b_ms {
+            self.loop_b_ms = b_ms;
+            self.arm_trim(self.position_ms());
+        }
+    }
+
+    fn arm_trim(&mut self, pos_ms: u64) {
+        self.trim_end_armed = self
+            .trim_end_ms
+            .is_some_and(|end| pos_ms < end && self.loop_b_ms.is_none_or(|b| b < end));
+    }
+
+    /// Where this pass ends: the armed end cut, else the duration.
+    pub fn end_ms(&self) -> Option<u64> {
+        self.trim_end_ms
+            .filter(|_| self.trim_end_armed)
+            .or(self.duration_ms)
+    }
+
+    /// Frames left until the armed end cut.
+    fn trim_frames_left(&self) -> Option<u64> {
+        let end = self.trim_end_ms.filter(|_| self.trim_end_armed)?;
+        Some(frames_before(end, self.base_ms, self.dev_rate).saturating_sub(self.frames_out))
+    }
+
     pub(crate) fn eof_frames(&self) -> Option<usize> {
-        self.eof_frames
+        // The end cut is as known an end as the decoder's: the last frames get faded too.
+        self.trim_frames_left()
+            .map(|left| usize::try_from(left).unwrap_or(usize::MAX))
+            .or(self.eof_frames)
     }
 
     /// Capacity of the PCM queue in samples (stays bounded: tests use this).
@@ -1166,6 +1212,7 @@ impl TrackSource {
         };
         self.base_ms = ms;
         self.frames_out = 0;
+        self.arm_trim(ms);
         self.eof_frames = None;
         let mut g = self.pipe.st.lock().unwrap();
         g.q.clear();
@@ -1179,6 +1226,21 @@ impl TrackSource {
     }
 }
 
+/// Frames from `base_ms` to `end_ms`; a stored end far past anything real saturates.
+fn frames_before(end_ms: u64, base_ms: u64, rate: u32) -> u64 {
+    end_ms
+        .saturating_sub(base_ms)
+        .saturating_mul(u64::from(rate))
+        / 1000
+}
+
+/// Samples in `frames`, capped at what a buffer length can say.
+fn samples(frames: u64, channels: usize) -> usize {
+    usize::try_from(frames)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(channels)
+}
+
 impl Drop for TrackSource {
     fn drop(&mut self) {
         self.pipe.st.lock().unwrap().stop = true;
@@ -1190,6 +1252,9 @@ impl FrameSource for TrackSource {
     fn read(&mut self, out: &mut [f32]) -> usize {
         let mut g = self.pipe.st.lock().unwrap();
         let mut n = out.len().min(g.q.len());
+        if let Some(left) = self.trim_frames_left() {
+            n = n.min(samples(left, self.dev_ch));
+        }
         n -= n % self.dev_ch;
         for (d, s) in out[..n].iter_mut().zip(g.q.drain(..n)) {
             *d = s * self.gain;
@@ -1206,15 +1271,20 @@ impl FrameSource for TrackSource {
     }
 
     fn available(&self) -> usize {
-        self.pipe.st.lock().unwrap().q.len()
+        let available = self.pipe.st.lock().unwrap().q.len();
+        self.trim_frames_left()
+            .map_or(available, |left| available.min(samples(left, self.dev_ch)))
     }
 
     fn finished(&self) -> bool {
         let g = self.pipe.st.lock().unwrap();
-        g.eof && g.q.is_empty() && g.seek.is_none()
+        (g.eof && g.q.is_empty() && g.seek.is_none()) || self.trim_frames_left() == Some(0)
     }
 
     fn remaining_frames(&self) -> Option<u64> {
+        if let Some(left) = self.trim_frames_left() {
+            return Some(left);
+        }
         self.duration_ms.map(|d| {
             d.saturating_sub(self.position_ms())
                 .saturating_mul(self.dev_rate as u64)
@@ -1226,7 +1296,8 @@ impl FrameSource for TrackSource {
         let g = self.pipe.st.lock().unwrap();
         // Only when the decoder has reached the end and nothing is pending: the queue then
         // holds exactly the rest of the track.
-        if !g.eof || g.seek.is_some() || g.failure.is_some() {
+        // With an end cut the queue's tail is not what will be heard.
+        if self.trim_end_armed || !g.eof || g.seek.is_some() || g.failure.is_some() {
             return false;
         }
         let ch = self.dev_ch;
@@ -1242,6 +1313,10 @@ impl FrameSource for TrackSource {
 
     fn take_failure(&mut self) -> Option<SourceFailure> {
         let f = self.pipe.st.lock().unwrap().failure.take()?;
+        // A failure behind the end cut is not heard.
+        if self.trim_frames_left() == Some(0) {
+            return None;
+        }
         Some(match f {
             DecodeError::Expired => SourceFailure::Expired {
                 at_ms: self.position_ms(),
@@ -1317,6 +1392,14 @@ mod tests {
         assert!(check_format(16_777_213, 2).is_err());
         assert!(check_format(48_000, 0).is_err());
         assert!(check_format(48_000, 9).is_err());
+    }
+
+    #[test]
+    fn a_huge_trim_end_saturates_instead_of_overflowing() {
+        assert_eq!(frames_before(u64::MAX, 0, 48_000), u64::MAX / 1000);
+        assert_eq!(frames_before(2_000, 500, 48_000), 72_000);
+        assert_eq!(samples(u64::MAX, 2), usize::MAX);
+        assert_eq!(samples(3, 2), 6);
     }
 
     #[test]

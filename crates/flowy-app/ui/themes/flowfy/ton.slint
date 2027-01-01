@@ -1,0 +1,35 @@
+import { Theme } from "../../theme.slint";
+import { DetailState } from "../../state.slint";
+import { ProgressRing } from "../../components/download.slint";
+import { Simge } from "parcalar.slint";
+
+// Sayfanın kapağından türeyen tonlar; geçiş 300 ms.
+export global SayfaTonu {
+    out property <color> acik: Theme.cover-tone(DetailState.tint, 0.80);
+    out property <color> orta: Theme.cover-tone(DetailState.tint, 0.45);
+    out property <color> koyu: Theme.cover-tone(DetailState.tint, 0.30);
+}
+
+// İndirme düğmesi: halka, onay ve hata aynı yerde.
+export component Indir inherits Simge {
+    property <bool> iniyor: DetailState.dl-state == 1;
+    size: 32px;
+    icon-size: 30px;
+    show-dot: false;
+    icon: root.iniyor ? @image-url("") : DetailState.dl-state == 2 ? @image-url("../../icons/circle-check-fill.svg")
+        : DetailState.dl-state == 3 ? @image-url("../../icons/pause.svg")
+        : DetailState.dl-state == 4 ? @image-url("../../icons/circle-alert.svg")
+        : @image-url("../../icons/asagi-daire.svg");
+    active: DetailState.dl-state == 2;
+    label: DetailState.dl-label;
+    clicked => { DetailState.dl-click(self.absolute-position.x, self.absolute-position.y + self.height); }
+    if root.iniyor: ProgressRing {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        progress: DetailState.dl-progress;
+        indeterminate: DetailState.dl-progress <= 0.001;
+        tint: Theme.accent;
+    }
+}

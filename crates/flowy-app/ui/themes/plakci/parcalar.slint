@@ -469,6 +469,8 @@ export component SarkiIslem inherits HorizontalLayout {
     horizontal-stretch: 0;
     in property <bool> secenek: true;
     in property <bool> paylas: false;
+    in property <length> boy: 36px;
+    in property <length> simge: 22px;
     property <bool> has: AppState.now.has-track;
     spacing: 4px;
     alignment: start;
@@ -476,8 +478,8 @@ export component SarkiIslem inherits HorizontalLayout {
         alignment: center;
         SaveButton {
             colors: Theme.bar-controls;
-            size: 36px;
-            icon-size: 22px;
+            size: root.boy;
+            icon-size: root.simge;
             saved: AppState.now.liked;
             enabled: root.has;
             clicked => {
@@ -494,6 +496,7 @@ export component SarkiIslem inherits HorizontalLayout {
     if AppState.now.recommended: VerticalLayout {
         alignment: center;
         Arac {
+            size: root.boy;
             icon: @image-url("../../icons/x.svg");
             enabled: root.has;
             label: @tr("Bu öneriyi kaldır");
@@ -504,6 +507,7 @@ export component SarkiIslem inherits HorizontalLayout {
     if AppState.now.recommended: VerticalLayout {
         alignment: center;
         Arac {
+            size: root.boy;
             icon: @image-url("../../icons/circle-plus.svg");
             enabled: root.has;
             label: AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle");

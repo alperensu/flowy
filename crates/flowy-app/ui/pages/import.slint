@@ -1,5 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
-import { ListView } from "../components/autoscroll.slint";
+import { ListView, AutoScrollView } from "../components/autoscroll.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { BottomSheet } from "../components/sheet.slint";
 import { Pages } from "../state.slint";
@@ -202,7 +201,7 @@ component ListTextBox inherits Rectangle {
         color: Theme.text-3;
         wrap: word-wrap;
     }
-    scroll := ScrollView {
+    scroll := AutoScrollView {
         x: 10px;
         y: 10px;
         width: root.width - 20px;
@@ -1678,7 +1677,7 @@ export component ImportDialog inherits Rectangle {
             animate height { duration: Motion.base; easing: Motion.ease; }
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            background: Theme.transparency ? @linear-gradient(180deg, Theme.import-top 0%, Theme.import-bottom 100%) : Theme.surface;
+            background: Theme.transparency ? @linear-gradient(180deg, Theme.import-top 0%, Theme.import-bottom 100%) : Theme.dialog;
             property <bool> entered: Animations.menus-ms == 0;
             init => { self.entered = true; }
             opacity: self.entered ? 1 : 0;

@@ -429,6 +429,8 @@ pub fn track_row(t: &Track, number: usize, liked: bool) -> TrackRow {
         // Kişisel puan ve not satır kurulunca `decorate_rows` ile yazılır.
         rating: 0,
         note: SharedString::new(),
+        // Yalnız eklenme zamanı bilinen yerel listede dolar.
+        added: SharedString::new(),
     }
 }
 
@@ -879,10 +881,11 @@ pub enum MenuAction {
     ShareCard,
     RejectRecommendation,
     Snooze,
+    SongTrim,
 }
 
 impl MenuAction {
-    pub const ALL: [MenuAction; 20] = [
+    pub const ALL: [MenuAction; 21] = [
         MenuAction::AddLast,
         MenuAction::AddNext,
         MenuAction::AddToPlaylist,
@@ -903,6 +906,7 @@ impl MenuAction {
         MenuAction::ShareCard,
         MenuAction::RejectRecommendation,
         MenuAction::Snooze,
+        MenuAction::SongTrim,
     ];
 
     pub fn from_index(i: i32) -> Option<MenuAction> {
@@ -936,6 +940,7 @@ pub enum MenuEffect {
     ShareCard,
     /// Bağlı bilgisayardan çevrimdışı indir (`true`) ya da çevrimdışı kopyayı kaldır (`false`).
     LanOffline(Track, bool),
+    OpenSongTrim,
 }
 
 /// "Sanatçıya git" alt menüsündeki sanatçılar: `GO_ARTIST_BASE + sıra`.
@@ -1255,6 +1260,7 @@ pub fn menu_effect(a: MenuAction, t: &Track) -> Option<MenuEffect> {
             MenuEffect::Command(AppCommand::RejectRecommendation(t.clone()))
         }
         MenuAction::Snooze => return None,
+        MenuAction::SongTrim => MenuEffect::OpenSongTrim,
     })
 }
 

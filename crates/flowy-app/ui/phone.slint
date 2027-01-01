@@ -1,3 +1,4 @@
+import { CoverLine } from "components/cover_line.slint";
 import { LiquidPill } from "components/liquid.slint";
 import { Theme, Motion, Settings, Phone, Animations, ControlColors } from "theme.slint";
 import { AppState, NowState, Page, SettingsState, SaveSheet, Pages, OptionSheet, AudioState } from "state.slint";
@@ -31,7 +32,7 @@ component NavTab inherits Rectangle {
             alignment: center;
             glyph := Image {
                 source: root.icon;
-                colorize: root.active ? (Theme.kind == 0 ? Theme.text : Theme.accent-label) : Theme.text-2;
+                colorize: root.active ? (Theme.kind == 0 && !Theme.siyah ? Theme.text : Theme.accent-label) : Theme.text-2;
                 width: 24px;
                 height: 24px;
             }
@@ -40,7 +41,7 @@ component NavTab inherits Rectangle {
             text: root.label;
             font-size: 11px;
             font-weight: root.active ? Theme.w-strong : Theme.w-text;
-            color: root.active ? (Theme.kind == 0 ? Theme.text : Theme.accent-label) : Theme.text-2;
+            color: root.active ? (Theme.kind == 0 && !Theme.siyah ? Theme.text : Theme.accent-label) : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -57,6 +58,14 @@ export component PhoneNav inherits Rectangle {
     height: root.rail ? 0px : Phone.nav-h;
     background: Theme.kind == 0 ? Theme.surface : root.rail ? Theme.popup : transparent;
     property <length> w: root.rail ? root.width : root.width / 4;
+    // Simsiyah: aynı siyah zeminde gezinme çizgiyle ayrılır.
+    if Theme.siyah: Rectangle {
+        x: root.rail ? root.width - 1px : 0px;
+        y: 0px;
+        width: root.rail ? 1px : root.width;
+        height: root.rail ? root.height : 1px;
+        background: Theme.glass-border;
+    }
     if !root.rail && Theme.kind != 0: Rectangle {
         y: -root.fade-h;
         height: root.height + root.fade-h;
@@ -71,7 +80,7 @@ export component PhoneNav inherits Rectangle {
         { icon: @image-url("icons/settings.svg"), label: @tr("Ayarlar"), page: Page.settings },
     ];
     nav-pill := LiquidPill {
-        fill: Theme.kind == 0 ? Theme.hover : Theme.accent.with-alpha(0.18);
+        fill: Theme.siyah ? transparent : Theme.kind == 0 ? Theme.hover : Theme.accent.with-alpha(0.18);
         fade: true;
         springy: true;
     }
@@ -221,7 +230,7 @@ export component PhoneMini inherits Rectangle {
             }
         }
         IconButton {
-            colors: Theme.bar-controls;
+            colors: Theme.transport-controls;
             size: 48px;
             icon-size: 26px;
             y: (parent.height - self.height) / 2;
@@ -257,7 +266,7 @@ component NpTitleFace inherits Rectangle {
         Text {
             text: root.title;
             font-size: Theme.kind == 0 ? Theme.fs-28 : Theme.fs-24;
-            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+            font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.text;
             overflow: elide;
         }
@@ -281,6 +290,7 @@ component NpCoverFace inherits Rectangle {
         height: 100%;
         image-fit: ImageFit.cover;
     }
+    if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
 }
 
 // Bölüm başlığı olan kart (sözler, sanatçı, keşfet).
@@ -316,6 +326,7 @@ component NpControls inherits Rectangle {
             clicked => { AppState.toggle-shuffle(); }
         }
         IconButton {
+            colors: Theme.siyah ? Theme.transport-controls : Theme.controls;
             size: 56px * root.fit;
             icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
@@ -333,6 +344,7 @@ component NpControls inherits Rectangle {
             clicked => { AppState.toggle-play(); }
         }
         IconButton {
+            colors: Theme.siyah ? Theme.transport-controls : Theme.controls;
             size: 56px * root.fit;
             icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
@@ -376,7 +388,7 @@ component NpLower inherits Rectangle {
         if OptionSheet.pick-owner == "handoff" {
             if HandoffState.sheet-pick(OptionSheet.pick-index) {
                 Phone.now-open = false;
-                SettingsState.phone-section = 14;
+                SettingsState.aim(14);
                 AppState.navigate(Page.settings, "");
             }
         }
@@ -733,6 +745,7 @@ export component PhoneNowPlaying inherits Rectangle {
             spacing: 0px;
             seek := Slider {
                 height: 36px;
+                always-knob: Theme.siyah;
                 value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
                 enabled: AppState.now.has-track && AppState.now.duration-ms > 0;
                 label: @tr("Şarkı konumu");
@@ -812,7 +825,7 @@ export component PhoneNowPlaying inherits Rectangle {
                     Text {
                         text: AppState.now.title;
                         font-size: Theme.fs-20;
-                        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                     }
@@ -837,6 +850,7 @@ export component PhoneNowPlaying inherits Rectangle {
             }
             Slider {
                 height: 32px;
+                always-knob: Theme.siyah;
                 value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
                 enabled: AppState.now.has-track && AppState.now.duration-ms > 0;
                 label: @tr("Şarkı konumu");
@@ -880,7 +894,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 24px;
                 text: Theme.kind == 0 ? @tr("Sözler") : @tr("Şarkı sözleri önizlemesi");
                 font-size: Theme.fs-15;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
             }
             for i in 4: Text {
@@ -892,7 +906,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 property <int> first: parent.first;
                 property <[string]> src: parent.src;
                 font-size: Theme.fs-20;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text.with-alpha(i == 0 && NowState.lyrics-kind == 1 ? 1.0 : 0.72);
                 overflow: elide;
                 vertical-alignment: center;
@@ -944,7 +958,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: @tr("Sanatçı");
                 font-size: Theme.fs-17;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
             }
@@ -999,7 +1013,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: AppState.now.artist != "" ? @tr("Keşfet") + ": " + AppState.now.artist : @tr("Keşfet");
                 font-size: Theme.fs-17;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;

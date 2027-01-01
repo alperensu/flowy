@@ -1,3 +1,4 @@
+import { CoverLine } from "../components/cover_line.slint";
 import { Phone } from "../theme.slint";
 import { PlaylistPicker } from "../state.slint";
 import { SaveButton } from "../components/save_button.slint";
@@ -22,7 +23,7 @@ component SectionHead inherits Text {
 }
 
 // Küçük kapaklı şarkı satırı (Sıradaki ve Benzer listeleri).
-component MiniRow inherits Rectangle {
+export component MiniRow inherits Rectangle {
     in property <string> title;
     in property <string> artist;
     in property <image> art;
@@ -180,6 +181,7 @@ export component NowPanel inherits GlassPanel {
                     art: NowState.has-art ? NowState.art : AppState.cover;
                     placeholder: true;
                     track-key: AppState.now.track-key;
+                    if Theme.siyah: CoverLine { border-radius: Theme.r-cover-l; }
                 }
             }
 

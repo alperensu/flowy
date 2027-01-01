@@ -178,6 +178,7 @@ pub struct UiPrefs {
     pub now_panel_width: u32,
     pub sidebar_width: u32,
     pub library_density: u32,
+    pub library_density_chosen: bool,
     pub chords_panel: bool,
     pub chords_instrument: i32,
     pub lyric_reading: bool,
@@ -260,6 +261,7 @@ pub fn load_ui_prefs(st: &Store) -> UiPrefs {
         now_panel_width: clamp_panel_width(st.get::<u32>(keys::NOW_PANEL_WIDTH).unwrap_or(360)),
         sidebar_width: clamp_sidebar_width(st.get(SIDEBAR_WIDTH).unwrap_or(280)),
         library_density: library_density(st.get(LIBRARY_DENSITY).unwrap_or(3)),
+        library_density_chosen: st.get::<u32>(LIBRARY_DENSITY).is_some(),
         chords_panel: st.get(keys::CHORDS_PANEL).unwrap_or(false),
         chords_instrument: i32::from(st.get::<u8>(keys::CHORDS_INSTRUMENT).unwrap_or(0).min(2)),
         lyric_reading: st.get(keys::LYRIC_READING).unwrap_or(false),
@@ -318,8 +320,9 @@ pub fn apply_ui_prefs(ui: &AppWindow, p: &UiPrefs) {
     let a = ui.global::<crate::AppState>();
     a.set_panel_width(p.now_panel_width as f32);
     a.set_sidebar_width(p.sidebar_width as f32);
-    ui.global::<crate::LibraryState>()
-        .set_density(p.library_density as i32);
+    let l = ui.global::<crate::LibraryState>();
+    l.set_density(p.library_density as i32);
+    l.set_density_chosen(p.library_density_chosen);
     a.set_panel_open(p.now_panel_open);
     s.set_chords_panel(p.chords_panel);
     s.set_chords_instrument(p.chords_instrument);

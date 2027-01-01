@@ -661,7 +661,7 @@ component TelAlt inherits Rectangle {
         if OptionSheet.pick-owner == "handoff" {
             if HandoffState.sheet-pick(OptionSheet.pick-index) {
                 Phone.now-open = false;
-                SettingsState.phone-section = 14;
+                SettingsState.aim(14);
                 AppState.navigate(Page.settings, "");
             }
         }

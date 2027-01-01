@@ -1,0 +1,253 @@
+import { Theme, Settings, Motion } from "../../theme.slint";
+import { AppState, Page, Pages, SearchState, SettingsState, FeedbackState } from "../../state.slint";
+import { TextField } from "../../components/page_parts.slint";
+import { TipBubble } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Flowfy, Simge, Kutu, KutuSatir } from "parcalar.slint";
+
+// Üst çubuktaki arama kutusu: her sayfada durur, yazınca Ara sayfasını açar.
+component Arama inherits TextField {
+    property <bool> genis: root.width >= 300px;
+    property <int> odak-iste: SearchState.focus-seq;
+    changed odak-iste => { if AppState.page == Page.search { root.focus-input(); } }
+    changed has-focus => { SearchState.ust-odak = self.has-focus; }
+    // Başka sayfada kutu boş görünür; odaklanınca son sorgu geri gelir ve seçilir.
+    bekler: AppState.page != Page.search && !root.has-focus;
+    height: 48px;
+    border-radius: 24px;
+    background: root.has-focus || ta.has-hover ? Flowfy.el2 : Flowfy.el;
+    border-width: root.has-focus ? 2px : 0px;
+    border-color: #ffffff;
+    icon: @image-url("../../icons/search.svg");
+    icon-size: 24px;
+    icon-x: 12px;
+    text-x: 46px;
+    yazi-boyu: Flowfy.yazi(16px);
+    ipucu-renk: Theme.text-2;
+    end-pad: 14px + (root.genis ? 22px + 10px + 1px + 10px : 0px)
+        + (sil.visible ? 22px + 10px : root.genis ? kisayol.preferred-width + 10px : 0px);
+    placeholder: @tr("Ne çalmak istersin?");
+    text <=> SearchState.text;
+    edited(t) => {
+        if t != "" && AppState.page != Page.search { AppState.navigate(Page.search, ""); }
+        SearchState.edited(t);
+    }
+    accepted(t) => {
+        if AppState.page != Page.search { AppState.navigate(Page.search, ""); }
+        SearchState.run(t);
+    }
+    tus(e) => {
+        if e.text == Key.DownArrow && AppState.page == Page.search && SearchState.suggestions.length > 0 {
+            Pages.request-focus("suggest", 0);
+            return accept;
+        }
+        reject
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        // Metin alanının üstünü örtmez: yalnız üzerine gelmeyi izler, basışı alta bırakır.
+        enabled: root.bekler;
+        clicked => { root.focus-input(); root.select-all(); }
+    }
+    kisayol := Text {
+        visible: root.genis && !sil.visible;
+        x: root.width - 14px - 22px - 21px - self.width;
+        text: "Ctrl K";
+        font-size: Flowfy.yazi(12px);
+        color: Theme.text-2;
+        accessible-role: none;
+    }
+    sil := Rectangle {
+        visible: !root.bekler && root.text != "";
+        x: root.width - 14px - (root.genis ? 43px : 0px) - 27px;
+        width: 32px;
+        accessible-role: button;
+        accessible-label: @tr("Temizle");
+        accessible-action-default => { root.clear(); }
+        sil-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clear(); } }
+        Image { width: 22px; height: 22px; source: @image-url("../../icons/x.svg"); colorize: sil-ta.has-hover ? Theme.text : Theme.text-2; }
+    }
+    if root.genis: Rectangle {
+        x: root.width - 14px - 22px - 11px;
+        width: 1px;
+        height: 24px;
+        background: #7c7c7c;
+    }
+    // Göz at: boş arama sayfası (türler, ruh hâlleri, son aramalar).
+    if root.genis: Simge {
+        x: root.width - 14px - 27px;
+        icon: @image-url("../../icons/layout-grid.svg");
+        icon-size: 22px;
+        show-dot: false;
+        tip-alta: true;
+        active: AppState.page == Page.search && SearchState.status == 0;
+        label: @tr("Göz at");
+        clicked => {
+            SearchState.text = "";
+            if AppState.page != Page.search { AppState.navigate(Page.search, ""); }
+            SearchState.edited("");
+        }
+    }
+}
+
+export component Ust inherits Rectangle {
+    in property <length> pencere-h;
+    height: 64px;
+    property <bool> mac: Settings.titlebar && Settings.tb-style == 2;
+    property <length> bas: root.mac ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap : 20px;
+    // Sağ öbek pencere düğmelerinin soluna yaslanır; düğmeler pencerede ya da soldaysa kenara iner.
+    property <length> sag-bosluk: Settings.titlebar && !root.mac ? 148px : 16px;
+    property <length> sag-w: 118px + (Pages.offline ? 38px : 0px);
+    property <length> sag-x: root.width - root.sag-bosluk - root.sag-w;
+    property <length> sol-son: root.bas + 124px;
+    property <length> orta-w: min(530px, root.sag-x - 16px - root.sol-son);
+    property <length> orta-x: clamp((root.width - root.orta-w) / 2, root.sol-son, root.sag-x - 16px - root.orta-w);
+    // Fareyle kullanılan aralıklar yerel sürükleme alanından düşülür.
+    property <string> bolge: root.bas / 1px + "|" + root.orta-x / 1px + "|" + (root.sag-x + root.sag-w) / 1px;
+    function bildir() {
+        Plakci.ust-alan(root.height, root.bas - 6px, root.bas + 118px, root.orta-x, root.sag-x + root.sag-w);
+    }
+    init => { root.bildir(); }
+    changed bolge => { root.bildir(); }
+
+    if Flowfy.logo: TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.pencere-h;
+        clicked => { Flowfy.logo = false; }
+    }
+
+    marka := Rectangle {
+        x: root.bas - 3px;
+        width: 32px;
+        height: 32px;
+        accessible-role: button;
+        accessible-label: @tr("Flowy");
+        accessible-expandable: true;
+        accessible-expanded: Flowfy.logo;
+        accessible-action-default => { Flowfy.logo = !Flowfy.logo; }
+        Image { width: 28.7px; height: 28.7px; source: @image-url("../../brand/flowy-mark-small-color.svg"); }
+        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Flowfy.logo = !Flowfy.logo; } }
+        KeyFocus { radius: 16px; activate => { Flowfy.logo = !Flowfy.logo; } }
+    }
+    geri := Simge {
+        x: root.bas + 41px;
+        icon: @image-url("../../icons/chevron-left.svg");
+        icon-size: 26px;
+        show-dot: false;
+        enabled: AppState.can-go-back;
+        label: @tr("Geri");
+        tip-alta: true;
+        clicked => { AppState.go-back(); }
+    }
+    ileri := Simge {
+        x: root.bas + 79px;
+        icon: @image-url("../../icons/chevron-right.svg");
+        icon-size: 26px;
+        show-dot: false;
+        enabled: AppState.can-go-forward;
+        label: @tr("İleri");
+        tip-alta: true;
+        clicked => { AppState.go-forward(); }
+    }
+
+    ev := Rectangle {
+        property <bool> acik: AppState.page == Page.home;
+        x: root.orta-x;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: ev-ta.has-hover ? Flowfy.el2 : Flowfy.el;
+        transform-scale: ev-ta.has-hover ? 1.03 : 1;
+        animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+        accessible-role: button;
+        accessible-label: @tr("Ana sayfa");
+        accessible-checked: self.acik;
+        accessible-action-default => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); }
+        Image {
+            width: 24px;
+            height: 24px;
+            source: ev.acik ? @image-url("../../icons/ev-dolu.svg") : @image-url("../../icons/house.svg");
+            colorize: ev.acik || ev-ta.has-hover ? Theme.text : Theme.text-2;
+        }
+        ev-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); } }
+        ev-kf := KeyFocus { radius: 24px; activate => { Flowfy.raf = -1; AppState.navigate(Page.home, ""); } }
+        TipBubble { alta: true; text: @tr("Ana sayfa"); uzerinde: ev-ta.has-hover; odakta: ev-kf.has-focus; }
+    }
+    Arama {
+        x: root.orta-x + 56px;
+        width: root.orta-w - 56px;
+    }
+
+    if Pages.offline: Rectangle {
+        x: root.sag-x;
+        width: 18px;
+        height: 18px;
+        accessible-role: text;
+        accessible-label: @tr("Çevrimdışı");
+        Image { width: 18px; height: 18px; source: @image-url("../../icons/wifi-off.svg"); colorize: Theme.danger; }
+        cev-ta := TouchArea { }
+        TipBubble { alta: true; text: @tr("Çevrimdışı"); uzerinde: cev-ta.has-hover; }
+    }
+    Simge {
+        x: root.sag-x + root.sag-w - 118px - 7px;
+        icon: @image-url("../../icons/grafik.svg");
+        active: AppState.page == Page.statistics;
+        show-dot: false;
+        label: @tr("İstatistikler");
+        tip-alta: true;
+        clicked => { AppState.navigate(Page.statistics, ""); }
+    }
+    // Birlikte dinleme davet bağlantısıyla başlar; ayarları Bağlantılar bölümündedir.
+    Simge {
+        x: root.sag-x + root.sag-w - 80px - 7px;
+        icon: @image-url("../../icons/user-plus.svg");
+        active: AppState.listen-together != "";
+        show-dot: false;
+        label: @tr("Birlikte dinle");
+        tip-alta: true;
+        clicked => {
+            SettingsState.aim(10);
+            AppState.navigate(Page.settings, "");
+        }
+    }
+    ayar := Rectangle {
+        property <bool> acik: AppState.page == Page.settings;
+        x: root.sag-x + root.sag-w - 48px;
+        width: 48px;
+        height: 48px;
+        border-radius: 24px;
+        background: ayar-ta.has-hover || self.acik ? Flowfy.el2 : Flowfy.el;
+        accessible-role: button;
+        accessible-label: @tr("Ayarlar");
+        accessible-checked: self.acik;
+        accessible-action-default => { AppState.navigate(Page.settings, ""); }
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: #ff8a72;
+            Image { width: 18px; height: 18px; source: @image-url("../../icons/settings.svg"); colorize: #000000; }
+        }
+        ayar-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.settings, ""); } }
+        ayar-kf := KeyFocus { radius: 24px; activate => { AppState.navigate(Page.settings, ""); } }
+        TipBubble { alta: true; text: @tr("Ayarlar"); uzerinde: ayar-ta.has-hover; odakta: ayar-kf.has-focus; }
+    }
+
+    if Flowfy.logo: Kutu {
+        x: root.bas;
+        y: 52px;
+        width: max(220px, bildirim.dogal + 8px);
+        height: bildirim.height + 8px;
+        bildirim := KutuSatir {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            text: @tr("Geri bildirim gönder");
+            icon: @image-url("../../icons/pencil.svg");
+            clicked => { Flowfy.logo = false; FeedbackState.request(); }
+        }
+    }
+}

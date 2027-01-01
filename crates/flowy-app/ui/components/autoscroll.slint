@@ -1,5 +1,5 @@
-import { ListView as StdListView, ScrollView } from "std-widgets.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 import { AppState, Places, Place } from "../state.slint";
 
 // Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
@@ -78,11 +78,83 @@ export global AutoScroll {
     }
 }
 
+// Simsiyah'ın kaydırma çubuğu: Slint'in hazır çubuğu üstüne gelince gri (#2c2c2c) zemin açar ve rengi
+// değiştirilemez. Burada zemin yok, yalnız düz tutamaç var.
+component BlackScrollBar inherits Rectangle {
+    in property <length> visible-h;
+    in property <length> content-h;
+    in-out property <length> content-y;
+    property <length> range: max(0px, root.content-h - root.visible-h);
+    property <length> track: max(1px, root.visible-h - 8px);
+    property <length> thumb-h: min(root.track, max(24px, root.track * root.visible-h / max(1px, root.content-h)));
+    property <length> travel: max(1px, root.track - root.thumb-h);
+    property <length> start-y;
+    property <length> start-mouse;
+    // Telefonda çubuk yalnız kaydırırken ve hemen ardından görünür; gizliyken dokunuş da almaz.
+    property <bool> recent: false;
+    changed content-y => {
+        if Phone.active {
+            root.recent = true;
+            hide.restart();
+        }
+    }
+    hide := Timer {
+        interval: 900ms;
+        running: root.recent;
+        triggered => { root.recent = false; }
+    }
+    width: 14px;
+    height: root.visible-h;
+    visible: root.range > 1px && (!Phone.active || root.recent || ta.pressed);
+    thumb := Rectangle {
+        width: ta.has-hover || ta.pressed ? 6px : 3px;
+        x: parent.width - self.width - 3px;
+        y: 4px + root.travel * clamp(-root.content-y / max(1px, root.range), 0, 1);
+        height: root.thumb-h;
+        border-radius: self.width / 2;
+        background: ta.has-hover || ta.pressed ? Theme.text-2 : Theme.button-edge;
+    }
+    ta := TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.start-y = root.content-y;
+                root.start-mouse = self.mouse-y;
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.content-y = AutoScroll.clamp-y(root.start-y - (self.mouse-y - root.start-mouse) * (root.range / root.travel), root.visible-h, root.content-h);
+            }
+        }
+    }
+}
+
+// Listenin tabanı. Hazır `ListView` tek `for` dışında çocuk kabul etmez; bu yüzden aynı özellikler
+// `ScrollView` üstünde kurulur. Liste satırları içerikle değil kendi konumlarıyla kaydığı için çubuk 0'da durur.
+component ListBase inherits ScrollView {
+    // Çubuk hiç görünmesin.
+    in property <bool> bar-off: false;
+    vertical-scrollbar-policy: root.bar-off || Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    accessible-role: list;
+    accessible-orientation: Orientation.vertical;
+    if Theme.siyah && !root.bar-off: BlackScrollBar {
+        z: 1;
+        x: root.visible-width - self.width;
+        y: 0px;
+        visible-h: root.visible-height;
+        content-h: root.content-height;
+        content-y <=> root.content-y;
+    }
+    @children
+    // Gövdeyi derleyici yazar.
+    public function ensure-row-visible(row: int, behavior: ScrollBehavior) { }
+}
+
 // Adı bilerek `ListView`: Slint derleyicisi `for` içeren öğenin tür adını "ListView" diye
 // karşılaştırır (i-slint-compiler object_tree.rs `parent_is_listview`). Başka bir adla
 // (ör. AutoListView) satırlar sanallaştırılmaz, alt alta dizilmez, `content-height` hesaplanmaz ve
 // `ensure-row-visible` boş kalır.
-export component ListView inherits StdListView {
+export component ListView inherits ListBase {
     // Sayfaya geri dönünce (geri/ileri) kalınan yere gelir; boş anahtar hiçbir şey yapmaz.
     // İçerik sonradan gelir: ölçüler değiştikçe yeniden uygulanır, liste kısaldıysa sonuna kısılır.
     // (`ListView` çocuk öğe kabul etmez: zamanlayıcı yok.)
@@ -92,6 +164,8 @@ export component ListView inherits StdListView {
     property <length> place-set;
     property <length> place-set-h;
     property <int> place-tries;
+    // Sayfa değil sabit bir sütun (Flowfy kitaplığı): kaldırılıp yeniden kurulunca her zaman yerini bulur.
+    in property <bool> place-always;
     function place-apply() {
         if !root.place-pending || root.visible-height <= 0px || root.content-height <= 0px { return; }
         let target = AutoScroll.place-y(root.place-want, root.content-height, root.visible-width);
@@ -111,7 +185,7 @@ export component ListView inherits StdListView {
         root.place-set = 0px;
         root.place-tries = 0;
         if root.place == "" { return; }
-        if !AppState.nav-back {
+        if !AppState.nav-back && !root.place-always {
             // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
             Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
             return;
@@ -218,6 +292,16 @@ export component AutoScrollView inherits ScrollView {
             Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.visible-width });
         }
     }
+    vertical-scrollbar-policy: Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    if Theme.siyah: BlackScrollBar {
+        z: 1;
+        x: root.visible-width - self.width;
+        y: -root.content-y;
+        visible-h: root.visible-height;
+        content-h: root.content-height;
+        content-y <=> root.content-y;
+    }
+    @children
     // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
     in property <int> zone-priority: 0;
     // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.

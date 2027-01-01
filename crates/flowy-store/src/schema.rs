@@ -520,6 +520,17 @@ const ENSURED_TABLES: &[&str] = &[
         updated_at INTEGER NOT NULL,
         PRIMARY KEY (provider, id)
     ) WITHOUT ROWID;",
+    // Per-song start/end trim; validated against the real duration by the player.
+    // `recording`: the chosen other recording it was set for (empty: the song's own).
+    "CREATE TABLE IF NOT EXISTS song_trim (
+        provider TEXT NOT NULL,
+        id TEXT NOT NULL,
+        recording TEXT NOT NULL,
+        start_ms INTEGER NOT NULL,
+        end_ms INTEGER,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, id, recording)
+    ) WITHOUT ROWID;",
     // Playlists whose listens must not shape the taste profile.
     "CREATE TABLE IF NOT EXISTS playlist_taste_off (
         playlist_id INTEGER PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE
@@ -1497,6 +1508,34 @@ mod tests {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap();
         assert_eq!(version, MIGRATIONS.len());
+    }
+
+    #[test]
+    fn song_trims_are_added_without_a_version_bump() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || Connection::open(dir.path().join("flowy.db")).unwrap();
+        {
+            let mut conn = open();
+            migrate(&mut conn).unwrap();
+            conn.execute_batch("DROP TABLE song_trim;").unwrap();
+        }
+        let mut conn = open();
+        migrate(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO song_trim VALUES ('p', 'a', '', 1, NULL, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let (rows, version): (i64, usize) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM song_trim),
+                        (SELECT user_version FROM pragma_user_version)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((rows, version), (1, MIGRATIONS.len()));
     }
 
     #[test]

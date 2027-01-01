@@ -207,6 +207,41 @@ fn a_selected_block_moves_twice_before_the_store_answers() {
 }
 
 #[test]
+fn flowfy_phone_home_comes_back_where_it_was() {
+    let ui = home(7, true);
+    stays(&ui, "Kart 02-00", (195.0, 600.0), (0.0, -500.0));
+}
+
+#[test]
+fn flowfy_desktop_home_and_side_library_come_back_where_they_were() {
+    let ui = home(7, false);
+    let library: Vec<SidebarItem> = (0..60)
+        .map(|i| SidebarItem {
+            kind: "playlist".into(),
+            id: format!("l{i}").into(),
+            title: format!("Plak {i:02}").into(),
+            section: 1,
+            ..Default::default()
+        })
+        .collect();
+    ui.global::<AppState>()
+        .set_library(ModelRc::new(VecModel::from(library)));
+    let rows: Vec<Sirt> = (0..60)
+        .map(|i| Sirt {
+            index: i,
+            ad: format!("Plak {i:02}").into(),
+            sira: -1,
+            ..Default::default()
+        })
+        .collect();
+    ui.global::<Plakci>()
+        .set_raf(ModelRc::new(VecModel::from(rows)));
+    settle();
+    stays(&ui, "Kart 02-00", (800.0, 500.0), (0.0, -400.0));
+    stays(&ui, "Plak 12", (150.0, 500.0), (0.0, -400.0));
+}
+
+#[test]
 fn sinema_desktop_strip_comes_back_where_it_was() {
     let ui = home(2, false);
     let y = at(&ui, "Kart 00-00").expect("şerit").1;

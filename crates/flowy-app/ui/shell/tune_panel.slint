@@ -7,6 +7,7 @@ import { Slider } from "../components/slider.slint";
 import { PillButton } from "../components/buttons.slint";
 import { Toggle } from "../pages/settings_parts.slint";
 import { Chip } from "../components/page_parts.slint";
+import { Hiz } from "../themes/flowfy/hiz.slint";
 
 // Bir ayar satırı: solda ad, sağda değer, altta kaydırıcı.
 component TuneSlider inherits VerticalLayout {
@@ -65,6 +66,63 @@ component TuneRule inherits Rectangle {
     background: Theme.text.with-alpha(0.078);
 }
 
+component TrimBoundary inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label;
+    callback set;
+    spacing: Theme.sp-8;
+    Text {
+        text: root.text;
+        color: Theme.text-2;
+        font-size: Theme.fs-13;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+        overflow: elide;
+    }
+    PillButton {
+        text: @tr("Şimdiye ayarla");
+        accessible-label: root.label;
+        enabled: AppState.now.has-track && AudioState.song-trim-allowed;
+        clicked => { root.set(); }
+    }
+}
+
+component SongTrimPanel inherits VerticalLayout {
+    spacing: Theme.sp-8;
+    TrimBoundary {
+        text: @tr("Başlangıç: {}", AudioState.song-trim-start-text);
+        label: @tr("Başlangıcı şimdiye ayarla");
+        set => { AudioState.set-song-trim-start-now(); }
+    }
+    TrimBoundary {
+        text: AudioState.song-trim-end-text == ""
+            ? @tr("Bitiş: şarkının sonu")
+            : @tr("Bitiş: {}", AudioState.song-trim-end-text);
+        label: @tr("Bitişi şimdiye ayarla");
+        set => { AudioState.set-song-trim-end-now(); }
+    }
+    // Alt alta: uzun çevirilerde iki düğme dar panele yan yana sığmaz.
+    VerticalLayout {
+        spacing: Theme.sp-8;
+        PillButton {
+            text: @tr("Kırpmayı dinle");
+            enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
+            clicked => { AudioState.listen-to-song-trim(); }
+        }
+        PillButton {
+            text: @tr("Kırpmayı sıfırla");
+            enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
+            clicked => { AudioState.reset-song-trim(); }
+        }
+    }
+    if !AudioState.song-trim-allowed: Text {
+        text: @tr("Birlikte dinlerken şarkılar kırpılmadan çalar.");
+        color: Theme.text-2;
+        font-size: Theme.fs-12;
+        wrap: word-wrap;
+    }
+}
+
 component EffectChip inherits Chip {
     in property <int> index;
     horizontal-stretch: 1;
@@ -73,10 +131,28 @@ component EffectChip inherits Chip {
 }
 
 // Ortak ayarlar: masaüstü açılır paneli ve telefon alt sayfası.
+component TrimSection inherits VerticalLayout {
+    spacing: Theme.sp-12;
+    TuneRule { }
+    Text {
+        text: @tr("Şarkı kırpma");
+        color: Theme.text;
+        font-size: Theme.fs-13;
+    }
+    SongTrimPanel { }
+}
+
 component TuneContent inherits VerticalLayout {
     padding: Theme.sp-16;
     padding-bottom: Theme.sp-16;
     spacing: Theme.sp-12;
+    // Şarkı menüsünden açılınca kırpma en üstte durur: kaydırma gerekmez.
+    property <bool> trim-first;
+    init => {
+        root.trim-first = AudioState.show-trim;
+        AudioState.show-trim = false;
+    }
+    if root.trim-first: TrimSection { }
     HorizontalLayout {
         Text {
             text: Theme.kind == 0 ? @tr("Çalma araçları") : @tr("Hız ve efektler");
@@ -167,6 +243,7 @@ component TuneContent inherits VerticalLayout {
         key-step: 0.05;
         moved(v) => { AudioState.set-effect-amount(v); }
     }
+    if !root.trim-first: TrimSection { }
     TuneRule { }
     HorizontalLayout {
         Text {
@@ -215,7 +292,7 @@ component TuneContent inherits VerticalLayout {
                 AudioState.tune-open = false;
                 SettingsState.query = "";
                 SettingsState.search("");
-                SettingsState.category = 3;
+                SettingsState.aim(3);
                 AppState.navigate(Page.settings, "");
             }
         }
@@ -318,7 +395,7 @@ component ToolSlider inherits HorizontalLayout {
         horizontal-stretch: 1;
         // Yüksekliksiz kaydırıcı satırın üstüne yapışır.
         height: 44px;
-        fill: Theme.text-2;
+        fill: Theme.siyah ? Theme.accent : Theme.text-2;
         value: root.value;
         label: root.label;
         always-knob: true;
@@ -350,7 +427,7 @@ component ToolRule inherits HorizontalLayout {
 component ClassicTune inherits VerticalLayout {
     // Çubuk dar: Sözler, Cihazlar ve şarkı menüsü çubukta değil, buradadır.
     in property <bool> short;
-    // Açık bölüm: 0 yok, 1 ses efekti, 2 A-B döngü, 3 hız seçenekleri.
+    // Açık bölüm: 0 yok, 1 ses efekti, 2 A-B döngü, 3 hız seçenekleri, 4 şarkı kırpma.
     property <int> section;
     property <[string]> effects: [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi"), @tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")];
     function flip(n: int) {
@@ -360,6 +437,12 @@ component ClassicTune inherits VerticalLayout {
     padding-top: Theme.sp-16;
     padding-bottom: Theme.sp-12;
     spacing: 0px;
+    init => {
+        if AudioState.show-trim {
+            root.section = 4;
+            AudioState.show-trim = false;
+        }
+    }
 
     // Odak panelin içine alınır; halka yalnız Tab ile bir satıra geçilince görünür.
     FocusScope {
@@ -459,6 +542,20 @@ component ClassicTune inherits VerticalLayout {
         }
     }
     ToolRow {
+        text: @tr("Şarkı kırpma");
+        value: AudioState.song-trim-active
+            ? AudioState.song-trim-start-text + (AudioState.song-trim-end-text == "" ? " →" : " → " + AudioState.song-trim-end-text)
+            : @tr("Kapalı");
+        arrow: true;
+        open: root.section == 4;
+        clicked => { root.flip(4); }
+    }
+    if root.section == 4: SongTrimPanel {
+        padding-left: Theme.sp-12;
+        padding-right: Theme.sp-12;
+        padding-bottom: Theme.sp-8;
+    }
+    ToolRow {
         text: @tr("Ekolayzer");
         label: @tr("Ekolayzer ayarları");
         value: AudioState.eq-enabled && AudioState.preset-index >= 0 && AudioState.preset-index < AudioState.presets.length
@@ -468,7 +565,7 @@ component ClassicTune inherits VerticalLayout {
             AudioState.tune-open = false;
             SettingsState.query = "";
             SettingsState.search("");
-            SettingsState.category = 3;
+            SettingsState.aim(3);
             AppState.navigate(Page.settings, "");
         }
     }
@@ -603,7 +700,10 @@ export component TunePanel inherits Rectangle {
             min-height: 0px;
             content-width: self.width;
             content-height: phone-content.preferred-height;
-            phone-content := TuneContent { }
+            phone-content := VerticalLayout {
+                if Theme.kind != 7: TuneContent { }
+                if Theme.kind == 7: Hiz { tel: true; }
+            }
         }
     }
 
@@ -630,15 +730,15 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(Theme.kind == 0 ? 344px : 360px, root.width - 2 * Theme.sp-16);
-            // Kısa pencerede içerik panelin içinde kayar.
-            height: min(desktop-content.preferred-height, max(160px, root.bottom-y - 2 * Theme.sp-8));
-            x: root.width - self.width - Theme.sp-16 + self.offset-x;
-            y: root.bottom-y - self.height - (Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8) + self.offset-y;
-            border-radius: Theme.r-panel;
+            width: min(Theme.kind == 0 ? 344px : Theme.kind == 7 ? 300px : 360px, root.width - 2 * Theme.sp-16);
+            // Kısa pencerede içerik panelin içinde kayar. Flowfy'de kutu üst çubuğa (pencere düğmeleri) binmez.
+            height: min(desktop-content.preferred-height, max(160px, root.bottom-y - (Theme.kind == 7 ? 68px : 2 * Theme.sp-8)));
+            x: root.width - self.width - (Theme.kind == 7 && root.width >= 760px ? 120px : Theme.sp-16) + self.offset-x;
+            y: root.bottom-y - self.height - (Theme.kind == 0 ? Theme.sp-12 : Theme.kind == 7 ? 4px : Theme.sp-8) + self.offset-y;
+            border-radius: Theme.kind == 7 ? 4px : Theme.r-panel;
             border-width: Theme.border-w;
             border-color: Theme.glass-border;
-            background: Theme.kind == 0 ? Theme.popup : Theme.bg;
+            background: Theme.kind == 0 || Theme.kind == 7 ? Theme.popup : Theme.bg;
             drop-shadow-blur: Theme.kind == 0 && !Theme.lite ? 24px : Theme.elevation(24px);
             drop-shadow-color: Theme.shadow;
             accessible-role: groupbox;
@@ -651,7 +751,8 @@ export component TunePanel inherits Rectangle {
                 desktop-content := VerticalLayout {
                     width: parent.width;
                     if Theme.kind == 0: ClassicTune { short: root.width < 900px; }
-                    if Theme.kind != 0: TuneContent { }
+                    if Theme.kind != 0 && Theme.kind != 7: TuneContent { }
+                    if Theme.kind == 7: Hiz { }
                 }
             }
         }

@@ -1,0 +1,9 @@
+import { Theme } from "../theme.slint";
+
+// Simsiyah: koyu kapak siyah zeminde erimesin diye her kapağın çevresinde 1 px çizgi.
+// Kapağın son çocuğu olarak konur (görselin üstünde çizilsin).
+export component CoverLine inherits Rectangle {
+    background: transparent;
+    border-width: 1px;
+    border-color: Theme.cover-line;
+}

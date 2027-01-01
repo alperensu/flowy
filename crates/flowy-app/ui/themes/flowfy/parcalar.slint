@@ -1,0 +1,349 @@
+import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, Page, DetailState, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+
+// Flowfy (tema 7): ölçüler tema-taslak/flowfy taslağındandır. Kenar kitaplığı, sayfa ve sağ
+// panelden kurulu çerçevenin ortak parçaları burada durur; renkleri `Theme`ten okur.
+export global Flowfy {
+    // Açılır kutular: üstteki marka, dar pencerede ses sürgüsü ve taşan araçlar.
+    in-out property <bool> logo;
+    in-out property <bool> ses;
+    in-out property <bool> araclar;
+    // Kütüphane sayfası bütün genişliği kaplar: "Şimdi çalan" paneli orada açılmaz.
+    out property <bool> panelsiz: AppState.page == Page.library;
+    // Ana sayfada ızgara olarak açılan raf (-1: yok). Raflar yenilenince sıra kayarsa ad tutmaz,
+    // sayfa kendiliğinden bütün raflara döner.
+    in-out property <int> raf: -1;
+    in-out property <string> raf-adi;
+    out property <bool> raf-acik: root.raf >= 0 && HomeState.status == 1
+        && root.raf < HomeState.shelves.length && HomeState.shelves[root.raf].title == root.raf-adi;
+    public function raf-ac(i: int, ad: string) {
+        self.raf-adi = ad;
+        self.raf = i;
+    }
+    // Kitaplıktaki listeyi çal; çalan listeyse duraklat ya da sürdür.
+    public function cal(it: SidebarItem) {
+        Pages.play-card({
+            kind: it.kind == "playlist" ? "local" : it.kind == "rplaylist" ? "playlist" : it.kind,
+            id: it.kind == "liked" ? it.id : it.menu-id,
+            title: it.title,
+            subtitle: it.subtitle,
+            round: it.kind == "artist",
+            art: it.art,
+            art-url: it.art-url,
+            pinned: it.pinned,
+        });
+    }
+
+    // Telefonda kütüphanenin görünümü: kullanıcı seçene kadar taslaktaki gibi liste.
+    out property <int> kitap-gorunum: LibraryState.density-chosen ? LibraryState.density : 1;
+
+    // Yükseltilmiş yüzeyler: düğme zemini, üstüne gelinen ya da seçili yüzey.
+    out property <color> el: #1f1f1f;
+    out property <color> el2: #2a2a2a;
+
+    // Taslaktaki yazı boyu: kullanıcının yazı ölçeğiyle büyür, 12 px'in altına inmez.
+    public pure function yazi(px: length) -> length {
+        return max(12px, px * Settings.text-scale);
+    }
+    // Yazıyla birlikte büyüyen satır ve kutu ölçüsü; küçük yazıda taslaktaki boyda kalır.
+    public pure function boy(px: length) -> length {
+        return px * max(1, Settings.text-scale);
+    }
+    // Şarkı tablosunda bir oran biriminin genişliği: 32 px numara, 6 ad, 4 albüm, 3 eklenme
+    // tarihi, 88 px işlem alanı; sütun arası ve kenar 16 px (dinlenme sayısı 64 px).
+    public pure function oran(w: length, album: bool, eklenme: bool, dinlenme: bool) -> length {
+        return max(0px, w - 32px - 32px - 88px - 32px - (album ? 16px : 0px) - (eklenme ? 16px : 0px) - (dinlenme ? 80px : 0px))
+            / (6 + (album ? 4 : 0) + (eklenme ? 3 : 0));
+    }
+    public function kapat() -> bool {
+        if self.logo || self.ses || self.araclar {
+            self.logo = false;
+            self.ses = false;
+            self.araclar = false;
+            return true;
+        }
+        return false;
+    }
+
+    // Kapak tonu üstünde ikinci derece yazı: taslaktaki saydam beyaz, zemin 4,5:1'e yetmeyecek
+    // kadar açıksa düz beyaz. `v` saydamlıktır (0,78 ya da 0,70).
+    public pure function soluk(zemin: color, v: float) -> color {
+        let isik = 0.2126 * pow(zemin.red / 255, 2.2) + 0.7152 * pow(zemin.green / 255, 2.2) + 0.0722 * pow(zemin.blue / 255, 2.2);
+        return isik < (v >= 0.78 ? 0.11 : 0.088) ? #ffffff.with-alpha(v) : #ffffff;
+    }
+
+    // Simge düğmeleri: zemin çizmez, üstüne gelince simge parlar.
+    out property <ControlColors> simge: {
+        normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.accent,
+        hover: transparent, pressed: transparent
+    };
+    // Telefonda renkli zemin ve sayfa başlığı üstünde: simgeler düz beyaz.
+    out property <ControlColors> ak: { normal: #ffffff, secondary: #ffffff, muted: #ffffff66, active: Theme.accent, hover: transparent, pressed: transparent };
+}
+
+// Sütun adı. Sıralanabilir listede tıklayınca o sütuna göre sıralar, yeniden tıklayınca yön döner.
+// Listenin kendi sırasında ok çizilmez.
+component SutunAdi inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    in property <bool> sirali;
+    in property <int> alan;
+    in property <TextHorizontalAlignment> hiza: left;
+    property <bool> secili: root.sirali && DetailState.sort-field == root.alan;
+    property <bool> oklu: root.secili && (root.alan != 0 || DetailState.sort-descending != (DetailState.kind == "locallib"));
+    property <color> renk: (root.sirali && ta.has-hover) || root.oklu ? Theme.text : Theme.text-2;
+    accessible-role: button;
+    accessible-label: root.label + (!root.oklu ? "" : DetailState.sort-descending ? " ↓" : " ↑");
+    accessible-enabled: root.sirali;
+    accessible-action-default => { root.sec(); }
+    function sec() {
+        if root.sirali { DetailState.change-sort(root.alan, root.secili && !DetailState.sort-descending); }
+    }
+    if root.icon.width > 0: Image {
+        x: parent.width - self.width;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: root.renk;
+    }
+    ad := Text {
+        x: root.hiza == TextHorizontalAlignment.right ? root.width - self.width : 0px;
+        width: min(self.preferred-width, max(0px, root.width - (root.oklu && root.hiza == TextHorizontalAlignment.left ? 20px : 0px)));
+        height: parent.height;
+        text: root.text;
+        font-size: Flowfy.yazi(14px);
+        color: root.renk;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.oklu: Image {
+        x: root.hiza == TextHorizontalAlignment.left ? ad.width + 4px : root.width - (root.icon.width > 0 ? 36px : ad.width + 20px);
+        width: 16px;
+        height: 16px;
+        source: DetailState.sort-descending ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-up.svg");
+        colorize: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: root.sirali;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.sec(); }
+    }
+}
+
+// Şarkı tablosunun başlık satırı (`TrackRowBody` ile aynı sütunlar).
+export component SutunAdlari inherits Rectangle {
+    in property <bool> numara: true;
+    in property <bool> album;
+    in property <bool> eklenme;
+    in property <bool> dinlenme;
+    in property <bool> sirali;
+    in property <bool> sure-sirali: true;
+    property <length> fr: Flowfy.oran(root.width, root.album, root.eklenme, root.dinlenme);
+    property <length> x-album: 64px + 6 * root.fr + 16px;
+    property <length> x-tarih: root.x-album + (root.album ? 4 * root.fr + 16px : 0px);
+    property <length> x-dinlenme: root.x-tarih + (root.eklenme ? 3 * root.fr + 16px : 0px);
+    if root.numara: SutunAdi { x: 16px; width: 32px; text: "#"; hiza: right; sirali: root.sirali && !root.eklenme; alan: 0; }
+    SutunAdi { x: 64px; width: 6 * root.fr; text: @tr("Başlık"); sirali: root.sirali; alan: 1; }
+    if root.album: SutunAdi { x: root.x-album; width: 4 * root.fr; text: @tr("Albüm"); sirali: root.sirali; alan: 3; }
+    if root.eklenme: SutunAdi { x: root.x-tarih; width: 3 * root.fr; text: @tr("Eklenme tarihi"); sirali: root.sirali; alan: 0; }
+    if root.dinlenme: SutunAdi { x: root.x-dinlenme; width: 64px; text: @tr("Dinlenme"); hiza: right; }
+    SutunAdi {
+        x: root.width - 16px - self.width;
+        width: 44px;
+        label: @tr("Süre");
+        icon: @image-url("../../icons/clock-3.svg");
+        sirali: root.sirali && root.sure-sirali;
+        alan: 4;
+    }
+    Rectangle { y: root.height - 1px; height: 1px; background: #ffffff1a; }
+}
+
+export component Simge inherits IconButton {
+    size: 32px;
+    icon-size: 18px;
+    colors: Flowfy.simge;
+    show-dot: true;
+    tip: root.label;
+}
+
+// Yuvarlak uçlu çip: süzgeçler, "Oluştur", ana sayfa ve arama sekmeleri.
+export component Cip inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    in property <length> icon-size: 18px;
+    in property <bool> selected;
+    in property <bool> kalin;
+    in property <bool> secilir: true;
+    in property <bool> enabled: true;
+    in property <bool> has-menu;
+    in property <color> zemin: Flowfy.el2;
+    in property <color> murekkep: Theme.text;
+    in property <color> secili-zemin: Phone.active ? Theme.accent : #ffffff;
+    in property <length> sol: root.text == "" ? 8px : 12px;
+    in property <length> sag: self.sol;
+    out property <length> dogal: ic.preferred-width;
+    callback clicked;
+    height: Flowfy.boy(32px);
+    width: self.dogal;
+    horizontal-stretch: 0;
+    border-radius: self.height / 2;
+    background: root.selected ? root.secili-zemin : root.zemin;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: root.secilir;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    property <color> renk: root.selected ? #000000 : root.enabled ? root.murekkep : root.murekkep.with-alpha(0.4);
+    // Üstüne gelince beyaz perde: çipin zemini hangi renkse o parlar.
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.selected ? transparent : ta.pressed ? #ffffff0d : ta.has-hover ? #ffffff14 : transparent;
+        animate background { duration: ta.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    ic := HorizontalLayout {
+        padding-left: root.sol;
+        padding-right: root.sag;
+        spacing: 6px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: root.icon-size;
+                height: root.icon-size;
+                source: root.icon;
+                colorize: root.renk;
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: Flowfy.yazi(14px);
+            font-weight: root.kalin ? 700 : 400;
+            color: root.renk;
+            // İnce siyah yazı açık zeminde soluk çizilir; aynı renkte kıl payı kenar onu düz siyah gösterir.
+            stroke: root.selected ? #000000 : transparent;
+            stroke-width: root.selected ? 0.3px : 0px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        // Telefonda dokunma alanı çipten 6 px taşar.
+        y: Phone.active ? -6px : 0px;
+        height: parent.height - 2 * self.y;
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.border-radius;
+        activate => { root.clicked(); }
+    }
+}
+
+// Yuvarlak vurgulu çal düğmesi (kart, kısayol, liste başlığı).
+export component Cal inherits Rectangle {
+    in property <length> cap: 48px;
+    in property <bool> caliyor;
+    in property <bool> enabled: true;
+    in property <string> label: root.caliyor ? @tr("Duraklat") : @tr("Oynat");
+    in property <bool> tab-stop: true;
+    out property <bool> has-hover: ta.has-hover;
+    callback clicked;
+    width: root.cap;
+    height: root.cap;
+    border-radius: root.cap / 2;
+    background: ta.has-hover ? #3be477 : Theme.accent;
+    opacity: root.enabled ? 1 : 0.45;
+    transform-scale: ta.pressed ? 0.96 : ta.has-hover ? 1.04 : 1;
+    animate transform-scale { duration: Motion.quick(Motion.buttons); easing: Motion.ease; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Image {
+        width: root.cap * 0.45;
+        height: self.width;
+        source: root.caliyor ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        colorize: Theme.on-accent;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        focus-on-tab-navigation: root.tab-stop;
+        radius: root.cap / 2;
+        activate => { root.clicked(); }
+    }
+}
+
+// Açılır kutunun satırı: solda simge, yanında ad.
+export component KutuSatir inherits Rectangle {
+    in property <string> text;
+    in property <string> deger;
+    in property <image> icon;
+    in property <bool> ok;
+    callback clicked;
+    height: Flowfy.boy(36px);
+    border-radius: 2px;
+    background: ta.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-value: root.deger;
+    accessible-action-default => { root.clicked(); }
+    out property <length> dogal: satir.preferred-width;
+    satir := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 16px; height: 16px; source: root.icon; colorize: Theme.text-2; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: Flowfy.yazi(14px);
+            color: ta.has-hover ? Theme.text : #ffffffe6;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.deger != "": Text {
+            text: root.deger;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        if root.ok: VerticalLayout {
+            alignment: center;
+            Image { width: 16px; height: 16px; source: @image-url("../../icons/chevron-right.svg"); colorize: Theme.text; }
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { radius: 2px; activate => { root.clicked(); } }
+}
+
+// Açılır kutu zemini: tıklamayı altına geçirmez.
+export component Kutu inherits Rectangle {
+    background: Theme.popup;
+    border-radius: 4px;
+    drop-shadow-blur: Theme.lite ? 0px : 24px;
+    drop-shadow-offset-y: Theme.lite ? 0px : 16px;
+    drop-shadow-color: #0000004d;
+    TouchArea { }
+    @children
+}
+
+// Yuvarlak köşeli koyu panel: sayfalar, kitaplık ve sağ panel bunun içinde durur.
+export component Panel inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.r-panel;
+}

@@ -11,6 +11,9 @@
 //!
 //! Düzen sabitleri Slint ile ortaktır (`Settings.tb-*`); vuruş bölgesi saf işlevle hesaplanır.
 
+/// Temanın kendi üst sırası yokken barın yüksekliği (Slint `Settings.tb-h` varsayılanı).
+pub const BAR_H: f32 = 40.0;
+
 /// macOS tarzı bar: renkli nokta düğmesinin vuruş genişliği ve aralığı (Slint `Settings.tb-dot-*`).
 pub const MAC_DOT_W: f32 = 22.0;
 pub const MAC_DOT_GAP: f32 = 2.0;
@@ -161,7 +164,11 @@ impl Layout {
 
     /// `resize_band`: üst kenar boyutlandırma şeridi (büyütülmüşken ya da şerit dışında false).
     /// Gezinme düğmeleri şeride girmez: sol üst köşe tutamacı birkaç pikselde bile kaybolmasın.
+    /// Bar düğmeden alçaksa (Flowfy tam ekran sözler) düğme çizilmiyordur.
     fn button_zone(self, x: f32, y: f32, width: f32, resize_band: bool) -> Option<Zone> {
+        if self.bar_h < self.btn_h {
+            return None;
+        }
         let nav = !resize_band
             && (0..2).any(|i| {
                 let (left, top, right, bottom) = self.nav_rect(i);
@@ -912,7 +919,8 @@ fn schedule_install_styled(weak: slint::Weak<crate::AppWindow>, tries: u32) {
         let result = install(
             ui.window(),
             Layout {
-                bar_h: g.get_tb_h(),
+                // `tb-h` temayla değişir; temanın yüksekliği `Plakci.ust-alan` ile gelir.
+                bar_h: BAR_H,
                 btn_w: g.get_tb_btn_w(),
                 btn_h: g.get_tb_btn_h(),
                 gap: g.get_tb_gap(),
@@ -1079,6 +1087,41 @@ mod tests {
         let old = LAYOUT.with_area(None);
         assert_eq!(old.hit_zone(300.0, 20.0, W, 8.0, false), Zone::Caption);
         assert_eq!(old.hit_zone(300.0, 45.0, W, 8.0, false), Zone::Client);
+    }
+
+    #[test]
+    fn a_64_px_bar_keeps_buttons_centred_and_drags_between_groups() {
+        // Flowfy üst çubuğu, 1280 px: marka ve oklar, ortadaki arama, sağdaki öbek.
+        let area = Area {
+            bar_h: 64.0,
+            client: [(14.0, 138.0), (375.0, 1132.0)],
+        };
+        let bar = LAYOUT.with_area(Some(area));
+        let hit = |x, y| bar.hit_zone(x, y, 1280.0, 8.0, false);
+        for (x, y) in [(30.0, 32.0), (400.0, 32.0), (900.0, 50.0), (1100.0, 12.0)] {
+            assert_eq!(hit(x, y), Zone::Client, "{x},{y}");
+        }
+        for (x, y) in [(250.0, 32.0), (1138.0, 58.0)] {
+            assert_eq!(hit(x, y), Zone::Caption, "{x},{y}");
+        }
+        let (_, top, _, bottom) = bar.button_rect(1280.0, 1);
+        assert_eq!((top, bottom), (18.0, 46.0));
+        assert_eq!(hit(1280.0 - 70.0, 32.0), Zone::Max);
+        assert_eq!(hit(250.0, 64.0), Zone::Client);
+    }
+
+    #[test]
+    fn a_bar_lower_than_its_buttons_has_no_hidden_buttons() {
+        // Flowfy tam ekran sözler: 16 px'lik sürükleme şeridi, altı sayfanın düğmeleri.
+        let bar = LAYOUT.with_area(Some(Area {
+            bar_h: 16.0,
+            client: [(0.0, 0.0); 2],
+        }));
+        for dx in 0..200 {
+            let x = W - dx as f32;
+            assert_eq!(bar.hit_zone(x, 12.0, W, 8.0, false), Zone::Caption, "{x}");
+            assert_eq!(bar.hit_zone(x, 20.0, W, 8.0, false), Zone::Client, "{x}");
+        }
     }
 
     #[test]

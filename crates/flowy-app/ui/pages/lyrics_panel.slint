@@ -80,7 +80,7 @@ component QuietTab inherits Rectangle {
         y: root.height - 3px;
         width: 100%;
         height: 2px;
-        background: Theme.screen-text;
+        background: Theme.siyah ? Theme.accent : Theme.screen-text;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -144,12 +144,21 @@ export component LyricsPanel inherits Rectangle {
     in property <bool> large;
     // Telefon tam ekranı: "Söz kartı" ve küçültme üstteki tek başlıktadır (FullscreenLyrics).
     in property <bool> ust-baslik;
-    background: root.large ? transparent : Theme.lyrics-panel-bg;
+    // Yalın hal: başlığı ve alt satırı çağıran sayfa çizer (Flowfy). Renkler sayfa zeminine göre
+    // verilir: söylenmiş, söylenen ve gelecek satır.
+    in property <bool> yalin;
+    in property <length> boy: Theme.fs-28;
+    in property <length> ust: Theme.sp-12;
+    in property <length> ara: Theme.sp-16;
+    in property <color> gecmis: Theme.screen-muted;
+    in property <color> parlak: Theme.lyric-hi;
+    in property <color> gelecek: Theme.lyrics-muted;
+    background: root.large || root.yalin ? transparent : Theme.lyrics-panel-bg;
     property <bool> follow: true;
     property <length> current-y;
     property <int> current: NowState.current;
     // Enstrüman sekmesi açık mı (Ayarlar > Sözler'den etkinleştirilir).
-    property <bool> chords-tab: NowState.chords-enabled && NowState.panel-tab == 1;
+    property <bool> chords-tab: !root.yalin && NowState.chords-enabled && NowState.panel-tab == 1;
     // Klasik geniş ekran: kutusuz sekmeler, ikincil işler alt satırda.
     property <bool> quiet: Theme.kind == 0 && !root.large;
 
@@ -158,10 +167,10 @@ export component LyricsPanel inherits Rectangle {
     // altındaki kendi satırındadır.
     property <bool> reading-switch: !root.chords-tab && NowState.reading-available && !LyricCard.selecting
         && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2);
-    property <bool> reading-row: !root.quiet && root.reading-switch
+    property <bool> reading-row: !root.quiet && !root.yalin && root.reading-switch
         && root.width < (NowState.chords-enabled ? 480px : 340px);
     property <bool> serit-bos: root.ust-baslik && !NowState.chords-enabled && !root.reading-switch;
-    property <length> header-height: root.reading-row ? 86px : (root.stacked-header && !root.quiet ? 78px : root.serit-bos ? 0px : 42px);
+    property <length> header-height: root.yalin ? 0px : root.reading-row ? 86px : (root.stacked-header && !root.quiet ? 78px : root.serit-bos ? 0px : 42px);
 
     // Okunuşlar gelince ya da kapanınca satır boyları değişir: yerleşim oturunca çalan satır
     // yeniden ortalanır.
@@ -237,14 +246,14 @@ export component LyricsPanel inherits Rectangle {
             font-family: Theme.font-heading;
             font-size: Theme.heading-size(Theme.fs-20);
             font-weight: Theme.heading-weight(600);
-            color: NowState.lyrics-kind == 0 ? Theme.screen-text-2 : Theme.screen-text;
+            color: root.yalin ? root.parlak : NowState.lyrics-kind == 0 ? Theme.screen-text-2 : Theme.screen-text;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
         if NowState.lyrics-kind == 3 && AppState.now.has-track: Text {
             text: @tr("Sözler LRCLib ve YouTube Music'te arandı; bu şarkı için kayıt yok.");
             font-size: Theme.fs-13;
-            color: Theme.screen-text-2;
+            color: root.yalin ? root.parlak : Theme.screen-text-2;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -256,21 +265,21 @@ export component LyricsPanel inherits Rectangle {
         x: -Theme.sp-12;
         width: root.width + 2 * Theme.sp-12;
         y: root.header-height;
-        height: root.height - self.y - 44px;
+        height: root.height - self.y - (root.yalin ? 0px : 44px);
         content-height: col.preferred-height;
         flicked => { root.follow = false; }
         auto-scrolled => { root.follow = false; }
 
         col := VerticalLayout {
             // Zamansız sözde ortalanacak satır yok; üstte boşluk bırakılmaz.
-            padding-top: NowState.lyrics-kind == 2 ? Theme.sp-16 : fl.height * 0.3;
+            padding-top: root.yalin ? root.ust : NowState.lyrics-kind == 2 ? Theme.sp-16 : fl.height * 0.3;
             padding-bottom: fl.height * 0.5;
             padding-left: Theme.sp-12;
             padding-right: Theme.sp-12;
-            spacing: Theme.sp-16;
+            spacing: root.yalin ? root.ara : Theme.sp-16;
 
             if NowState.lyrics-kind == 2: VerticalLayout {
-                spacing: 4px;
+                spacing: root.yalin ? root.ara / 2 : 4px;
                 for l[i] in NowState.plain-lines: plain-row := Rectangle {
                     property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
                     height: plain-text.preferred-height + (plain-sub.text == "" ? 0px : plain-sub.preferred-height + 2px) + (root.picking ? 2 * Theme.sp-6 : 0px);
@@ -284,8 +293,10 @@ export component LyricsPanel inherits Rectangle {
                         y: root.picking ? Theme.sp-6 : 0px;
                         width: parent.width;
                         text: l;
-                        font-size: (root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
-                        color: root.picking && !plain-row.picked ? Theme.screen-text-2 : Theme.screen-text;
+                        font-family: root.yalin ? Theme.font-display : Theme.font-text;
+                        font-weight: root.yalin ? 700 : Theme.kind == 0 ? 0 : Theme.w-text;
+                        font-size: (root.yalin ? root.boy * 0.75 : root.large ? Theme.fs-28 * 1.2 : Theme.fs-15) * Settings.lyric-scale;
+                        color: root.yalin ? (root.picking && !plain-row.picked ? root.gelecek : root.parlak) : root.picking && !plain-row.picked ? Theme.screen-text-2 : Theme.screen-text;
                         wrap: word-wrap;
                     }
                     plain-sub := Text {
@@ -294,7 +305,7 @@ export component LyricsPanel inherits Rectangle {
                         visible: self.text != "";
                         text: root.reading(i);
                         font-size: max(Theme.fs-13, plain-text.font-size * 0.7);
-                        color: Theme.screen-text-2;
+                        color: root.yalin ? plain-text.color : Theme.screen-text-2;
                         wrap: word-wrap;
                     }
                     if LyricCard.selecting: TouchArea {
@@ -310,13 +321,14 @@ export component LyricsPanel inherits Rectangle {
                 // Çalan satırın soldan sağa dolgusu (konum 250 ms'de bir gelir; dolgu aradaki
                 // süreyi doğrusal doldurur).
                 property <bool> ka: self.on && !root.picking && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
-                property <color> hi: Theme.lyric-hi;
+                property <color> hi: root.yalin ? root.parlak : Theme.lyric-hi;
                 on-screen: fl.visible && root.visible && !AppState.window-minimized
                     && self.y + fl.content-y < fl.height && self.y + fl.content-y + self.height > 0px;
                 timed: self.ka && NowState.word-timed;
                 dots: i == max(0, NowState.current) && !root.picking
                     && NowState.gap.end-ms > 0 && Karaoke.enabled(AppState.now.playing, NowState.lyrics-kind);
-                gap-space: Theme.sp-16;
+                gap-space: root.yalin ? root.ara : Theme.sp-16;
+                dot-color: root.yalin ? root.gelecek : Theme.screen-text-2;
                 property <float> kf: self.ka && !NowState.word-timed && !self.replace-ellipsis
                     ? Karaoke.fraction(i, AppState.position-ms, NowState.line-times, AppState.now.duration-ms, line.character-count) : 0;
                 animate kf { duration: Motion.short-4; easing: linear; }
@@ -324,19 +336,22 @@ export component LyricsPanel inherits Rectangle {
                 fill-color: self.hi;
                 text: line;
                 sub: root.reading(i);
-                sub-color: self.on && !root.picking ? Theme.screen-text : Theme.screen-text-2;
+                sub-color: root.yalin ? (self.on ? root.parlak : root.gelecek) : self.on && !root.picking ? Theme.screen-text : Theme.screen-text-2;
                 font-family: Theme.kind == 3 ? Theme.font-text : Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
-                font-size: Theme.kind == 3 && !root.large ? (self.on ? 29px : 23px) * Settings.text-scale * Settings.lyric-scale
+                font-size: root.yalin ? root.boy * Settings.lyric-scale
+                    : Theme.siyah && (!root.large || Phone.active) ? (self.on && !root.picking ? (Phone.active ? 27px : 30px) : Phone.active ? 21px : 24px) * Settings.text-scale * Settings.lyric-scale
+                    : Theme.kind == 3 && !root.large ? (self.on ? 29px : 23px) * Settings.text-scale * Settings.lyric-scale
                     : (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
-                font-weight: Theme.kind == 3 ? (self.on ? 700 : 500) : Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
-                letter-spacing: -0.3px;
+                font-weight: root.yalin ? 700 : Theme.kind == 3 ? (self.on ? 700 : 500) : Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
+                letter-spacing: root.yalin ? 0px : -0.3px;
                 // Koyu tema: gelecek satırlar Theme.lyrics-muted, geçmişler 0,55 saydamlık (eski değerler).
                 // Açık tema ayrı: saydamlık kullanılmaz, kontrast Theme.screen-text-2 / text-3 ile sağlanır.
                 // Seçim sürerken: seçili satır tam parlak, çalan satır vurgu renginde, ötekiler okunur sönük.
-                base-color: root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? Theme.screen-muted : (Theme.light || Theme.kind == 0 ? Theme.screen-text-2 : Theme.lyrics-muted));
-                opacity: self.past && !root.picking ? Theme.lyric-past-opacity : 1;
+                base-color: root.yalin ? (root.picking ? (self.picked || self.on ? root.parlak : root.gelecek) : self.on ? (self.ka ? root.parlak.with-alpha(0.72) : root.parlak) : self.past ? root.gecmis : root.gelecek)
+                    : root.picking ? (self.picked ? Theme.screen-text : self.on ? self.hi : Theme.screen-text-2) : self.on ? (self.ka ? Theme.screen-text-2 : self.hi) : (self.past ? Theme.screen-muted : (Theme.light || Theme.kind == 0 ? Theme.screen-text-2 : Theme.lyrics-muted));
+                opacity: self.past && !root.picking && !root.yalin ? Theme.lyric-past-opacity : 1;
                 animate base-color, opacity { duration: Motion.lyric; easing: Motion.ease; }
                 property <bool> picked: LyricCard.selecting && i < LyricCard.marks.length && LyricCard.marks[i];
                 accessible-role: button;
@@ -435,12 +450,22 @@ export component LyricsPanel inherits Rectangle {
             clicked => { NowState.set-fullscreen(true); }
         }
     }
-    if !root.quiet: HorizontalLayout {
+    if !root.quiet && !root.yalin: HorizontalLayout {
         y: 0;
         width: root.width;
         height: 36px;
         spacing: Theme.sp-8;
-        if NowState.chords-enabled: Rectangle {
+        if Theme.siyah && NowState.chords-enabled: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.sp-24;
+            alignment: start;
+            for t[i] in [@tr("Sözler"), @tr("Enstrüman")]: QuietTab {
+                text: t;
+                selected: NowState.panel-tab == i;
+                clicked => { NowState.panel-tab = i; }
+            }
+        }
+        if NowState.chords-enabled && !Theme.siyah: Rectangle {
             horizontal-stretch: 1;
             tabs-pill := LiquidPill { clip: true; }
             HorizontalLayout {
@@ -525,7 +550,7 @@ export component LyricsPanel inherits Rectangle {
         }
     }
 
-    if !root.quiet && !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2): HorizontalLayout {
+    if !root.quiet && !root.yalin && !root.chords-tab && (NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2): HorizontalLayout {
         y: root.height - self.height;
         width: root.width;
         height: 36px;
@@ -575,7 +600,7 @@ export component LyricsPanel inherits Rectangle {
 }
 
 // Tam ekranın çalma düğmeleri (bilgisayar): önceki, oynat, sonraki ve şarkı konumu.
-component FullscreenTransport inherits VerticalLayout {
+export component FullscreenTransport inherits VerticalLayout {
     spacing: Theme.sp-8;
     HorizontalLayout {
         alignment: center;

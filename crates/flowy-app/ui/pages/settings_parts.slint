@@ -73,9 +73,9 @@ export component Row inherits Rectangle {
 
     height: root.stack ? txt.preferred-height + (root.ctl-w > 0 ? 12px + root.ctl-h : 0px) + 2 * root.vpad : max(txt.preferred-height, root.ctl-h) + 2 * root.vpad;
     border-radius: Theme.corner(10px);
-    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
+    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.group-fill;
     border-width: Theme.border-w;
-    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.group-line;
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     txt := VerticalLayout {

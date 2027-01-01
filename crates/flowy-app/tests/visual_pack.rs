@@ -368,6 +368,7 @@ fn row(n: usize, title: &str, album: &str, plays: &str, dl: i32, hue: u8) -> Tra
         unavailable: false,
         rating: 0,
         note: SharedString::new(),
+        added: SharedString::new(),
     }
 }
 

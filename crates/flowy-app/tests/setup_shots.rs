@@ -353,7 +353,14 @@ fn setup_shots() {
     draw("masa-sinema", 1280, 800, false, "tr", 1.0, 2);
     draw("tel-sinema", 390, 844, true, "tr", 1.0, 2);
     flowy_app::hifi::onizle(&ui);
-    for (kind, ad) in [(0, "Klasik"), (1, "Plakçı"), (2, "Sinema"), (3, "Hi-Fi")] {
+    for (kind, ad) in [
+        (0, "Klasik"),
+        (1, "Plakçı"),
+        (2, "Sinema"),
+        (3, "Hi-Fi"),
+        (10, "Simsiyah"),
+        (7, "Flowfy"),
+    ] {
         assert_eq!(setup.invoke_theme_name(kind), ad);
     }
     draw("masa-hifi", 1280, 800, false, "tr", 1.0, 3);

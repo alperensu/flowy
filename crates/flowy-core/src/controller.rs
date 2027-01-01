@@ -65,6 +65,9 @@ fn same_album(a: &Track, b: &Track) -> bool {
     flowy_audio::transition::same_album(pair(a), pair(b))
 }
 
+/// A trimmed song keeps at least this much music.
+const MIN_TRIMMED_MS: u64 = 10_000;
+
 /// A position step larger than this is treated as a seek (positions come every ~100 ms).
 const SEEK_JUMP_MS: u64 = 1000;
 /// Cache files being filled whose metadata waits for completion (a burst beyond this forgets
@@ -374,6 +377,16 @@ pub struct Controller {
     auto_radio: bool,
     shared_playback: bool,
     hosting: bool,
+    /// Preload id the engine was given a trim for.
+    next_trimmed: u64,
+    /// The current play began at "the start of the song", not at a place someone chose.
+    from_start: bool,
+    /// The trimmed start that play was given.
+    applied_start: u64,
+    /// Real durations heard for trimmed songs (metadata may be missing or wrong).
+    trim_lengths: HashMap<String, u64>,
+    /// The trim and whether it applies, as last told to the UI.
+    trim_shown: std::cell::Cell<(Option<flowy_store::SongTrim>, bool)>,
     /// A speed or pitch other than normal was sent to the engine: every start says its own.
     engine_tuned: bool,
     /// Preload id the engine was given a speed and pitch for.
@@ -842,6 +855,11 @@ impl Controller {
             auto_radio,
             shared_playback: false,
             hosting: false,
+            next_trimmed: 0,
+            from_start: false,
+            applied_start: 0,
+            trim_lengths: HashMap::new(),
+            trim_shown: std::cell::Cell::new((None, true)),
             engine_tuned: false,
             next_tuned: 0,
             pending_recency: HashMap::new(),
@@ -1591,20 +1609,28 @@ impl Controller {
                 self.advance();
             }
             AppCommand::Prev => {
-                if prev_restarts_track(self.position_ms) {
-                    self.seek(0);
+                // "The start of the song" is the trimmed start.
+                let start = self.trim_start();
+                // Inside a cut intro nothing of the song has been played yet.
+                let played = self.position_ms.saturating_sub(start);
+                if prev_restarts_track(played) {
+                    self.seek(start);
                 } else if self.queue.prev().is_some() {
                     self.finish_listen(EndedReason::Skipped);
                     self.skips = 0;
                     self.enter_current(true);
                 } else {
-                    self.seek(0);
+                    self.seek(start);
                 }
             }
             AppCommand::Play => self.request_playing(true),
             AppCommand::Pause => self.request_playing(false),
             AppCommand::TogglePlay => self.toggle_play(),
             AppCommand::Seek(ms) => self.seek(ms),
+            AppCommand::SetSongTrimStartNow => self.set_song_trim_boundary(true),
+            AppCommand::SetSongTrimEndNow => self.set_song_trim_boundary(false),
+            AppCommand::ListenToSongTrim => self.listen_to_song_trim(),
+            AppCommand::ResetSongTrim => self.reset_song_trim(),
             AppCommand::SetDuck(f) => {
                 self.duck = f.clamp(0.0, 1.0);
                 self.sink
@@ -2272,6 +2298,7 @@ impl Controller {
         if self.queue.current().is_none() {
             return;
         }
+        self.from_start = false;
         // A segment the user seeks into is not skipped again during this play.
         self.skipper.note_manual_seek(ms);
         self.seek_engine(ms);
@@ -2331,6 +2358,7 @@ impl Controller {
             self.clear_desired();
             self.emit_now_playing();
             self.emit_queue();
+            self.sync_trim_view();
             self.emit(CoreEvent::Lyrics(None));
             return;
         };
@@ -2343,6 +2371,7 @@ impl Controller {
         }
         // A saved position inside a segment is where the user left off: not skipped.
         if snap.position_ms > 0 {
+            self.from_start = false;
             self.skipper.note_manual_seek(snap.position_ms);
         }
         // A paused load at the saved position follows; until the engine confirms it, its
@@ -2398,6 +2427,7 @@ impl Controller {
         self.restored_awaiting_play = true;
         self.enter_current(false);
         if position_ms > 0 {
+            self.from_start = false;
             self.skipper.note_manual_seek(position_ms);
         }
         // Like `end_preview`: a paused load at the saved position follows.
@@ -3103,6 +3133,283 @@ impl Controller {
         self.shared_playback || self.hosting
     }
 
+    /// What a stored trim means for a song of `duration_ms`: `None` when it is broken, cuts
+    /// nothing or leaves less than [`MIN_TRIMMED_MS`].
+    fn valid_song_trim(
+        trim: flowy_store::SongTrim,
+        duration_ms: u64,
+    ) -> Option<flowy_store::SongTrim> {
+        let end_ms = match trim.end_ms {
+            // Metadata durations are rounded: a little past them is still "to the end".
+            Some(end) if end > duration_ms.saturating_add(2_000) => return None,
+            end => end.filter(|end| *end < duration_ms),
+        };
+        let left = end_ms.unwrap_or(duration_ms).checked_sub(trim.start_ms)?;
+        (left >= MIN_TRIMMED_MS && (trim.start_ms > 0 || end_ms.is_some())).then_some(
+            flowy_store::SongTrim {
+                start_ms: trim.start_ms,
+                end_ms,
+            },
+        )
+    }
+
+    /// The duration of `track`: what the engine reports for the current one.
+    fn trim_duration(&self, track: &Track) -> Option<u64> {
+        let heard = self
+            .queue
+            .current()
+            .is_some_and(|current| track_key(current) == track_key(track))
+            .then_some(self.duration_ms)
+            .flatten();
+        // A length heard before beats the metadata a new play starts with.
+        self.trim_lengths
+            .get(&track_key(track))
+            .copied()
+            .or(heard)
+            .or(track.duration_ms)
+            .filter(|d| *d > 0)
+    }
+
+    /// The chosen other recording that plays instead of `track`, if one does (a downloaded
+    /// copy of the original wins over it).
+    fn playing_alternative(&self, track: &Track) -> Option<flowy_store::Alternative> {
+        let alt = self.store.alternative(&track.provider, &track.id)?;
+        let downloaded_original = self
+            .media
+            .as_ref()
+            .and_then(|m| m.lookup(track))
+            .is_some_and(|hit| {
+                self.store
+                    .audio_cache_get(&hit.key.stem())
+                    .is_some_and(|r| r.pinned)
+            });
+        (!downloaded_original).then_some(alt)
+    }
+
+    /// What a trim is bound to: another recording has another timeline.
+    fn recording_of(&self, track: &Track) -> String {
+        self.playing_alternative(track)
+            .map_or_else(String::new, |a| format!("{}:{}", a.provider, a.id))
+    }
+
+    /// The saved trim of `track`, whether or not it applies right now.
+    fn saved_song_trim(&self, track: &Track) -> Option<flowy_store::SongTrim> {
+        let trim = self
+            .store
+            .song_trim(&track.provider, &track.id, &self.recording_of(track))
+            .ok()
+            .flatten()?;
+        Self::valid_song_trim(trim, self.trim_duration(track)?)
+    }
+
+    /// The trim `track` plays with: none in a shared session.
+    fn song_trim_for(&self, track: &Track) -> Option<flowy_store::SongTrim> {
+        if self.shared_tune() {
+            return None;
+        }
+        self.saved_song_trim(track)
+    }
+
+    fn current_trim(&self) -> Option<flowy_store::SongTrim> {
+        self.queue
+            .current()
+            .and_then(|track| self.song_trim_for(track))
+    }
+
+    fn trim_start(&self) -> u64 {
+        self.current_trim().map_or(0, |t| t.start_ms)
+    }
+
+    /// Where the current pass of the track ends: the trimmed end while playback is before it
+    /// (and no A-B loop reaches beyond it), else the duration.
+    fn end_ms(&self) -> Option<u64> {
+        self.current_trim()
+            .and_then(|t| t.end_ms)
+            .filter(|end| {
+                self.position_ms <= *end && self.ax.loop_ab.range().is_none_or(|(_, b)| b < *end)
+            })
+            .or(self.duration_ms)
+    }
+
+    /// Tells the engine the end cut of the current stream; `force` also says "none".
+    fn send_trim(&self, force: bool) {
+        let end_ms = self.current_trim().and_then(|t| t.end_ms);
+        if force || end_ms.is_some() {
+            self.sink.send(PlayerCommand::SetTrim {
+                load: self.cur_load,
+                end_ms,
+            });
+        }
+    }
+
+    fn send_next_trim(&mut self, id: u64, track: &Track) {
+        let trim = self.song_trim_for(track);
+        if trim.is_some() || self.next_trimmed == id {
+            self.next_trimmed = id;
+            self.sink.send(PlayerCommand::SetNextTrim {
+                id,
+                start_ms: trim.map_or(0, |t| t.start_ms),
+                end_ms: trim.and_then(|t| t.end_ms),
+            });
+        }
+    }
+
+    fn refresh_next_song_trim(&mut self) {
+        if let Some(id) = self.engine_next()
+            && let Some(track) = self.preload_track(id).cloned()
+        {
+            self.send_next_trim(id, &track);
+        }
+    }
+
+    /// The UI hears of the trim only when it changes (most songs have none).
+    fn sync_trim_view(&self) {
+        if self.trim_shown.get() != (self.current_trim(), !self.shared_tune()) {
+            self.emit_audio_settings();
+        }
+    }
+
+    fn set_song_trim_boundary(&mut self, start: bool) {
+        let Some(track) = self.queue.current().cloned() else {
+            return;
+        };
+        if self.shared_tune() {
+            return;
+        }
+        let Some(duration) = self.trim_duration(&track) else {
+            self.toast("Şarkının süresi bilinmediği için kırpma ayarlanamıyor");
+            return;
+        };
+        let at = self.snapshot_position().min(duration);
+        let mut trim = self.current_trim().unwrap_or_default();
+        if start {
+            trim.start_ms = at;
+        } else {
+            // At the very end there is nothing to cut.
+            trim.end_ms = (at.saturating_add(500) < duration).then_some(at);
+        }
+        let empty = trim.start_ms == 0 && trim.end_ms.is_none();
+        if !empty && Self::valid_song_trim(trim, duration).is_none() {
+            self.toast("Kırpmada en az 10 saniye müzik kalmalı");
+            return;
+        }
+        let recording = self.recording_of(&track);
+        let saved = if empty {
+            self.store
+                .forget_song_trim(&track.provider, &track.id, &recording)
+        } else {
+            self.store
+                .set_song_trim(&track.provider, &track.id, &recording, trim)
+        };
+        if saved.is_err() {
+            self.toast("Şarkı kırpması kaydedilemedi");
+            return;
+        }
+        self.song_trim_changed();
+    }
+
+    fn reset_song_trim(&mut self) {
+        let Some(track) = self.queue.current() else {
+            return;
+        };
+        if self.shared_tune() {
+            return;
+        }
+        if self
+            .store
+            .forget_song_trim(&track.provider, &track.id, &self.recording_of(track))
+            .is_err()
+        {
+            self.toast("Şarkı kırpması sıfırlanamadı");
+            return;
+        }
+        self.song_trim_changed();
+    }
+
+    /// Keeps the listen's measure in step with the trim (`trim_shown` is current here).
+    fn note_trim_length(&mut self) {
+        let duration = self.duration_ms;
+        let length = self
+            .trim_shown
+            .get()
+            .0
+            .and_then(|t| t.end_ms.or(duration)?.checked_sub(t.start_ms));
+        if let Some(current) = self.queue.current()
+            && let Some(l) = &mut self.listen
+            && track_key(&l.track) == track_key(current)
+        {
+            l.length_ms = length;
+        }
+    }
+
+    fn shown_trim_end(&self) -> Option<u64> {
+        self.trim_shown.get().0.and_then(|t| t.end_ms)
+    }
+
+    /// A moved end cut makes what was prepared for the old end stale: the engine asks again
+    /// near the new one. A crossfade that already runs is left alone.
+    fn rearm_near_end(&mut self, end_before: Option<u64>) {
+        if end_before != self.current_trim().and_then(|t| t.end_ms)
+            && self.near_end_seen
+            && self.incoming.is_none()
+        {
+            self.near_end_seen = false;
+            self.clear_preload();
+        }
+    }
+
+    /// The engine reported a duration metadata did not have or had wrong. A play that began
+    /// at the start of the song (and has hardly been heard) moves to where the trim, judged
+    /// against the real length, says: to the trimmed start, or back to 0 when it no longer fits.
+    fn trim_duration_learned(&mut self) {
+        if !self.from_start || self.listened_ms >= 5_000 || self.pending_seek.is_some() {
+            return;
+        }
+        let wanted = self.trim_start();
+        if wanted != self.applied_start && (wanted == 0 || self.position_ms < wanted) {
+            self.applied_start = wanted;
+            self.seek_engine(wanted);
+        }
+    }
+
+    /// Keeps the real length of a trimmed song for its later plays.
+    fn remember_trim_length(&mut self) {
+        if let Some(track) = self.queue.current()
+            && let Some(d) = self.duration_ms
+            && matches!(
+                self.store
+                    .song_trim(&track.provider, &track.id, &self.recording_of(track)),
+                Ok(Some(_))
+            )
+        {
+            self.trim_lengths.insert(track_key(track), d);
+        }
+    }
+
+    fn song_trim_changed(&mut self) {
+        let end_before = self.shown_trim_end();
+        self.send_trim(true);
+        self.rearm_near_end(end_before);
+        // The same song may be preloaded again (repeat).
+        if let Some(id) = self.engine_next() {
+            self.next_trimmed = id;
+        }
+        self.refresh_next_song_trim();
+        // An end-of-track fade was timed for the old end; the next position arms it again.
+        if self.sleep.is_end_of_track() {
+            self.cancel_sleep_fade();
+        }
+        self.emit_audio_settings();
+        self.note_trim_length();
+    }
+
+    fn listen_to_song_trim(&mut self) {
+        if let Some(trim) = self.current_trim() {
+            self.seek(trim.start_ms);
+            self.request_playing(true);
+        }
+    }
+
     fn begin_song_tune(&mut self, track: Option<&Track>) {
         let stored = track.and_then(|t| self.stored_tune(t));
         self.ax.begin_song(stored);
@@ -3114,13 +3421,32 @@ impl Controller {
     /// Re-read the active song without persisting a session override or an imported value.
     fn refresh_session_tune(&mut self) {
         let track = self.queue.current().cloned();
+        // Read first: clearing the A-B loop already tells the UI the new end.
+        let end_before = self.shown_trim_end();
         self.begin_song_tune(track.as_ref());
         if self.shared_tune() && !self.ax.loop_ab.is_empty() {
             self.ax.loop_ab.clear();
             self.apply_loop();
         }
+        // Entering or leaving a session takes the trim off or puts it back.
+        if track
+            .as_ref()
+            .is_some_and(|t| self.saved_song_trim(t).is_some())
+        {
+            self.send_trim(true);
+            self.rearm_near_end(end_before);
+        }
+        if let Some(id) = self.engine_next()
+            && self
+                .preload_track(id)
+                .is_some_and(|t| self.saved_song_trim(t).is_some())
+        {
+            self.next_trimmed = id;
+        }
+        self.refresh_next_song_trim();
         self.update_playback_tune();
         self.emit_audio_settings();
+        self.note_trim_length();
     }
 
     /// A shared session uses normal speed and pitch. An import preview uses the general values.
@@ -3235,7 +3561,7 @@ impl Controller {
         if let SleepState::EndOfTrack {
             fade_total_ms: Some(total),
         } = self.sleep
-            && let Some(end) = self.duration_ms.filter(|d| *d > 0)
+            && let Some(end) = self.end_ms().filter(|d| *d > 0)
         {
             let left = self.wall_ms(end.saturating_sub(self.position_ms));
             if left > 0 {
@@ -3282,6 +3608,8 @@ impl Controller {
 
     fn audio_settings(&self) -> AudioSettings {
         let headphone_device = self.ax.device_key();
+        let trim = (self.current_trim(), !self.shared_tune());
+        self.trim_shown.set(trim);
         AudioSettings {
             eq: self.eq.clone(),
             headphone: self
@@ -3304,6 +3632,8 @@ impl Controller {
             remember_tune: self.ax.remember_tune,
             loop_a_ms: self.ax.loop_ab.a_ms,
             loop_b_ms: self.ax.loop_ab.b_ms,
+            song_trim: trim.0,
+            song_trim_allowed: trim.1,
         }
     }
 
@@ -3466,7 +3796,7 @@ impl Controller {
                     self.preload_targets = Default::default();
                 }
                 let left = self
-                    .duration_ms
+                    .end_ms()
                     .filter(|d| *d > 0)
                     .map(|d| d.saturating_sub(self.position_ms))
                     .unwrap_or(0);
@@ -3532,7 +3862,7 @@ impl Controller {
             // timer applies to it instead.
             return;
         }
-        let Some(end) = self.duration_ms.filter(|d| *d > 0) else {
+        let Some(end) = self.end_ms().filter(|d| *d > 0) else {
             return;
         };
         let left = self.wall_ms(end.saturating_sub(ms));
@@ -3853,6 +4183,7 @@ impl Controller {
             private: self.private_session || self.preview.is_some(),
             audible: false,
             taste_off: self.cur_taste_off,
+            length_ms: None,
         });
         let shown = (self.ax.tune, self.ax.song.remembered);
         self.begin_song_tune(Some(&track));
@@ -3874,13 +4205,25 @@ impl Controller {
             self.sink.send(PlayerCommand::SetLoop(None));
             self.emit_audio_settings();
         }
-        self.position_ms = start_ms;
         self.pending_seek = None;
         self.last_pos = 0;
         self.listened_ms = 0;
         self.recorded = false;
         self.private_play = self.private_session;
         self.duration_ms = track.duration_ms;
+        self.from_start = start_ms == 0;
+        let trimmed = if self.from_start {
+            self.trim_start()
+        } else {
+            0
+        };
+        let start_ms = start_ms.max(trimmed);
+        self.applied_start = trimmed;
+        // Never the previous song's place, also before the engine first reports one.
+        self.position_ms = start_ms;
+        if trimmed > 0 {
+            self.last_pos = trimmed;
+        }
         self.near_end_seen = false;
         self.reset_preload();
         self.preload_epoch += 1;
@@ -3903,6 +4246,8 @@ impl Controller {
             .unwrap_or(false);
         self.emit_now_playing();
         self.emit_queue();
+        self.sync_trim_view();
+        self.note_trim_length();
         self.emit(CoreEvent::Lyrics(None));
         self.spawn_lyrics(track.clone());
         self.sponsorblock_start(&track, start_ms);
@@ -3967,6 +4312,14 @@ impl Controller {
         // A Load empties the engine's next slot (without an answer): forget its preloads.
         self.reset_preload();
         self.preload_targets = Default::default();
+        // A start from the beginning is the trimmed start; a seek is the listener's own.
+        let start_ms = if start_ms == 0 && self.pending_seek.is_none() {
+            self.from_start = true;
+            self.applied_start = self.trim_start();
+            self.applied_start
+        } else {
+            start_ms
+        };
         let start_ms = self.pending_seek.map_or(start_ms, |(_, ms)| ms);
         // After the sleep timer stopped playback nothing starts by itself (also loads that
         // need no resolve: disk cache, memoized or resolved-ahead streams).
@@ -3997,6 +4350,8 @@ impl Controller {
                 id: load,
             }),
         }
+        // After the load: the engine forgets the old cut there.
+        self.send_trim(false);
         if let Some((id, ms)) = self.pending_seek {
             self.sink.send(PlayerCommand::SeekTracked { ms, id, load });
         }
@@ -4185,6 +4540,7 @@ impl Controller {
         self.preload_slot = Some(id);
         self.preloads.push((id, track.clone()));
         self.send_next_tune(id, track);
+        self.send_next_trim(id, track);
     }
 
     fn memo_fresh(stream: &AudioStream, at: Instant) -> bool {
@@ -4344,6 +4700,7 @@ impl Controller {
         self.known_streams.retain(|s| s.key != track_key(&track));
         let key = track_key(&track);
         self.memo.remove(&key);
+        self.trim_lengths.remove(&key);
         for slot in self.resolved_ahead.iter_mut() {
             if slot.as_ref().is_some_and(|(k, _)| *k == key) {
                 *slot = None;
@@ -4391,6 +4748,15 @@ impl Controller {
             self.near_end_seen = false;
             self.last_pos = at_ms;
             self.position_ms = at_ms;
+            self.from_start = at_ms == 0;
+            self.applied_start = 0;
+            // The old recording's length says nothing about this one.
+            self.duration_ms = self
+                .playing_alternative(&track)
+                .and_then(|a| a.duration_ms)
+                .or(track.duration_ms);
+            self.sync_trim_view();
+            self.note_trim_length();
             self.paused_resolve = !autoplay || self.restored_awaiting_play;
             self.disk_load = None;
             // Another recording has another timeline: its A-B points and skip segments
@@ -5056,6 +5422,7 @@ impl Controller {
                     let _ = self.store.clear_alternative(&track.provider, &track.id);
                     self.alt_epoch += 1;
                     self.memo.remove(&track_key(&track));
+                    self.trim_lengths.remove(&track_key(&track));
                     self.toast("Seçilen kayıt çalınamadı, varsayılana dönüldü");
                     self.load_gen += 1;
                     self.stream_pending();
@@ -5153,8 +5520,13 @@ impl Controller {
         }
         self.last_pos = ms;
         self.position_ms = ms;
-        if duration_ms.is_some() {
+        if duration_ms.is_some() && duration_ms != self.duration_ms {
             self.duration_ms = duration_ms;
+            self.remember_trim_length();
+            self.send_trim(false);
+            self.sync_trim_view();
+            self.note_trim_length();
+            self.trim_duration_learned();
         }
         self.maybe_record();
         if let Some((at, source)) = self.ttfa.take()
@@ -5205,26 +5577,10 @@ impl Controller {
         if track.provider != SEGMENT_PROVIDER {
             return String::new(); // SponsorBlock knows YouTube video ids only
         }
-        let alt = self.store.alternative(&track.provider, &track.id);
-        let downloaded_original = alt.is_some()
-            && self
-                .media
-                .as_ref()
-                .and_then(|m| m.lookup(track))
-                .is_some_and(|hit| {
-                    self.store
-                        .audio_cache_get(&hit.key.stem())
-                        .is_some_and(|r| r.pinned)
-                });
-        match alt {
-            Some(a) if !downloaded_original => {
-                if a.provider == SEGMENT_PROVIDER {
-                    a.id
-                } else {
-                    String::new()
-                }
-            }
-            _ => track.id.clone(),
+        match self.playing_alternative(track) {
+            Some(a) if a.provider == SEGMENT_PROVIDER => a.id,
+            Some(_) => String::new(),
+            None => track.id.clone(),
         }
     }
 
@@ -5331,7 +5687,19 @@ impl Controller {
         if self.incoming.is_some() || (self.near_end_seen && self.preload_slot.is_some()) {
             return;
         }
-        match self.skipper.on_position(ms, self.duration_ms) {
+        let decision = match self.skipper.on_position(ms, self.duration_ms) {
+            // A segment that reaches past the trimmed end ends the song, like an outro.
+            Decision::SeekTo(to)
+                if self
+                    .current_trim()
+                    .and_then(|t| t.end_ms)
+                    .is_some_and(|end| ms < end && to >= end) =>
+            {
+                Decision::NextTrack
+            }
+            decision => decision,
+        };
+        match decision {
             Decision::Nothing => {}
             Decision::SeekTo(to) => {
                 self.seek_engine(to);
@@ -5346,7 +5714,7 @@ impl Controller {
                 // half of the music before it (the position) was really heard.
                 let now = (self.clock)();
                 let heard = self.listen.as_ref().map_or(0, |l| l.acc.total(now));
-                let reason = if heard.saturating_mul(2) >= ms {
+                let reason = if heard.saturating_mul(2) >= ms.saturating_sub(self.trim_start()) {
                     EndedReason::Completed
                 } else {
                     EndedReason::Skipped
@@ -5388,6 +5756,7 @@ impl Controller {
         if listened < flowy_store::MIN_LISTEN_MS {
             return;
         }
+        let length = s.length_ms.or(duration);
         let mut ev = ListenEvent::from_track(
             &s.track,
             listened,
@@ -5395,7 +5764,7 @@ impl Controller {
             reason,
             s.utc_offset_min,
         );
-        ev.duration_ms = duration;
+        ev.duration_ms = length;
         let counted = ev.counts();
         let prepared_at = Instant::now();
         let target = (counted && !is_local(&s.track))
@@ -5438,7 +5807,8 @@ impl Controller {
         if self.recorded || self.private_session || self.private_play || self.preview.is_some() {
             return;
         }
-        if crate::listen::listen_complete(self.listened_ms, self.duration_ms) {
+        let length = self.listen.as_ref().and_then(|l| l.length_ms);
+        if crate::listen::listen_complete(self.listened_ms, length.or(self.duration_ms)) {
             if let Some(t) = self.queue.current() {
                 let _ = self
                     .store
@@ -5491,7 +5861,9 @@ impl Controller {
                 self.cur_load = successor.unwrap_or(0);
                 self.reapply_deferred_seek(deferred);
                 self.drop_stale_slot(stale_slot);
-                let left = self.duration_ms.filter(|d| *d > 0).unwrap_or(0);
+                let left = self
+                    .end_ms()
+                    .map_or(0, |end| end.saturating_sub(self.position_ms));
                 self.emit_sleep(Some(left));
                 return;
             }
