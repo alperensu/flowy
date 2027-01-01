@@ -145,7 +145,7 @@ export component StatisticsPage inherits Rectangle {
         if OptionSheet.pick-owner == "stats-range" { StatisticsState.range-selected(OptionSheet.pick-index); }
     }
     // Sinema'da kartı kabuk çizer.
-    background: Theme.kind == 2 && !Phone.active ? transparent : Theme.glass-fill;
+    background: (Theme.kind == 2 && !Phone.active) || Theme.kind == 9 ? transparent : Theme.glass-fill;
     border-radius: Theme.r-panel;
     clip: true;
     VerticalLayout {
@@ -160,7 +160,8 @@ export component StatisticsPage inherits Rectangle {
                 text: @tr("İstatistikler");
                 color: Theme.text;
                 font-size: Theme.fs-28;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-family: Theme.kind == 9 ? Theme.font-display : Theme.font-text;
+                font-weight: Theme.kind == 0 || Theme.kind == 9 ? 700 : Theme.w-strong;
                 horizontal-stretch: 1;
             }
             if !Phone.active: PillButton {
