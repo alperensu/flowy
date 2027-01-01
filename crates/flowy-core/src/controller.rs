@@ -2353,6 +2353,7 @@ impl Controller {
         }
         // A saved position inside a segment is where the user left off: not skipped.
         if snap.position_ms > 0 {
+            self.from_start = false;
             self.skipper.note_manual_seek(snap.position_ms);
         }
         // A paused load at the saved position follows; until the engine confirms it, its
@@ -2408,6 +2409,7 @@ impl Controller {
         self.restored_awaiting_play = true;
         self.enter_current(false);
         if position_ms > 0 {
+            self.from_start = false;
             self.skipper.note_manual_seek(position_ms);
         }
         // Like `end_preview`: a paused load at the saved position follows.
@@ -3174,14 +3176,11 @@ impl Controller {
 
     /// The saved trim of `track`, whether or not it applies right now.
     fn saved_song_trim(&self, track: &Track) -> Option<flowy_store::SongTrim> {
-        let (trim, recording) = self
+        let trim = self
             .store
-            .song_trim(&track.provider, &track.id)
+            .song_trim(&track.provider, &track.id, &self.recording_of(track))
             .ok()
             .flatten()?;
-        if recording != self.recording_of(track) {
-            return None;
-        }
         Self::valid_song_trim(trim, self.trim_duration(track)?)
     }
 
@@ -3276,10 +3275,11 @@ impl Controller {
             self.toast("Kırpmada en az 10 saniye müzik kalmalı");
             return;
         }
+        let recording = self.recording_of(&track);
         let saved = if empty {
-            self.store.forget_song_trim(&track.provider, &track.id)
+            self.store
+                .forget_song_trim(&track.provider, &track.id, &recording)
         } else {
-            let recording = self.recording_of(&track);
             self.store
                 .set_song_trim(&track.provider, &track.id, &recording, trim)
         };
@@ -3299,7 +3299,7 @@ impl Controller {
         }
         if self
             .store
-            .forget_song_trim(&track.provider, &track.id)
+            .forget_song_trim(&track.provider, &track.id, &self.recording_of(track))
             .is_err()
         {
             self.toast("Şarkı kırpması sıfırlanamadı");
@@ -3359,7 +3359,8 @@ impl Controller {
         if let Some(track) = self.queue.current()
             && let Some(d) = self.duration_ms
             && matches!(
-                self.store.song_trim(&track.provider, &track.id),
+                self.store
+                    .song_trim(&track.provider, &track.id, &self.recording_of(track)),
                 Ok(Some(_))
             )
         {
@@ -3402,13 +3403,14 @@ impl Controller {
     /// Re-read the active song without persisting a session override or an imported value.
     fn refresh_session_tune(&mut self) {
         let track = self.queue.current().cloned();
+        // Read first: clearing the A-B loop already tells the UI the new end.
+        let end_before = self.shown_trim_end();
         self.begin_song_tune(track.as_ref());
         if self.shared_tune() && !self.ax.loop_ab.is_empty() {
             self.ax.loop_ab.clear();
             self.apply_loop();
         }
         // Entering or leaving a session takes the trim off or puts it back.
-        let end_before = self.shown_trim_end();
         if track
             .as_ref()
             .is_some_and(|t| self.saved_song_trim(t).is_some())
