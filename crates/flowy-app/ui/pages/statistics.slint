@@ -190,11 +190,13 @@ export component StatisticsPage inherits Rectangle {
             alignment: start;
             PillButton {
                 text: @tr("Genel bakış");
+                cip: true;
                 primary: !StatisticsState.history-tab;
                 clicked => { StatisticsState.tab-selected(false); }
             }
             PillButton {
                 text: @tr("Dinleme geçmişi");
+                cip: true;
                 primary: StatisticsState.history-tab;
                 clicked => { StatisticsState.tab-selected(true); }
             }
@@ -217,6 +219,7 @@ export component StatisticsPage inherits Rectangle {
             alignment: start;
             for label[i] in [@tr("Bu hafta"), @tr("Bu ay"), @tr("Bu yıl"), @tr("Tüm zamanlar")]: PillButton {
                 text: label;
+                cip: true;
                 primary: StatisticsState.range == i;
                 clicked => { StatisticsState.range-selected(i); }
             }
