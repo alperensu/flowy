@@ -106,6 +106,7 @@ import { TelCalanSayfa as FlowfyTelCalan, TelSoz as FlowfyTelSoz } from "themes/
 import { Flowtube } from "themes/flowtube/parcalar.slint";
 import { Ust as FlowtubeUst } from "themes/flowtube/ust.slint";
 import { Kenar } from "themes/flowtube/kenar.slint";
+import { FlowtubeAna } from "themes/flowtube/ana.slint";
 import { Cubuk as FlowtubeCubuk } from "themes/flowtube/cubuk.slint";
 import { Isik, IsikZemin } from "themes/flowtube/isik.slint";
 export { Hifi, Flowfy, Flowtube, Isik }
@@ -1041,6 +1042,10 @@ export component AppWindow inherits Window {
                     pencere-h: root.height;
                 }
                 if slot-home.visible && !root.phone && LayoutSlots.ana-govde == 7: FlowfyAna {
+                    width: 100%;
+                    height: 100%;
+                }
+                if slot-home.visible && !root.phone && LayoutSlots.ana-govde == 9: FlowtubeAna {
                     width: 100%;
                     height: 100%;
                 }

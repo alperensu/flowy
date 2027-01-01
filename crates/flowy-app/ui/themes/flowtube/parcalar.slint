@@ -20,6 +20,16 @@ export global Flowtube {
     in-out property <length> sira-w;
     in-out property <length> sira-h;
 
+    // Sayfa içeriğinin iki yanındaki boşluk: 1280 px pencerede içerik 828 px'tir.
+    public pure function kenar(w: length) -> length {
+        return clamp((w - 640px) * 0.27, 24px, 105px);
+    }
+    // Rafa sığan kart sayısı: kart en çok 180 px, arası 24,5 px.
+    public pure function kart(w: length) -> length {
+        let n = max(2, ceil((w + 24.5px) / 204.5px));
+        return (w + 24.5px) / n - 24.5px;
+    }
+
     public function kapat() -> bool {
         if self.cekmece || self.araclar || self.ses {
             self.cekmece = false;
@@ -297,4 +307,86 @@ export component KutuSatir inherits Rectangle {
         clicked => { root.clicked(); }
     }
     KeyFocus { enabled: root.enabled; radius: 0px; activate => { root.clicked(); } }
+}
+
+// Çizgili yuvarlak ok: rafların sağ üstündeki ‹ ›.
+export component Ok inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 36px;
+    height: 36px;
+    border-radius: 18px;
+    border-width: 1px;
+    border-color: #ffffff33;
+    opacity: root.enabled ? 1 : 0.35;
+    IconButton {
+        size: 36px;
+        icon-size: 20px;
+        icon: root.icon;
+        enabled: root.enabled;
+        tab-stop: root.enabled;
+        label: root.label;
+        tip: root.label;
+        colors: { normal: #ffffff, secondary: #ffffff, muted: #ffffff, active: #ffffff, hover: #ffffff1a, pressed: #ffffff33 };
+        clicked => { root.clicked(); }
+    }
+}
+
+// Raf başlığı: ince üst satır, büyük ad, sağda hap düğme ve oklar.
+export component RafBasligi inherits HorizontalLayout {
+    in property <string> ust;
+    in property <string> title;
+    in property <string> eylem;
+    in property <bool> oklar: !Phone.active;
+    in property <bool> sol-var;
+    in property <bool> sag-var;
+    callback eylem-secildi;
+    callback sola;
+    callback saga;
+    spacing: 16px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: end;
+        if root.ust != "": Text {
+            height: Flowfy.boy(Phone.active ? 16px : 18px);
+            text: root.ust;
+            font-size: Flowfy.yazi(Phone.active ? 12px : 14px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            height: Flowfy.boy(Phone.active ? 28px : 34px);
+            text: root.title;
+            font-family: Theme.font-display;
+            font-size: Flowfy.yazi(Phone.active ? 23px : 28px);
+            font-weight: 700;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            accessible-role: text;
+            accessible-label: self.text;
+        }
+    }
+    if root.eylem != "": VerticalLayout {
+        alignment: end;
+        Cip {
+            text: root.eylem;
+            label: root.eylem + ": " + root.title;
+            hap: true;
+            cizgili: true;
+            kucuk: Phone.active;
+            clicked => { root.eylem-secildi(); }
+        }
+    }
+    if root.oklar: VerticalLayout {
+        alignment: end;
+        Ok { icon: @image-url("../../icons/chevron-left.svg"); label: @tr("Rafı sola kaydır"); enabled: root.sol-var; clicked => { root.sola(); } }
+    }
+    if root.oklar: VerticalLayout {
+        alignment: end;
+        Ok { icon: @image-url("../../icons/chevron-right.svg"); label: @tr("Rafı sağa kaydır"); enabled: root.sag-var; clicked => { root.saga(); } }
+    }
 }

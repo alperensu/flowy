@@ -1,9 +1,10 @@
 import { CoverLine } from "cover_line.slint";
 import { AutoFlickable } from "autoscroll.slint";
 import { Lens } from "liquid.slint";
-import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations } from "../theme.slint";
+import { ControlColors, LayoutSlots, Phone, Theme, Motion, Animations, Settings } from "../theme.slint";
 import { SearchState, Pages, CardItem, Shelf, StatChip, TrackRow, MenuState, AppState, DetailState, SettingsState, AudioState, SaveSheet, LibraryState, Page } from "../state.slint";
 import { Card } from "cards.slint";
+import { Flowtube, RafBasligi } from "../themes/flowtube/parcalar.slint";
 import { Flowfy, SutunAdlari, Cip as FlowfyCip } from "../themes/flowfy/parcalar.slint";
 import { IconButton, PillButton } from "buttons.slint";
 import { PlaylistPicker } from "../state.slint";
@@ -355,7 +356,7 @@ export component EmptyState inherits VerticalLayout {
 export component SkeletonCard inherits Rectangle {
     width: 168px;
     height: self.width + 52px;
-    property <length> pay: Theme.kind != 7 ? 8px : Phone.active ? 0px : 12px;
+    property <length> pay: Theme.kind == 9 ? 0px : Theme.kind != 7 ? 8px : Phone.active ? 0px : 12px;
 
     Rectangle {
         x: root.pay;
@@ -663,13 +664,18 @@ export component ShelfView inherits VerticalLayout {
     in property <length> kenar: 0px;
     in property <string> eylem;
     callback eylem-secildi;
-    property <length> baslik-pay: !root.duz ? 0px : Phone.active ? root.kenar : root.kenar + 12px;
+    // Flowtube: ince üst satır ve çizgili oklar başlıkta durur, raf sayfa boşluğunun içinde kayar.
+    property <bool> tube: Theme.kind == 9;
+    in property <string> ust;
+    // Masaüstü Flowtube: kartlar sayfa boşluğuna taşmaz.
+    property <length> ic-pay: root.tube && !Phone.active ? 0px : root.kenar;
+    property <length> baslik-pay: root.tube ? root.kenar : !root.duz ? 0px : Phone.active ? root.kenar : root.kenar + 12px;
     // Üstünde durulan kart: Flowfy'da kaydırma okları yalnız raf üstündeyken görünür.
     property <int> sicak: -1;
     property <int> selected;
     property <int> columns: clamp(floor((root.width + 20px) / 160px), 2, 9);
-    property <length> gap: root.duz ? (Phone.active ? 14px : 0px) : !root.plain ? 8px : Phone.active ? 16px : 20px;
-    property <length> tile: root.duz ? root.kart : !root.plain ? 168px : Phone.active ? clamp((root.width - 48px) / 2, 140px, 180px) : (root.width + root.gap) / root.columns - root.gap;
+    property <length> gap: root.tube ? (Phone.active ? 16px : 24.5px) : root.duz ? (Phone.active ? 14px : 0px) : !root.plain ? 8px : Phone.active ? 16px : 20px;
+    property <length> tile: root.tube ? (Phone.active ? 158px : Flowtube.kart(root.width - 2 * root.kenar)) : root.duz ? root.kart : !root.plain ? 168px : Phone.active ? clamp((root.width - 48px) / 2, 140px, 180px) : (root.width + root.gap) / root.columns - root.gap;
     property <length> stride: root.tile + root.gap;
     changed items => { root.selected = 0; }
     function step(d: int) {
@@ -677,10 +683,26 @@ export component ShelfView inherits VerticalLayout {
         let offset = clamp(-shelf.content-x, (root.selected + 1) * root.stride - root.gap - shelf.width, root.selected * root.stride);
         shelf.scroll-to({ x: max(0px, offset), y: 0px }, ScrollBehavior.instant);
     }
-    spacing: root.duz ? (Phone.active ? 12px : 2px) : Theme.sp-8;
-    padding-bottom: root.duz ? (Phone.active ? 20px : 14px) : 0px;
+    spacing: root.tube ? (Phone.active ? 12px : 16px) : root.duz ? (Phone.active ? 12px : 2px) : Theme.sp-8;
+    padding-bottom: root.tube ? (Phone.active ? 24px : 22px) : root.duz ? (Phone.active ? 20px : 14px) : 0px;
 
-    HorizontalLayout {
+    if root.tube: HorizontalLayout {
+        padding-left: root.baslik-pay;
+        padding-right: root.baslik-pay;
+        RafBasligi {
+            horizontal-stretch: 1;
+            ust: root.ust;
+            title: root.title;
+            eylem: root.eylem;
+            oklar: root.arrows && !Phone.active;
+            sol-var: frame.more-left;
+            sag-var: frame.more-right;
+            eylem-secildi => { root.eylem-secildi(); }
+            sola => { shelf.scroll-to({ x: max(0px, -shelf.content-x - frame.page), y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant); }
+            saga => { shelf.scroll-to({ x: min(shelf.content-width - shelf.width, -shelf.content-x + frame.page), y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant); }
+        }
+    }
+    if !root.tube: HorizontalLayout {
         padding-left: root.baslik-pay;
         padding-right: root.baslik-pay;
     SectionTitle {
@@ -722,7 +744,7 @@ export component ShelfView inherits VerticalLayout {
     }
     }
     frame := Rectangle {
-        height: root.tile + (root.plain ? 56px : 52px);
+        height: root.tile + (root.tube ? 68px * max(1, Settings.text-scale) : root.plain ? 56px : 52px);
         KeyFocus {
             enabled: root.plain && !Phone.active && root.items.length > 0;
             activate => { Pages.open-card(root.items[root.selected]); }
@@ -741,19 +763,20 @@ export component ShelfView inherits VerticalLayout {
         property <bool> more-right: shelf.content-x > shelf.width - shelf.content-width + 1px;
         property <bool> more-left: shelf.content-x < -1px;
         // Bir sayfa kaydırma: görünür kart sayısı kadar (en az bir kart).
-        property <length> page: max(root.stride, floor(shelf.width / root.stride) * root.stride);
+        property <length> page: max(root.stride, floor((shelf.width + (root.tube ? root.gap : 0px)) / root.stride) * root.stride);
 
         shelf := Flickable {
-            width: 100%;
+            x: root.tube ? root.kenar - root.ic-pay : 0px;
+            width: parent.width - 2 * self.x;
             height: 100%;
-            content-width: max(self.width, root.items.length * root.stride - root.gap + 2 * root.kenar);
+            content-width: max(self.width, root.items.length * root.stride - root.gap + 2 * root.ic-pay);
             interactive: true;
             // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek, dokunma ve ‹ › düğmeleri kaydırır).
             mouse-drag-pan-enabled: false;
             HorizontalLayout {
                 spacing: root.gap;
-                padding-left: root.kenar;
-                padding-right: root.kenar;
+                padding-left: root.ic-pay;
+                padding-right: root.ic-pay;
                 alignment: start;
                 for it[i] in root.items: ArtCard {
                     changed hovered => {
@@ -776,7 +799,7 @@ export component ShelfView inherits VerticalLayout {
             width: 56px;
             height: 100%;
             background: @linear-gradient(90deg, transparent 0%, Theme.bg.with-alpha(0.60) 100%);
-            opacity: frame.more-right && !root.plain && !root.duz ? 1 : 0;
+            opacity: frame.more-right && !root.plain && !root.duz && !root.tube ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
@@ -785,13 +808,13 @@ export component ShelfView inherits VerticalLayout {
             width: 32px;
             height: 100%;
             background: @linear-gradient(90deg, Theme.bg.with-alpha(0.50) 0%, transparent 100%);
-            opacity: frame.more-left && !root.plain && !root.duz ? 1 : 0;
+            opacity: frame.more-left && !root.plain && !root.duz && !root.tube ? 1 : 0;
             visible: self.opacity > 0.01;
             animate opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
         }
 
         // ‹ › kaydırma düğmeleri (kapak hizasında); klavyede Tab ile de erişilir.
-        if root.arrows && !root.plain: Rectangle {
+        if root.arrows && !root.plain && !root.tube: Rectangle {
             x: root.duz ? root.kenar + 4px : 4px;
             y: root.duz ? root.tile / 2 - 16px : 76px;
             width: 32px;
@@ -821,7 +844,7 @@ export component ShelfView inherits VerticalLayout {
                 }
             }
         }
-        if root.arrows && !root.plain: Rectangle {
+        if root.arrows && !root.plain && !root.tube: Rectangle {
             x: parent.width - self.width - (root.duz ? root.kenar + 4px : 4px);
             y: root.duz ? root.tile / 2 - 16px : 76px;
             width: 32px;
@@ -862,11 +885,13 @@ export component CardGrid inherits AutoFlickable {
     in property <bool> dense: false;
     // Flowfy: kartlar arasında 5 px vardır, kalan boşluk kartın kendi payından gelir.
     property <bool> duz: Theme.kind == 7;
-    property <length> ara: !root.duz ? 8px : Phone.active ? 14px : 5px;
+    property <bool> tube: Theme.kind == 9;
+    property <length> alt: root.tube ? 68px * max(1, Settings.text-scale) + (Phone.active ? 16px : 10px) : 52px;
+    property <length> ara: root.tube ? (Phone.active ? 16px : 24.5px) : !root.duz ? 8px : Phone.active ? 14px : 5px;
     property <length> min-cell: root.dense ? 128px : root.duz ? 196px : 188px;
-    property <int> cols: Phone.active ? max(root.duz ? 2 : 1, floor((self.width + root.ara) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + root.ara) / root.min-cell), 2, 9);
-    property <length> cell-w: Phone.active && !root.dense && !root.duz ? 176px : (self.width + root.ara) / root.cols;
-    property <length> cell-h: root.cell-w + 52px - (root.duz && !Phone.active ? root.ara : 0px);
+    property <int> cols: root.tube && !root.dense ? max(2, Phone.active ? round((self.width + root.ara) / 174px) : ceil((self.width + root.ara) / 204.5px)) : Phone.active ? max(root.duz ? 2 : 1, floor((self.width + root.ara) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + root.ara) / root.min-cell), 2, 9);
+    property <length> cell-w: Phone.active && !root.dense && !root.duz && !root.tube ? 176px : (self.width + root.ara) / root.cols;
+    property <length> cell-h: root.cell-w + root.alt - ((root.duz && !Phone.active) || root.tube ? root.ara : 0px);
     content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
 
     for it[i] in root.items: ArtCard {

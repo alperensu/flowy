@@ -4,7 +4,9 @@
 #[path = "ornek/sahne.rs"]
 mod sahne;
 
-use flowy_app::{AppState, LayoutSlots, MenuState, NowState, Page, Settings};
+use flowy_app::{
+    AppState, CardItem, HomeState, LayoutSlots, MenuState, NowState, Page, Settings, Shelf,
+};
 use sahne::*;
 use slint::ComponentHandle;
 
@@ -14,8 +16,64 @@ fn flowtube_shots() {
     assert_eq!(s.ui.global::<LayoutSlots>().get_gezinme(), 9);
     s.ui.global::<NowState>()
         .set_album("Belki Alışman Lazım".into());
+    s.ui.global::<HomeState>().set_shelves(raflar());
     masaustu(&s);
     println!("{} başsız Flowtube görüntüsü", s.adet.get());
+}
+
+/// Taslaktaki ana sayfa: karışık kartlı ilk raf, şarkılardan oluşan ikinci raf.
+fn raflar() -> slint::ModelRc<Shelf> {
+    let kart = |tur: &str, ad: &str, alt: &str, k: usize| CardItem {
+        kind: tur.into(),
+        id: ad.into(),
+        title: ad.into(),
+        subtitle: alt.into(),
+        round: tur == "artist",
+        art: kapak(k),
+        ..Default::default()
+    };
+    let son = [
+        ("album", "Dünya Yalan Söylüyor", "Albüm • mor ve ötesi", 11),
+        ("local", "Gece yolu", "Çalma listesi • 48 şarkı", 10),
+        (
+            "playlist",
+            "Günün karışımı",
+            "Duman, Athena, Teoman ve başkaları",
+            12,
+        ),
+        ("album", "Can Kırıkları", "Albüm • Şebnem Ferah", 7),
+        ("artist", "Teoman", "Sanatçı", 15),
+        ("album", "THE BOOK", "Albüm • YOASOBI", 13),
+        ("album", "Ele Güne Karşı", "Albüm • MFÖ", 2),
+    ];
+    let sarkilar = |n: usize| {
+        (0..n)
+            .map(|i| {
+                let s = SARKILAR[[0, 1, 7, 8, 9, 3, 4, 5, 6, 10, 11, 2][i % 12]];
+                kart("track", s.0, &format!("{} • {}", s.1, s.2), s.4)
+            })
+            .collect::<Vec<_>>()
+    };
+    model(vec![
+        Shelf {
+            title: "Son çalınanlar".into(),
+            items: model(
+                son.iter()
+                    .cycle()
+                    .take(14)
+                    .map(|k| kart(k.0, k.1, k.2, k.3))
+                    .collect(),
+            ),
+        },
+        Shelf {
+            title: "Ülkende popüler".into(),
+            items: model(sarkilar(20)),
+        },
+        Shelf {
+            title: "Sana özel karışımlar".into(),
+            items: model(son.iter().map(|k| kart(k.0, k.1, k.2, k.3)).collect()),
+        },
+    ])
 }
 
 fn masaustu(s: &Sahne) {
