@@ -74,7 +74,12 @@ impl Add {
     fn confirms_big(&self) -> bool {
         matches!(
             self,
-            Add::Queue | Add::QueueAt { .. } | Add::Player | Add::Playlist(..) | Add::Liked | Add::FolderList(..)
+            Add::Queue
+                | Add::QueueAt { .. }
+                | Add::Player
+                | Add::Playlist(..)
+                | Add::Liked
+                | Add::FolderList(..)
         )
     }
 }

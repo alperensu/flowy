@@ -887,16 +887,19 @@ mod tests {
         )));
         ui.global::<AppState>().set_page(Page::Playlist);
         mock_elapsed_time(Duration::from_millis(200));
-        let rows: Vec<_> = i_slint_backend_testing::ElementQuery::from_root(&ui)
+        // İkinci satır: adı taşıyan öğelerin en yükseği (satırın kendisi, içindeki yazı değil).
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
             .match_descendants()
             .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
                 h.accessible_label()
-                    .is_some_and(|l| l.starts_with("Satır "))
+                    .is_some_and(|l| l.starts_with("Satır 1"))
             })
-            .find_all();
-        assert_eq!(rows.len(), 3);
-        let at = rows[1].absolute_position();
-        let h = rows[1].size().height;
+            .find_all()
+            .into_iter()
+            .max_by(|a, b| a.size().height.total_cmp(&b.size().height))
+            .expect("liste satırı yok");
+        let at = row.absolute_position();
+        let h = row.size().height;
         press_row(&ui, &driver, (400.0, 30.0));
         // İkinci satırın üst yarısı: onun önü.
         cursor(
@@ -952,14 +955,17 @@ mod tests {
         let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
             .match_descendants()
             .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
-                h.accessible_label()
-                    .is_some_and(|l| l.starts_with("Arşiv"))
+                h.accessible_label().is_some_and(|l| l.starts_with("Arşiv"))
             })
             .find_first()
             .expect("klasör satırı yok");
         let at = row.absolute_position();
         press_row(&ui, &driver, (400.0, 30.0));
-        cursor(&ui, &driver, (f64::from(at.x) + 60.0, f64::from(at.y) + 20.0));
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y) + 20.0),
+        );
         for _ in 0..3 {
             mock_elapsed_time(FRAME);
         }
