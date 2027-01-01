@@ -494,12 +494,6 @@ component TelCalan inherits Rectangle {
     }
 
     // --- Kartlar ---
-    if !root.landscape && root.kartli: Rectangle {
-        x: 0;
-        y: 0;
-        width: root.width;
-        height: root.height;
-    }
     kartlar := VerticalLayout {
         visible: !root.landscape && root.kartli;
         x: root.left-inset + 12px;

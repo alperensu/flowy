@@ -307,6 +307,31 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     phone.set_now_open(false);
     stopped("Hi-Fi telefon, çalan ekranı kapalı");
     assert!(!wanted.get());
+
+    // Flowfy: sürekli hareket yoktur; çalarken, duraklatınca ve telefonda saat de çizim de durur.
+    phone.set_enabled(false);
+    window.set_size(PhysicalSize::new(1280, 800));
+    g.set_rhythm_pulse(false);
+    g.set_seasonal_effect(0);
+    g.set_motion_level(2);
+    theme.set_kind(7);
+    stopped("Flowfy çalarken");
+    let mut track = a.get_now();
+    track.playing = false;
+    a.set_now(track.clone());
+    stopped("Flowfy duraklatılmış");
+    track.playing = true;
+    a.set_now(track);
+    a.set_window_minimized(true);
+    stopped("Flowfy arka planda");
+    a.set_window_minimized(false);
+    phone.set_enabled(true);
+    window.set_size(PhysicalSize::new(360, 780));
+    stopped("Flowfy mini çalar");
+    phone.set_now_open(true);
+    stopped("Flowfy telefonda çalan ekranı");
+    g.set_motion_level(0);
+    stopped("Flowfy hareket kapalı");
 }
 
 #[test]
