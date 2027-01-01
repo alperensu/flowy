@@ -196,7 +196,7 @@ export component SongIdentity inherits Rectangle {
                         pressed => { if root.draggable { Drag.arm-now(); } }
                     }
                     Text {
-                        text: ", " + root.album;
+                        text: (Theme.kind == 9 ? " • " : ", ") + root.album;
                         font-family: Theme.font-text;
                         font-size: root.artist-size;
                         color: album-ta.has-hover ? root.colors.normal : root.secondary-color;

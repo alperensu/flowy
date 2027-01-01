@@ -1,0 +1,300 @@
+import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { AppState, Page, NowState, SidebarItem, Pages } from "../../state.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+
+// Flowtube (tema 9): ölçüler tema-taslak/flowtube taslağındandır. 65 px üst çubuk, solda 240 px
+// gezinme ve listeler, altta 72 px çalar; sıra, sözler ve akorlar çalan sayfasının sekmeleridir.
+export global Flowtube {
+    // Dar pencerede menü düğmesiyle açılan kenar çekmecesi.
+    in-out property <bool> cekmece;
+    // Çalardaki ⋮ kutusu ve ses kutusu.
+    in-out property <bool> araclar;
+    in-out property <bool> ses;
+    // Çalan sayfasının sekmesi: 0 sıradaki, 1 sözler, 2 akorlar, 3 benzer.
+    in-out property <int> sekme: 1;
+    // Sıra listesinin çalan sayfasındaki yeri (pencere koordinatı).
+    in-out property <length> sira-x;
+    in-out property <length> sira-y;
+    in-out property <length> sira-w;
+    in-out property <length> sira-h;
+
+    public function kapat() -> bool {
+        if self.cekmece || self.araclar || self.ses {
+            self.cekmece = false;
+            self.araclar = false;
+            self.ses = false;
+            return true;
+        }
+        return false;
+    }
+    // Çalan sayfasını istenen sekmeyle aç.
+    public function calan-ac(i: int) {
+        self.sekme = i;
+        NowState.lyrics-visible = true;
+        AppState.queue-open = i == 0;
+        if AppState.page != Page.now-playing { AppState.navigate(Page.now-playing, ""); }
+    }
+
+    // Simge düğmeleri: kapalı araç ikinci derece, açık araç beyaz.
+    out property <ControlColors> simge: {
+        normal: Theme.text, secondary: Theme.text-2, muted: Theme.text-2.with-alpha(0.35), active: Theme.text,
+        hover: Theme.hover, pressed: Theme.pressed
+    };
+    // Üst çubuk ve kapak üstü: simgeler hep beyaz.
+    out property <ControlColors> ak: {
+        normal: #ffffff, secondary: #ffffff, muted: #ffffff59, active: #ffffff, hover: #ffffff1a, pressed: #ffffff33
+    };
+}
+
+export component Simge inherits IconButton {
+    size: 36px;
+    icon-size: 20px;
+    colors: Flowtube.ak;
+    tip: root.label;
+}
+
+// Dolu yuvarlak düğme: araç (#ffffff1a), açıkken beyaz; `birincil` hep beyaz.
+export component Daire inherits Rectangle {
+    in property <length> cap: 32px;
+    in property <length> simge-boyu: 18px;
+    in property <image> icon;
+    in property <bool> acik;
+    in property <bool> birincil;
+    // Zemini yalnız üstüne gelince çizilir.
+    in property <bool> bos;
+    in property <bool> enabled: true;
+    in property <bool> tab-stop: true;
+    in property <string> label;
+    in property <string> tip: root.label;
+    in property <bool> tip-alta;
+    property <bool> beyaz: root.birincil || root.acik;
+    out property <bool> hovered: ic.hovered;
+    callback clicked;
+    width: root.cap;
+    height: root.cap;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.beyaz ? (ic.hovered && root.enabled ? #e6e6e6 : #ffffff) : root.bos ? transparent : Theme.hover;
+        opacity: root.enabled ? 1 : 0.45;
+    }
+    ic := IconButton {
+        size: root.cap;
+        icon-size: root.simge-boyu;
+        icon: root.icon;
+        active: root.acik;
+        enabled: root.enabled;
+        tab-stop: root.tab-stop;
+        label: root.label;
+        tip: root.tip;
+        tip-alta: root.tip-alta;
+        colors: {
+            normal: root.beyaz ? #030303 : #ffffff, secondary: root.beyaz ? #030303 : #ffffff, muted: root.beyaz ? #030303 : #ffffff59,
+            active: root.beyaz ? #030303 : #ffffff, hover: root.beyaz ? transparent : #ffffff1a, pressed: root.beyaz ? #0000001f : #ffffff33
+        };
+        clicked => { root.clicked(); }
+    }
+}
+
+// Köşeli çip: süzgeçler ve ruh hâlleri. Seçili olan beyazdır.
+export component Cip inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    in property <bool> selected;
+    in property <bool> secilir: true;
+    in property <bool> enabled: true;
+    in property <bool> kucuk;
+    in property <bool> cizgili;
+    // Yuvarlak uçlu düğme; `birincil` beyaz dolgulu.
+    in property <bool> hap;
+    in property <bool> birincil;
+    in property <length> sol: root.hap ? 16px : 12px;
+    in property <length> yazi: 14px;
+    property <bool> beyaz: root.selected || root.birincil;
+    property <color> renk: root.beyaz ? #030303 : root.enabled ? Theme.text : Theme.text.with-alpha(0.4);
+    out property <length> dogal: ic.preferred-width;
+    callback clicked;
+    height: Flowfy.boy(root.kucuk ? 32px : 36px);
+    width: root.dogal;
+    horizontal-stretch: 0;
+    border-radius: root.hap ? self.height / 2 : 8px;
+    background: root.beyaz ? #ffffff : root.hap && root.cizgili ? transparent : Theme.hover;
+    border-width: root.cizgili && !root.beyaz ? 1px : 0px;
+    border-color: root.hap ? #ffffff33 : #ffffff14;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: root.secilir && !root.hap;
+    accessible-checked: root.selected;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        border-radius: root.border-radius;
+        background: root.beyaz ? (ta.pressed ? #00000033 : ta.has-hover ? #0000001a : transparent)
+            : ta.pressed ? #ffffff33 : ta.has-hover ? #ffffff1a : transparent;
+        animate background { duration: ta.has-hover ? Motion.hover-in : Motion.hover-out; easing: Motion.ease; }
+    }
+    ic := HorizontalLayout {
+        padding-left: root.sol;
+        padding-right: root.sol;
+        spacing: root.hap ? 8px : 6px;
+        alignment: center;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image { width: 18px; height: 18px; source: root.icon; colorize: root.renk; }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: Flowfy.yazi(root.yazi);
+            font-weight: 500;
+            color: root.renk;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        y: Phone.active ? -6px : 0px;
+        height: parent.height - 2 * self.y;
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus {
+        enabled: root.enabled;
+        radius: root.border-radius;
+        activate => { root.clicked(); }
+    }
+}
+
+// Beğen | önerme çifti. Öneri şarkıda soldaki kalıcı ekler, sağdaki kaldırıp geçer.
+export component BegeniCifti inherits Rectangle {
+    in property <length> boy: 32px;
+    in property <length> simge: 18px;
+    in property <length> ara: 13px;
+    property <bool> var: AppState.now.has-track;
+    property <bool> oneri: AppState.now.recommended;
+    function begen() {
+        if !root.var { return; }
+        if root.oneri { AppState.accept-current-recommendation(); return; }
+        if !AppState.now.liked {
+            AppState.save-toast-key = AppState.now.track-key;
+            AppState.save-toast-art = AppState.cover;
+        }
+        AppState.toggle-like();
+    }
+    function begenme() {
+        if !root.var { return; }
+        if root.oneri { AppState.reject-current-recommendation(); } else { Pages.now-reject(); }
+    }
+    height: root.boy;
+    width: 2 * (14px + root.simge + root.ara) + 1px;
+    border-radius: self.height / 2;
+    background: Theme.hover;
+    opacity: root.var ? 1 : 0.45;
+    for s[i] in [
+        {
+            ad: root.oneri ? (AppState.now.can-add-rec ? @tr("Listeye ekle") : @tr("Beğenilenlere ekle")) : AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen"),
+            res: AppState.now.liked ? @image-url("../../icons/begen-dolu.svg") : @image-url("../../icons/begen.svg"),
+        },
+        { ad: root.oneri ? @tr("Bu öneriyi kaldır") : @tr("Bunu önerme"), res: @image-url("../../icons/begenme.svg") },
+    ]: IconButton {
+        x: i == 0 ? 0px : root.width / 2;
+        size: root.boy;
+        width: root.width / 2;
+        height: root.boy;
+        icon-size: root.simge;
+        icon: s.res;
+        enabled: root.var;
+        active: i == 0 && AppState.now.liked;
+        label: s.ad;
+        tip: s.ad;
+        colors: Flowtube.ak;
+        clicked => { if i == 0 { root.begen(); } else { root.begenme(); } }
+    }
+    Rectangle {
+        width: 1px;
+        height: 20px;
+        background: #ffffff33;
+    }
+}
+
+// Ayarlar: özgün düzende profil resminin yeri.
+export component AyarDaire inherits Rectangle {
+    in property <length> cap: 32px;
+    width: root.cap;
+    height: root.cap;
+    border-radius: self.width / 2;
+    background: #ff8a72;
+    accessible-role: button;
+    accessible-label: @tr("Ayarlar");
+    accessible-action-default => { AppState.navigate(Page.settings, ""); }
+    Image {
+        width: root.cap * 0.56;
+        height: self.width;
+        source: @image-url("../../icons/settings.svg");
+        colorize: #030303;
+    }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.settings, ""); } }
+    KeyFocus { radius: root.cap / 2; activate => { AppState.navigate(Page.settings, ""); } }
+}
+
+// Açılır kutu: gölgesiz, köşesiz, ince kenarlı; tıklamayı altına geçirmez.
+export component Kutu inherits Rectangle {
+    background: Theme.popup;
+    border-width: 1px;
+    border-color: #ffffff1a;
+    TouchArea { }
+    @children
+}
+
+export component KutuSatir inherits Rectangle {
+    in property <string> text;
+    in property <string> deger;
+    in property <image> icon;
+    in property <bool> ok;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: Flowfy.boy(40px);
+    background: ta.has-hover ? Theme.hover : transparent;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-value: root.deger;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    out property <length> dogal: satir.preferred-width;
+    satir := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Image { width: 20px; height: 20px; source: root.icon; colorize: Theme.text; }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.deger != "": Text {
+            text: root.deger;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+        }
+        if root.ok: VerticalLayout {
+            alignment: center;
+            Image { width: 16px; height: 16px; source: @image-url("../../icons/chevron-right.svg"); colorize: Theme.text; }
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus { enabled: root.enabled; radius: 0px; activate => { root.clicked(); } }
+}

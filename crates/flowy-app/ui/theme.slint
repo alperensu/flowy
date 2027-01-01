@@ -255,7 +255,7 @@ export global Theme {
         : kind == 2 ? #ffffffcc
         : kind == 3 ? (light ? #202426 : #d0d7d5)
         : kind == 7 ? #b3b3b3
-        : kind == 9 ? #aaaaaa
+        : kind == 9 ? #ffffffb3
         : kind == 4 ? ink
         : kind == 5 ? (light ? #584b83 : #cfc2ee) : (light ? #575962 : #a2a1a1);
     out property <color> accent: siyah ? fixed-accent : kind == 1 ? #f2b63c
@@ -592,19 +592,19 @@ export global LayoutSlots {
         return Theme.kind > 0 && Theme.kind < supported.length && supported[Theme.kind] ? Theme.kind : 0;
     }
 
-    out property <int> zemin: pick([true, false, true, true, false, false, false, true]);
-    out property <int> gezinme: pick([true, true, true, true, false, false, false, true]);
-    out property <int> kitaplik-sutunu: pick([true, true, true, true, false, false, false, true]);
-    out property <int> oynatici: pick([true, true, true, true, false, false, false, true]);
-    out property <int> ana-govde: pick([true, true, true, true, false, false, false, true]);
-    out property <int> calan-govde: pick([true, true, true, true, false, false, false, true]);
-    out property <int> liste-basligi: pick([true, true, true, true, false, false, false, true]);
+    out property <int> zemin: pick([true, false, true, true, false, false, false, true, false, true]);
+    out property <int> gezinme: pick([true, true, true, true, false, false, false, true, false, true]);
+    out property <int> kitaplik-sutunu: pick([true, true, true, true, false, false, false, true, false, true]);
+    out property <int> oynatici: pick([true, true, true, true, false, false, false, true, false, true]);
+    out property <int> ana-govde: pick([true, true, true, true, false, false, false, true, false, false]);
+    out property <int> calan-govde: pick([true, true, true, true, false, false, false, true, false, false]);
+    out property <int> liste-basligi: pick([true, true, true, true, false, false, false, true, false, false]);
     out property <int> satir: pick([true]);
-    out property <int> tel-gezinme: pick([true, true, false, true, false, false, false, true]);
-    out property <int> tel-mini: pick([true, true, false, true, false, false, false, true]);
-    out property <int> tel-ana: pick([true, true, true, true, false, false, false, true]);
-    out property <int> tel-calan: pick([true, true, true, true, false, false, false, true]);
-    out property <int> tel-liste-basligi: pick([true, true, true, true, false, false, false, true]);
+    out property <int> tel-gezinme: pick([true, true, false, true, false, false, false, true, false, false]);
+    out property <int> tel-mini: pick([true, true, false, true, false, false, false, true, false, false]);
+    out property <int> tel-ana: pick([true, true, true, true, false, false, false, true, false, false]);
+    out property <int> tel-calan: pick([true, true, true, true, false, false, false, true, false, false]);
+    out property <int> tel-liste-basligi: pick([true, true, true, true, false, false, false, true, false, false]);
     out property <int> bos-durum: pick([true]);
     out property <int> altin-gorsel: pick([true]);
 }

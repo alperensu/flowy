@@ -397,6 +397,8 @@ export global Pages {
     callback row-menu(string, int, string, length, length);
     // Çalan şarkının "..." menüsü (oynatıcı çubuğu): ayrıntılar, başka kayıt, listeye ekle…
     callback now-menu(length, length);
+    // Çalan şarkıyı beğenmeme: bir daha önerilmez ("Bunu önerme" ile aynı).
+    callback now-reject();
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
     callback play-card(CardItem);

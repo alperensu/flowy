@@ -6104,6 +6104,17 @@ impl PagesCtl {
     // --- Şarkı ayrıntıları ve başka kayıt seçimi ---
 
     /// Çalan şarkının "..." menüsü (oynatıcı çubuğu): şarkı satırı menüsüyle aynı girişler.
+    /// Çalan şarkı menüsündeki "Bunu önerme" ile aynı iş, düğmeden.
+    fn now_reject(&mut self) {
+        let Some(track) = self.now_track.clone() else {
+            return;
+        };
+        if self.automatic.private {
+            self.snooze_automatic(track.clone(), false);
+        }
+        self.try_send(AppCommand::RejectRecommendation(track));
+    }
+
     pub(crate) fn now_menu(&mut self, x: f32, y: f32) {
         let Some(track) = self.now_track.clone() else {
             return;
@@ -8246,6 +8257,7 @@ fn wire(ui: &AppWindow) {
         });
     crate::plakci::wire(ui);
     crate::sinema::wire(ui);
+    crate::flowtube::wire(ui);
     ui.global::<crate::Sinema>()
         .on_pick_background(|| with_pages(|p| p.pick_sinema_background()));
     ui.global::<crate::Sinema>()
@@ -8326,6 +8338,7 @@ fn wire(ui: &AppWindow) {
     picker.on_decide(|i| with_pages(|p| p.picker_decide(i)));
     picker.on_new_list(|| with_pages(|p| p.picker_new()));
     pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
+    pg.on_now_reject(|| with_pages(|p| p.now_reject()));
     pg.on_multi_select(|list, i, key, control, shift| {
         with_pages(|p| {
             if let Ok(i) = usize::try_from(p.keyed_row(&list, i, &key)) {
