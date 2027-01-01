@@ -10,6 +10,36 @@ const MAX_SEARCHES: i64 = 20;
 /// Aramadan açılan sanatçı, albüm ve listeler (kapağıyla son aramalarda durur).
 const OPENED_KEY: &str = "search.opened";
 const MAX_OPENED: usize = 8;
+/// Bundan büyük kayıtlı değer okunmaz (bozuk ya da şişmiş veritabanı belleği doldurmasın).
+const MAX_OPENED_BYTES: i64 = 64 * 1024;
+
+/// Türü bilinen, alanları makul boyda kayıt.
+fn opened_fits(o: &OpenedSearch) -> bool {
+    matches!(o.kind.as_str(), "artist" | "album" | "playlist")
+        && o.id.len() <= 256
+        && o.title.len() <= 1024
+        && o.subtitle.len() <= 1024
+        && o.art_url.len() <= 4096
+}
+
+/// Bozuk ya da aşırı büyük değer boş sayılır; okuma hatası hata olarak döner (yazan taraf
+/// geçmişi ezmesin).
+fn read_opened(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<OpenedSearch>> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings
+             WHERE key = ?1 AND length(CAST(value AS BLOB)) <= ?2",
+            params![OPENED_KEY, MAX_OPENED_BYTES],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let mut all: Vec<OpenedSearch> = json
+        .and_then(|j| serde_json::from_str(&j).ok())
+        .unwrap_or_default();
+    all.retain(opened_fits);
+    all.truncate(MAX_OPENED);
+    Ok(all)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OpenedSearch {
@@ -261,36 +291,58 @@ impl Store {
 
     pub fn recent_searches(&self) -> anyhow::Result<Vec<String>> {
         let conn = self.conn();
-        let mut stmt = conn.prepare("SELECT q FROM searches ORDER BY seq DESC")?;
-        let rows = stmt.query_map([], |r| r.get(0))?;
+        let mut stmt = conn.prepare("SELECT q FROM searches ORDER BY seq DESC LIMIT ?1")?;
+        let rows = stmt.query_map([MAX_SEARCHES], |r| r.get(0))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
     pub fn remove_search(&self, q: &str) -> anyhow::Result<()> {
-        let conn = self.conn();
-        conn.execute("DELETE FROM searches WHERE q = ?1", params![q])?;
-        conn.execute(
-            "DELETE FROM search_choices WHERE q = ?1",
-            params![crate::search_library::choice_query(q)],
-        )?;
-        Ok(())
+        self.forget(|tx| {
+            tx.execute("DELETE FROM searches WHERE q = ?1", params![q])?;
+            tx.execute(
+                "DELETE FROM search_choices WHERE q = ?1",
+                params![crate::search_library::choice_query(q)],
+            )?;
+            Ok(())
+        })
     }
 
     pub fn clear_searches(&self) -> anyhow::Result<()> {
-        self.conn().execute_batch(&format!(
-            "DELETE FROM searches; DELETE FROM search_choices;
-             DELETE FROM settings WHERE key = '{OPENED_KEY}';"
-        ))?;
+        self.forget(|tx| {
+            tx.execute("DELETE FROM searches", [])?;
+            tx.execute("DELETE FROM search_choices", [])?;
+            tx.execute("DELETE FROM settings WHERE key = ?1", [OPENED_KEY])?;
+            Ok(())
+        })
+    }
+
+    /// Kullanıcının sildiği arama verisi: tek işlemde silinir, eşitleme öncesi alınan yerel
+    /// kopyada da kalmaz.
+    fn forget(
+        &self,
+        delete: impl FnOnce(&Transaction<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        {
+            let mut conn = self.conn();
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            delete(&tx)?;
+            crate::sync::mark_backup_stale_in(&tx)?;
+            tx.commit()?;
+        }
+        self.sync_drop_backup();
         Ok(())
     }
 
     /// En yeni başta.
     pub fn opened_searches(&self) -> Vec<OpenedSearch> {
-        self.get(OPENED_KEY).unwrap_or_default()
+        read_opened(&self.conn()).unwrap_or_default()
     }
 
     pub fn add_opened_search(&self, item: OpenedSearch) -> anyhow::Result<()> {
-        let mut all = self.opened_searches();
+        if !opened_fits(&item) {
+            return Ok(());
+        }
+        let mut all = read_opened(&self.conn())?;
         all.retain(|o| (&o.kind, &o.id) != (&item.kind, &item.id));
         all.insert(0, item);
         all.truncate(MAX_OPENED);
@@ -298,8 +350,14 @@ impl Store {
     }
 
     pub fn remove_opened_search(&self, kind: &str, id: &str) -> anyhow::Result<()> {
-        let mut all = self.opened_searches();
-        all.retain(|o| o.kind != kind || o.id != id);
-        self.set(OPENED_KEY, &all)
+        self.forget(|tx| {
+            let mut all = read_opened(tx)?;
+            all.retain(|o| o.kind != kind || o.id != id);
+            tx.execute(
+                "UPDATE settings SET value = ?2 WHERE key = ?1",
+                params![OPENED_KEY, serde_json::to_string(&all)?],
+            )?;
+            Ok(())
+        })
     }
 }

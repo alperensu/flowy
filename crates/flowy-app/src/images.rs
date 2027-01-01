@@ -442,8 +442,17 @@ fn fetch_art(
     if let Some(local) = local_cover(url, px) {
         return local.map(|img| (img, false));
     }
+    let get = |url: &str, px: u32| {
+        if online {
+            cache.get_or_fetch(url, px)
+        } else {
+            cache
+                .get_cached(url, px)?
+                .ok_or_else(|| anyhow::anyhow!("çevrimdışı: görsel önbellekte yok"))
+        }
+    };
     let Some((tile_px, urls)) = parse_mosaic(url) else {
-        return cache.get_or_fetch(url, px).map(|img| (img, false));
+        return get(url, px).map(|img| (img, false));
     };
     if let [source] = urls.as_slice()
         && tile_px == PHOTO_TILE_PX
@@ -457,7 +466,7 @@ fn fetch_art(
     let mut tiles = Vec::with_capacity(urls.len());
     let mut last_err = None;
     for u in urls.iter().copied() {
-        match cache.get_or_fetch(u, tile_px) {
+        match get(u, tile_px) {
             Ok(img) => tiles.push(img),
             Err(e) => last_err = Some(e),
         }
@@ -1330,6 +1339,35 @@ mod tests {
         let (picture, fallback) = fetch_art(&cache, &key, SIDE_REQUEST_PX, true).unwrap();
         assert!(!fallback);
         assert_eq!(*picture, compose_mosaic(&[&large], SIDE_REQUEST_PX));
+    }
+
+    #[test]
+    fn known_offline_covers_come_only_from_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ImageCache::new(dir.path().to_path_buf(), MEM_LIMIT)
+            .with_allowed_hosts(vec!["127.0.0.1".into()])
+            .allow_insecure_http(true);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = format!("http://{}/kapak", listener.local_addr().unwrap());
+        assert!(fetch_art(&cache, &url, 160, false).is_err());
+        assert!(
+            fetch_art(
+                &cache,
+                &mosaic_key(160, std::slice::from_ref(&url)),
+                160,
+                false
+            )
+            .is_err()
+        );
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        cache
+            .put(&url, 160, &gray(160, 160, |_, _| 90), false)
+            .unwrap();
+        assert!(fetch_art(&cache, &url, 160, false).is_ok());
     }
 
     #[test]

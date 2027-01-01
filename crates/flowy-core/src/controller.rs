@@ -183,9 +183,39 @@ pub struct ControllerHandle {
     playback_gen: Arc<AtomicU64>,
     private_epoch: Arc<AtomicU64>,
     offline_since: watch::Receiver<Option<Instant>>,
+    play_requests: Arc<AtomicU64>,
+}
+
+/// Commands by which somebody chooses or steers what plays now (queue additions are not).
+fn steers_playback(cmd: &AppCommand) -> bool {
+    match cmd {
+        AppCommand::Guarded { cmd, .. } => steers_playback(cmd),
+        AppCommand::PlayContext { .. }
+        | AppCommand::PlayTrack(_)
+        | AppCommand::PlayTrackAt { .. }
+        | AppCommand::PlaySharedContext { .. }
+        | AppCommand::PlayHandoff { .. }
+        | AppCommand::StartRadio(_)
+        | AppCommand::Next
+        | AppCommand::Prev
+        | AppCommand::TogglePlay
+        | AppCommand::Play
+        | AppCommand::Pause => true,
+        _ => false,
+    }
 }
 
 impl ControllerHandle {
+    /// A play choice whose tracks still have to be fetched: takes a ticket now; the result may
+    /// be played only while [`Self::play_requests`] still returns it.
+    pub fn begin_play_request(&self) -> u64 {
+        self.play_requests.fetch_add(1, AtomicOrdering::SeqCst) + 1
+    }
+
+    pub fn play_requests(&self) -> u64 {
+        self.play_requests.load(AtomicOrdering::SeqCst)
+    }
+
     /// Whether playback recently detected that the network is unavailable.
     pub fn known_offline(&self) -> bool {
         self.offline_since
@@ -213,6 +243,9 @@ impl ControllerHandle {
     }
 
     pub fn try_send(&self, cmd: AppCommand) -> bool {
+        if steers_playback(&cmd) {
+            self.play_requests.fetch_add(1, AtomicOrdering::SeqCst);
+        }
         self.tx.send(cmd).is_ok()
     }
 }
@@ -947,6 +980,7 @@ impl Controller {
                 playback_gen,
                 private_epoch,
                 offline_since: offline_status,
+                play_requests: Arc::default(),
             },
             ev_rx,
         )
@@ -6257,6 +6291,21 @@ fn known_offline_from(offline_since: &watch::Receiver<Option<Instant>>) -> bool 
     offline_since
         .borrow()
         .is_some_and(|at| at.elapsed() < OFFLINE_RECHECK)
+}
+
+#[cfg(test)]
+mod play_request_tests {
+    use super::{AppCommand, steers_playback};
+
+    #[test]
+    fn a_new_choice_outdates_a_pending_one_but_queue_additions_do_not() {
+        assert!(steers_playback(&AppCommand::Next));
+        assert!(steers_playback(&AppCommand::Pause));
+        assert!(!steers_playback(&AppCommand::AddLastMany(Vec::new())));
+        assert!(!steers_playback(&AppCommand::AddNextMany(Vec::new())));
+        assert!(!steers_playback(&AppCommand::SetShuffle(true)));
+        assert!(!steers_playback(&AppCommand::SetVolume(0.5)));
+    }
 }
 
 #[cfg(test)]

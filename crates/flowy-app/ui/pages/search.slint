@@ -417,7 +417,10 @@ export component SearchPage inherits Rectangle {
                     property <int> n: SearchState.opened.length;
                     if i < self.n: SuggestionRow {
                         property <CardItem> o: SearchState.opened[i];
-                        init => { if self.o.art-url != "" { Pages.want-art(self.o.art-url, Phone.enabled ? 512 : 160); } }
+                        property <string> url: self.o.art-url;
+                        function want() { if self.url != "" { Pages.want-art(self.url, Phone.enabled ? 512 : 160); } }
+                        init => { self.want(); }
+                        changed url => { self.want(); }
                         has-cover: true;
                         art: self.o.art;
                         round: self.o.round;

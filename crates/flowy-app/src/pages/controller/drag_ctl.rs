@@ -60,6 +60,8 @@ pub(super) enum Add {
     Play {
         shuffle: bool,
         source: QueueSource,
+        /// `begin_play` sırası: şarkılar gelene kadar başka bir şey seçildiyse çalınmaz.
+        ticket: u64,
     },
     /// Bağlam menüsü: koleksiyonu indir / indirmeyi kaldır / sürdür.
     Download(DlTarget),
@@ -756,7 +758,11 @@ impl PagesCtl {
         }
         let n = tracks.len();
         match add {
-            Add::Play { shuffle, source } => {
+            Add::Play {
+                shuffle,
+                source,
+                ticket,
+            } => {
                 // "Bu sanatçıyı çalma": engelli sanatçıların şarkıları başlangıçta da yer almaz.
                 self.store(move |st| {
                     let hidden = crate::pages::sidebar_artists::hidden_set(st);
@@ -768,7 +774,11 @@ impl PagesCtl {
                             .filter(|t| !flowy_core::artist_hidden(t, &hidden))
                             .collect()
                     };
-                    post_pages(move |p| p.play_collection(tracks, shuffle, source));
+                    post_pages(move |p| {
+                        if p.still_wanted(ticket) {
+                            p.play_collection(tracks, shuffle, source);
+                        }
+                    });
                 });
             }
             Add::Download(target) => {
@@ -943,6 +953,16 @@ impl PagesCtl {
                 }
             }
         });
+    }
+
+    pub(super) fn begin_play(&self) -> u64 {
+        self.handle.as_ref().map_or(0, |h| h.begin_play_request())
+    }
+
+    fn still_wanted(&self, ticket: u64) -> bool {
+        self.handle
+            .as_ref()
+            .is_none_or(|h| h.play_requests() == ticket)
     }
 
     /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.

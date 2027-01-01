@@ -1104,6 +1104,18 @@ fn open_waiting_setup(ui: &AppWindow) {
 }
 
 /// Aramadan açılan öğenin kartı; kapağı satır görününce istenir.
+/// Aynı adresli kartın yüklenmiş görseli yeni modele taşınır.
+fn keep_art(new: &mut [CardItem], old: &slint::ModelRc<CardItem>) {
+    for card in new {
+        if let Some(o) = old
+            .iter()
+            .find(|o| o.art_url == card.art_url && o.art.size().width > 0)
+        {
+            card.art = o.art;
+        }
+    }
+}
+
 fn opened_card(o: flowy_store::OpenedSearch) -> CardItem {
     CardItem {
         round: o.kind == "artist",
@@ -3222,8 +3234,10 @@ impl PagesCtl {
             let opened = st.opened_searches();
             post_pages(move |p| {
                 if let Some(ui) = p.ui() {
-                    ui.global::<SearchState>()
-                        .set_opened(vec_model(opened.into_iter().map(opened_card).collect()));
+                    let search = ui.global::<SearchState>();
+                    let mut cards: Vec<CardItem> = opened.into_iter().map(opened_card).collect();
+                    keep_art(&mut cards, &search.get_opened());
+                    search.set_opened(vec_model(cards));
                     ui.global::<SearchState>().set_recent(vec_model(
                         recent
                             .into_iter()

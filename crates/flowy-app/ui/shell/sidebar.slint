@@ -462,7 +462,9 @@ component SideFolderRow inherits Rectangle {
     }
     Timer {
         interval: 600ms;
-        running: !root.open && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        // Yalnız görünen bantta: başlığın altına kaymış satır kendiliğinden açılmaz.
+        running: !root.open && Drag.y >= root.clip-top && Drag.y < root.clip-bottom
+            && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
         triggered => { root.toggle(false); }
     }
     if Drag.active: DropZone {
@@ -487,8 +489,14 @@ export component Sidebar inherits GlassPanel {
     // değişince Rust yeniler, buradakiler yalnız görünümün girdileri. Boş raf yeniden istenir:
     // tema değişimi rafı siler.
     property <string> veri: AppState.library.length + "|" + AppState.sidebar-query + "|" + Plakci.acik-klasor + "|" + (Plakci.raf.length == 0 ? "bos" : "dolu");
-    // Klavyeyle açılan/kapatılan klasör (0 = yok).
+    // Klavyeyle açılan/kapatılan klasör (0 = yok). Yalnız o işlemin yeniden kurduğu satırlar
+    // odağı alır; sonraki kitaplık yenilemeleri odağı taşımaz.
     property <int> focus-folder;
+    Timer {
+        interval: 300ms;
+        running: root.focus-folder != 0;
+        triggered => { root.focus-folder = 0; }
+    }
     property <string> query: AppState.sidebar-query;
     changed query => { root.focus-folder = 0; }
     init => { Plakci.kur(1px, 1); }
@@ -732,7 +740,8 @@ export component Sidebar inherits GlassPanel {
             }
         }
         }
-        if !root.compact && AppState.library.length <= 1: Text {
+        // Boş klasör de bir satırdır: rafta kitaplıktan fazla satır varsa "liste yok" denmez.
+        if !root.compact && AppState.library.length <= 1 && Plakci.raf.length <= AppState.library.length: Text {
             text: @tr("Henüz çalma listen yok");
             font-family: Theme.font-text;
             font-size: Theme.fs-12;

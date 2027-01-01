@@ -376,9 +376,14 @@ component SonArama inherits Rectangle {
     in property <int> count;
     property <int> tik: Pages.focus-tick;
     changed tik => { root.odak-al(); }
+    property <string> url: root.kapakli ? root.o.art-url : "";
+    changed url => { root.want(); }
+    function want() {
+        if root.url != "" { Pages.want-art(root.url, Phone.active ? 512 : 160); }
+    }
     init => {
         root.odak-al();
-        if root.kapakli && root.o.art-url != "" { Pages.want-art(root.o.art-url, Phone.active ? 512 : 160); }
+        root.want();
     }
     function odak-al() {
         if Pages.wants-focus("recent", root.index) {

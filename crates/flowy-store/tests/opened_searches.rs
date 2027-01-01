@@ -29,3 +29,19 @@ fn opened_items_are_newest_first_bounded_and_cleared_with_the_searches() {
     s.clear_searches().unwrap();
     assert!(ids(&s).is_empty());
 }
+
+#[test]
+fn a_bloated_or_foreign_stored_value_is_not_loaded() {
+    let s = Store::open_in_memory().unwrap();
+    s.set("search.opened", &vec![item("a"); 200]).unwrap();
+    assert_eq!(s.opened_searches().len(), 8);
+    let mut odd = item("b");
+    odd.art_url = "x".repeat(10_000);
+    let mut other = item("c");
+    other.kind = "track".into();
+    s.set("search.opened", &vec![odd, other, item("d")])
+        .unwrap();
+    assert_eq!(s.opened_searches(), vec![item("d")]);
+    s.set("search.opened", &"x".repeat(100_000)).unwrap();
+    assert!(s.opened_searches().is_empty());
+}

@@ -955,11 +955,13 @@ impl PagesCtl {
             }
         } else if card.kind == "playlist" {
             let source = QueueSource::Playlist(card.id.to_string());
+            let ticket = self.begin_play();
             self.resolve_card(
                 card,
                 Add::Play {
                     shuffle: false,
                     source,
+                    ticket,
                 },
             );
         } else {
@@ -1032,7 +1034,15 @@ impl PagesCtl {
                         art_url: card.art_url.to_string(),
                     };
                     self.record_played(&source, Some(&meta));
-                    self.resolve_card(card, Add::Play { shuffle, source });
+                    let ticket = self.begin_play();
+                    self.resolve_card(
+                        card,
+                        Add::Play {
+                            shuffle,
+                            source,
+                            ticket,
+                        },
+                    );
                 }
             }
             CARD_OPEN => {

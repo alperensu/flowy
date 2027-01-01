@@ -758,7 +758,7 @@ export component FullscreenLyrics inherits Rectangle {
                             Image {
                                 width: 100%;
                                 height: 100%;
-                                source: NowState.has-art ? NowState.art : AppState.cover;
+                                source: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : @image-url("");
                                 image-fit: ImageFit.cover;
                             }
                         }
