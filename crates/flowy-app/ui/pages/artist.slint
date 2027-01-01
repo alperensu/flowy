@@ -467,7 +467,8 @@ export component ArtistPage inherits Rectangle {
             border-top-right-radius: root.phone ? 0px : Theme.r-panel;
             clip: true;
             // Hafif modda geçiş yerine düz, soluk zemin.
-            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            // Flowtube: kapak ışığı pencerenin zeminindedir, üst çubukla kesintisiz sürer.
+            background: Theme.kind == 9 && !DiscoState.hero ? transparent : Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
             // Kesirli yükseklikte kenar satırı yarı saydam çizilir. Görsel, karartmanın tam
             // opak bittiği yerden önce biter ki altta ince çizgi kalmasın.
             if DiscoState.hero: Image {

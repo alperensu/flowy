@@ -8,9 +8,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use flowy_app::{
-    AppState, AudioState, CardItem, DetailState, Drag, Flowtube, HomeState, LayoutSlots, MenuState,
-    NowPlayingView, NowState, OptionSheet, Page, Pages, Phone, SearchState, Settings,
-    SettingsState, Shelf, Theme,
+    AppState, ArtistLink, AudioState, CardItem, DetailState, Drag, Flowtube, HomeState,
+    LayoutSlots, MenuState, NowPlayingView, NowState, OptionSheet, Page, Pages, Phone, SearchState,
+    Settings, SettingsState, Shelf, Theme,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use sahne::*;
@@ -102,6 +102,10 @@ fn uzun(s: &Sahne) {
     uzun.title =
         "Sabah Işığında Uzun Bir Yol ve Sonra Deniz Kenarına Doğru Yürüdüğümüz O Gün".into();
     uzun.artist = "Büyük Ev Ablukada ve Uzun Adlı Bir Topluluk".into();
+    uzun.artists = model(vec![ArtistLink {
+        name: uzun.artist.clone(),
+        id: "ornek-sanatci".into(),
+    }]);
     uzun.track_key = "uzun".into();
     app.set_now(uzun);
 }

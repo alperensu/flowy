@@ -1,4 +1,4 @@
-import { Theme, Phone } from "../theme.slint";
+import { Theme, Phone, Settings } from "../theme.slint";
 import { AppState, AudioState, Page, Pages, SettingsState, OptionSheet, NowState } from "../state.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { BottomSheet } from "../components/sheet.slint";
@@ -730,7 +730,7 @@ export component TunePanel inherits Rectangle {
             changed y => { self.snapshot(); }
             changed width => { self.snapshot(); }
             changed height => { self.snapshot(); }
-            width: min(Theme.kind == 0 ? 344px : Theme.kind == 7 ? 300px : Theme.kind == 9 ? 280px : 360px, root.width - 2 * Theme.sp-16);
+            width: min(Theme.kind == 0 ? 344px : Theme.kind == 7 ? 300px : Theme.kind == 9 ? 280px * max(1, Settings.text-scale) : 360px, root.width - 2 * Theme.sp-16);
             // Kısa pencerede içerik panelin içinde kayar. Flowfy'de kutu üst çubuğa (pencere düğmeleri) binmez.
             height: min(desktop-content.preferred-height, max(160px, root.bottom-y - (Theme.kind == 7 ? 68px : Theme.kind == 9 ? 77px : 2 * Theme.sp-8)));
             x: root.width - self.width - (Theme.kind == 7 && root.width >= 760px ? 120px : Theme.kind == 9 ? 52px : Theme.sp-16) + self.offset-x;

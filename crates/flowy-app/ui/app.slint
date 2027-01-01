@@ -941,7 +941,7 @@ export component AppWindow inherits Window {
             kapak: AppState.has-cover ? AppState.cover : @image-url("");
             liste-kapak: DetailState.art;
             ana: router.page == Page.home || router.page == Page.library;
-            liste: router.page == Page.playlist || router.page == Page.album || router.page == Page.artist;
+            liste: router.page == Page.playlist || router.page == Page.album || (router.page == Page.artist && !DiscoState.hero);
         }
         if LayoutSlots.zemin == 0: Background {
             x: 0;
