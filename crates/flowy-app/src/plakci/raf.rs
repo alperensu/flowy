@@ -130,6 +130,11 @@ fn kimlik_rengi(id: &str) -> [u8; 3] {
 }
 
 /// Alçak penceredeki kısa sırt: ad yatay yazılır, genişlik ada yeter.
+/// `Plakci.sirala` değerleri; üçüncüsü (`EN_COK`, 2) varsayılandır.
+const SON_CALINANLAR: i32 = 0;
+const ALFABETIK: i32 = 1;
+const EN_COK: i32 = 2;
+
 const KISA_SIRT: f32 = 100.0;
 const KISA_GENIS: f32 = 104.0;
 
@@ -209,9 +214,23 @@ fn yerler(
     let mut sira: Vec<usize> = (0..satirlar.len())
         .filter(|&i| suzgecten_gecer(&satirlar[i], g.suzgec) && eslesir(&satirlar[i]))
         .collect();
-    if g.sirala == 1 {
-        let bas = sira.iter().take_while(|&&i| i < sabit).count();
-        sira[bas..].sort_by_cached_key(|&i| crate::pages::controller::fold(&satirlar[i].title));
+    // Sabitlenenler kendi sırasıyla üstte kalır; altındakiler seçilen sıraya girer.
+    let bas = sira.iter().take_while(|&&i| i < sabit).count();
+    match g.sirala {
+        SON_CALINANLAR => {
+            sira[bas..].sort_by_key(|&i| std::cmp::Reverse(satirlar[i].recent));
+        }
+        ALFABETIK => {
+            sira[bas..].sort_by_cached_key(|&i| crate::pages::controller::fold(&satirlar[i].title));
+        }
+        // Süzgeç açıkken aynı kural o türün içinde işler.
+        _ => {
+            let kalan = sira.split_off(bas);
+            sira.extend(crate::pages::library::most_played(kalan, |&i| {
+                let it = &satirlar[i];
+                (u32::try_from(it.plays).unwrap_or(0), i64::from(it.seen))
+            }));
+        }
     }
     let grupla = !aramada && matches!(g.suzgec, 0 | 1);
     let klasor = |i: usize| {
@@ -320,7 +339,7 @@ pub fn wire(ui: &AppWindow) {
         }
         let girdi = Girdi {
             suzgec: if raf_temasi { p.get_suzgec() } else { 0 },
-            sirala: if raf_temasi { p.get_sirala() } else { 0 },
+            sirala: if raf_temasi { p.get_sirala() } else { EN_COK },
             acik_klasor: p.get_acik_klasor(),
             boy,
             olcek,
@@ -463,7 +482,7 @@ fn kur(ui: &AppWindow, g: Girdi) {
             || crate::pages::controller::fold(&it.title).contains(&igne)
             || crate::pages::controller::fold(&it.subtitle).contains(&igne)
     };
-    let siralanir = !aramada && g.suzgec == 0 && g.sirala == 0;
+    let siralanir = !aramada && g.suzgec == 0 && g.sirala != ALFABETIK;
     let mut sol = 0.0;
     let mut out: Vec<Sirt> = Vec::new();
     let yerler = HAL.with_borrow(|h| yerler(&satirlar, &h.klasorler, sabit, g, &eslesir, aramada));
@@ -754,6 +773,53 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn most_played_ranks_the_unpinned_rows_and_a_folder_follows_its_first_list() {
+        let dinlenen = |kind: &str, ad: &str, klasor: i32, plays: i32, seen: i32| SidebarItem {
+            plays,
+            seen,
+            recent: seen,
+            ..satir(kind, ad, klasor, false)
+        };
+        let rows = [
+            satir("liked", "Beğenilenler", 0, true),
+            satir("playlist", "Sabit", 0, true),
+            dinlenen("playlist", "Hiç", 0, 0, 0),
+            dinlenen("playlist", "Yeni", 0, 0, 9),
+            dinlenen("artist", "Duman", 0, 3, 1),
+            dinlenen("playlist", "Kıyı", 7, 8, 2),
+            dinlenen("album", "Işık", 0, 5, 3),
+        ];
+        assert_eq!(
+            adlar(&rows, Girdi { sirala: 2, ..G }),
+            [
+                "Beğenilenler",
+                "Sabit",
+                "[Yolculuk 1]",
+                "Işık",
+                "Duman",
+                "Yeni",
+                "Hiç"
+            ]
+        );
+        assert_eq!(
+            adlar(&rows, G)[2..],
+            ["Yeni", "Işık", "[Yolculuk 1]", "Duman", "Hiç"]
+        );
+        // Süzgeçte aynı kural o türün içinde işler.
+        assert_eq!(
+            adlar(
+                &rows,
+                Girdi {
+                    suzgec: 2,
+                    sirala: 2,
+                    ..G
+                }
+            ),
+            ["Duman"]
+        );
     }
 
     #[test]

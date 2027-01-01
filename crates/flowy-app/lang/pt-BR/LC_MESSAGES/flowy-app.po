@@ -345,7 +345,7 @@ msgstr "Ir para o álbum"
 msgid "Albümler"
 msgstr "Álbuns"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/hifi/etiket.slint crates/flowy-app/ui/themes/plakci/raf.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint
 msgid "Alfabetik"
 msgstr "Alfabética"
 
@@ -2776,6 +2776,10 @@ msgstr "Artistas mais ouvidos"
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "En çok dinlenen şarkılar"
 msgstr "Músicas mais ouvidas"
+
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint
+msgid "En çok dinlenenler"
+msgstr "Mais ouvidas"
 
 #: crates/flowy-app/src/cards/story.rs
 msgid "En çok tekrar ettiğin gün, {date}"
@@ -6519,7 +6523,7 @@ msgstr "Atualização incompleta. Exibindo a última lista conhecida"
 msgid "Son çaldıkların"
 msgstr "Tocadas recentemente"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/themes/flowfy/kitaplik.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/hifi/etiket.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/src/auto_browse.rs crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint crates/flowy-app/src/auto_browse.rs crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
 msgstr "Tocadas recentemente"
 

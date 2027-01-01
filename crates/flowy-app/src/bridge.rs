@@ -1677,6 +1677,12 @@ pub struct SidebarEntry {
     pub folder_name: String,
     /// Bu cihaza inmiş şarkısı var.
     pub downloaded: bool,
+    /// Buradan çalınıp dinlendi sayılan şarkılar ve son çalınma sırası (büyük olan yeni, 0: hiç);
+    /// ikisi de listeler son sıralandığı andaki hali.
+    pub plays: i32,
+    pub seen: i32,
+    /// Son çalınma sırası, şimdiki hali ("Son çalınanlar" için).
+    pub recent: i32,
 }
 
 impl From<SidebarEntry> for SidebarItem {
@@ -1696,7 +1702,45 @@ impl From<SidebarEntry> for SidebarItem {
             folder: e.folder,
             folder_name: e.folder_name.into(),
             downloaded: e.downloaded,
+            plays: e.plays,
+            seen: e.seen,
+            recent: e.recent,
         }
+    }
+}
+
+/// Satırlara dinlenme sayısını ve son çalınma sıralarını yazar: `stats` sıralamanın kullandığı
+/// hal, `played` şimdiki.
+fn rank_rows(
+    rows: &mut [SidebarEntry],
+    stats: &flowy_store::SourceStats,
+    played: &[flowy_store::PlayedSource],
+) {
+    let rank = |mut times: Vec<i64>| {
+        times.sort_unstable();
+        times.dedup();
+        move |at: i64| {
+            times
+                .binary_search(&at)
+                .map_or(0, |i| i32::try_from(i + 1).unwrap_or(i32::MAX))
+        }
+    };
+    let seen = rank(stats.values().map(|s| s.1).collect());
+    let recent = rank(played.iter().map(|p| p.played_at).collect());
+    for e in rows {
+        let key = match e.kind.as_str() {
+            "playlist" => ("local", e.menu_id.as_str()),
+            "rplaylist" => ("playlist", e.id.as_str()),
+            kind => (kind, e.id.as_str()),
+        };
+        if let Some(&(plays, at)) = stats.get(&(key.0.to_string(), key.1.to_string())) {
+            e.plays = i32::try_from(plays).unwrap_or(i32::MAX);
+            e.seen = seen(at);
+        }
+        e.recent = played
+            .iter()
+            .find(|p| (p.kind.as_str(), p.key.as_str()) == key)
+            .map_or(0, |p| recent(p.played_at));
     }
 }
 
@@ -1883,10 +1927,10 @@ pub fn load_sidebar_with_folders(
     for e in &mut pinned {
         e.section = 0;
     }
-    // Sabitlenenlerin altında tek karışık liste (Spotify "Yakın tarihli" gibi): sabitlenmemiş
-    // yerel listeler, takip edilen ve otomatik sanatçılar, çalınmış albüm ve uzak listeler.
-    // Sıra: bir öğeden en son oynatma başlatılma anı (yeni üstte); hiç oynatılmayanlar sonra,
-    // eski göreli sıralarıyla (sanatçılar, sonra listeler).
+    // Sabitlenenlerin altında tek karışık liste: sabitlenmemiş yerel listeler, takip edilen,
+    // otomatik ve çalınmış sanatçılar, çalınmış albüm ve uzak listeler. Sıra
+    // `pages::library::most_played`; hiç oynatılmayanlar eski göreli sıralarıyla
+    // (sanatçılar, sonra listeler) en sonda.
     let pinned_artists: std::collections::HashSet<String> = pinned
         .iter()
         .filter(|e| e.kind == "artist")
@@ -1901,10 +1945,11 @@ pub fn load_sidebar_with_folders(
         crate::warn(format!("çalınan kaynaklar okunamadı: {e:#}"));
         Vec::new()
     });
-    let played_at: std::collections::HashMap<(&str, &str), i64> = played
-        .iter()
-        .map(|p| ((p.kind.as_str(), p.key.as_str()), p.played_at))
-        .collect();
+    // Sayılar listeler son sıralandığı andaki haliyle: liste bakılırken yer değiştirmesin.
+    let stats = store.source_stats().unwrap_or_else(|e| {
+        crate::warn(format!("dinlenme sayıları okunamadı: {e:#}"));
+        Default::default()
+    });
     let (followed, auto) = crate::pages::sidebar_artists::sidebar_artists(store, &pinned_artists);
     let artist_row = |id: String, name: String, art: &str, auto: bool| SidebarEntry {
         kind: "artist".into(),
@@ -1917,7 +1962,7 @@ pub fn load_sidebar_with_folders(
         auto,
         ..Default::default()
     };
-    let mut mixed: Vec<(Option<i64>, SidebarEntry)> = Vec::new();
+    let mut mixed: Vec<SidebarEntry> = Vec::new();
     for e in followed
         .into_iter()
         .map(|f| artist_row(f.id, f.name, &f.art_url, false))
@@ -1926,48 +1971,77 @@ pub fn load_sidebar_with_folders(
                 .map(|a| artist_row(a.id, a.name, &a.art_url, true)),
         )
     {
-        let at = played_at.get(&("artist", e.id.as_str())).copied();
-        mixed.push((at, e));
+        mixed.push(e);
     }
-    for p in playlists.iter().filter(|p| !p.pinned) {
-        let at = played_at
-            .get(&("local", p.id.to_string().as_str()))
-            .copied();
-        mixed.push((at, item(p)));
-    }
+    mixed.extend(playlists.iter().filter(|p| !p.pinned).map(item));
     // Çalınmış albüm ve uzak çalma listeleri: ad ve kapak oynatırken kaydedilir, ağ gerekmez.
-    for p in played
+    // Profilinden çalınmış ama takip edilmeyen sanatçı da adıyla ve kapağıyla girer; "Kitaplıktan
+    // kaldır" ile gizlenen geri gelmez, ayar kapalıysa hiçbiri girmez.
+    let shown: std::collections::HashSet<String> = mixed
         .iter()
-        .filter(|p| {
-            !p.title.is_empty()
-                && ((p.kind == "album" && !pinned_albums.contains(&p.key)) || p.kind == "playlist")
+        .filter(|e| e.kind == "artist")
+        .map(|e| e.id.clone())
+        .collect();
+    let artists_on = crate::pages::sidebar_artists::auto_enabled(store);
+    let removed = crate::pages::sidebar_artists::prefs(store).removed;
+    let candidates: Vec<&flowy_store::PlayedSource> = played
+        .iter()
+        .filter(|p| !p.title.is_empty())
+        .filter(|p| match p.kind.as_str() {
+            "album" => !pinned_albums.contains(&p.key),
+            "playlist" => true,
+            "artist" => {
+                artists_on
+                    && !shown.contains(&p.key)
+                    && !pinned_artists.contains(&p.key)
+                    && !removed.contains(&p.key)
+                    && !crate::pages::sidebar_artists::is_hidden(&blocked, &p.key, &p.title)
+            }
+            _ => false,
         })
-        .take(PLAYED_REMOTE_MAX)
-    {
+        .collect();
+    // Sınır en yenileri tutar; en çok dinlenenler sınırın gerisinde kalsa da girer.
+    let mut top: Vec<((u32, i64), (&str, &str))> = candidates
+        .iter()
+        .filter_map(|p| {
+            let stat = *stats.get(&(p.kind.clone(), p.key.clone()))?;
+            (stat.0 > 0).then_some((stat, (p.kind.as_str(), p.key.as_str())))
+        })
+        .collect();
+    top.sort_by_key(|(stat, _)| std::cmp::Reverse(*stat));
+    top.truncate(crate::pages::library::TOP_PLAYED);
+    for (_, p) in candidates.iter().enumerate().filter(|(i, p)| {
+        *i < PLAYED_REMOTE_MAX
+            || top
+                .iter()
+                .any(|(_, k)| *k == (p.kind.as_str(), p.key.as_str()))
+    }) {
+        if p.kind == "artist" {
+            mixed.push(artist_row(p.key.clone(), p.title.clone(), &p.art_url, true));
+            continue;
+        }
         let album = p.kind == "album";
         let subtitle = match (album, p.subtitle.trim()) {
             (true, artist) if !artist.is_empty() => tf("Albüm • {artist}", &[("artist", &artist)]),
             (true, _) => t("Albüm").to_string(),
             (false, _) => t("Çalma listesi").to_string(),
         };
-        mixed.push((
-            Some(p.played_at),
-            SidebarEntry {
-                // "rplaylist": uzak çalma listesi (yerel liste "playlist").
-                kind: if album { "album" } else { "rplaylist" }.into(),
-                id: p.key.clone(),
-                title: p.title.clone(),
-                subtitle,
-                art_url: side_art(&p.art_url),
-                menu_id: p.key.clone(),
-                section: 1,
-                ..Default::default()
-            },
-        ));
+        mixed.push(SidebarEntry {
+            // "rplaylist": uzak çalma listesi (yerel liste "playlist").
+            kind: if album { "album" } else { "rplaylist" }.into(),
+            id: p.key.clone(),
+            title: p.title.clone(),
+            subtitle,
+            art_url: side_art(&p.art_url),
+            menu_id: p.key.clone(),
+            section: 1,
+            ..Default::default()
+        });
     }
-    // Kararlı sıralama: oynatılanlar (yeni üstte), sonra eski sırası korunan oynatılmamışlar.
-    mixed.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let mut lists: Vec<SidebarEntry> = mixed.into_iter().map(|(_, e)| e).collect();
+    rank_rows(&mut mixed, &stats, &played);
+    let mut lists = crate::pages::library::most_played(mixed, |e| {
+        (u32::try_from(e.plays).unwrap_or(0), i64::from(e.seen))
+    });
     if let Some(inmis) = SidebarDownloads::load(store) {
         for e in pinned.iter_mut().chain(&mut lists) {
             e.downloaded = inmis.contains(&e.kind, &e.id);

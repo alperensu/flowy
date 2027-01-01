@@ -627,7 +627,7 @@ fn source_rows(store: &Store) {
 fn a_counted_listen_goes_to_the_source_it_was_started_from_only() {
     let r = rig();
     source_rows(&r.store);
-    play_source(&r, QueueSource::Artist("ar".into()), &["a", "b"]);
+    play_source(&r, QueueSource::Artist("ar".into()), &["a", "b", "c"]);
     r.state(PlaybackState::Playing);
     r.advance(60_000);
     r.handle.send(AppCommand::Next);
@@ -640,6 +640,7 @@ fn a_counted_listen_goes_to_the_source_it_was_started_from_only() {
     r.state(PlaybackState::Playing);
     r.advance(6_000);
     r.handle.send(AppCommand::Next);
+    r.wait_now_playing("c");
     r.settle();
     assert_eq!(plays(&r.store, "artist"), 1);
 }

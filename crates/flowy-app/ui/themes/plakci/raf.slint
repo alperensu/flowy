@@ -345,9 +345,9 @@ export component Raf inherits Rectangle {
             siralama := PlakCip {
                 cerceve: false;
                 icon: @image-url("../../icons/arrow-down-up.svg");
-                text: baslik.dar ? "" : Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik");
-                accessible-label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
-                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+                text: baslik.dar ? "" : Plakci.sirala-adi(Plakci.sirala);
+                accessible-label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
+                clicked => { Plakci.sirala-sonraki(); }
             }
         }
         VerticalLayout {
@@ -601,10 +601,10 @@ export component YatikRaf inherits Rectangle {
             DuvarDugme {
                 size: 32px;
                 icon: @image-url("../../icons/arrow-down-up.svg");
-                active: Plakci.sirala == 1;
-                label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+                active: Plakci.sirala != 2;
+                label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
                 tip: self.label;
-                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+                clicked => { Plakci.sirala-sonraki(); }
             }
             DuvarDugme {
                 size: 32px;

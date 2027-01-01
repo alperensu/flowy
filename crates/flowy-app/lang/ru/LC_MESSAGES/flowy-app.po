@@ -349,7 +349,7 @@ msgstr "Перейти к альбому"
 msgid "Albümler"
 msgstr "Альбомы"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/hifi/etiket.slint crates/flowy-app/ui/themes/plakci/raf.slint
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint
 msgid "Alfabetik"
 msgstr "По алфавиту"
 
@@ -2788,6 +2788,10 @@ msgstr "Самые слушаемые исполнители"
 #: crates/flowy-app/ui/pages/statistics.slint
 msgid "En çok dinlenen şarkılar"
 msgstr "Самые слушаемые треки"
+
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint
+msgid "En çok dinlenenler"
+msgstr "Самые прослушиваемые"
 
 #: crates/flowy-app/src/cards/story.rs
 msgid "En çok tekrar ettiğin gün, {date}"
@@ -6538,7 +6542,7 @@ msgstr "Обновление не завершилось. Показан пос�
 msgid "Son çaldıkların"
 msgstr "Недавно прослушанные"
 
-#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/themes/flowfy/kitaplik.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/hifi/etiket.slint crates/flowy-app/ui/themes/plakci/raf.slint crates/flowy-app/src/auto_browse.rs crates/flowy-app/src/pages/home.rs
+#: crates/flowy-app/ui/pages/library.slint crates/flowy-app/ui/shell/queue_drawer.slint crates/flowy-app/ui/themes/flowfy/kitaplik_genis.slint crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/plakci/durum.slint crates/flowy-app/src/auto_browse.rs crates/flowy-app/src/pages/home.rs
 msgid "Son çalınanlar"
 msgstr "Недавно прослушанные"
 

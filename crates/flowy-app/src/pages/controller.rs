@@ -2214,7 +2214,10 @@ impl PagesCtl {
                 }
                 self.load_recent_searches();
             }
-            Page::Library => self.load_library(route.1.as_str()),
+            Page::Library => {
+                self.refresh_list_order(false);
+                self.load_library(route.1.as_str());
+            }
             Page::Album | Page::Artist | Page::Playlist => {
                 if !same || self.detail_waiting || ui.global::<DetailState>().get_status() == 2 {
                     // Bu yükleme karşılar; ağ yine yoksa `load_detail_net` yeniden işaretler.
@@ -3606,6 +3609,7 @@ impl PagesCtl {
         }
         let filter = LibraryFilter::from_index(l.get_filter());
         let sort = sort_from_index(l.get_sort());
+        let most_played = l.get_sort() == super::library::SORT_MOST_PLAYED;
         let desktop_sort = if ui.global::<crate::Phone>().get_active() {
             -1
         } else {
@@ -3649,6 +3653,11 @@ impl PagesCtl {
                 st.played_sources().unwrap_or_default()
             } else {
                 Vec::new()
+            };
+            let stats = if most_played {
+                st.source_stats().unwrap_or_default()
+            } else {
+                Default::default()
             };
             let folders = st.folders().unwrap_or_default();
             let pins = st.pinned().unwrap_or_default();
@@ -3734,9 +3743,17 @@ impl PagesCtl {
                     } else if desktop_sort == 3 {
                         cards.sort_by_key(|c| c.subtitle.to_lowercase());
                     }
-                    if desktop_sort != 4 && l.get_descending() {
-                        cards.reverse();
-                    }
+                }
+                if most_played {
+                    cards = super::library::most_played_cards(
+                        cards, &playlists, &folders, &pins, &stats,
+                    );
+                }
+                if !ui.global::<crate::Phone>().get_active()
+                    && desktop_sort != 4
+                    && l.get_descending()
+                {
+                    cards.reverse();
                 }
 
                 l.set_folder_name(super::ui_text(&folder_name.unwrap_or_default()));
@@ -3772,6 +3789,32 @@ impl PagesCtl {
                 PlaylistRoute::parse(&self.route.1),
                 Some(PlaylistRoute::Smart(_))
             )
+    }
+
+    /// Listelerin sırasını güncel dinlenme sayılarıyla yeniler. Sıra yalnız burada (kitaplığa
+    /// giriş; pencere ya da uygulama öne gelince) ve açılışta değişir, bakılırken kaymaz.
+    /// Sürüklerken dokunulmaz. `library`: açık kitaplık sayfası da yeniden okunur.
+    pub fn refresh_list_order(&mut self, library: bool) {
+        if self
+            .ui()
+            .is_none_or(|ui| ui.global::<crate::Drag>().get_active())
+        {
+            return;
+        }
+        self.store(move |st| match st.refresh_source_stats() {
+            Ok(true) => post_pages(move |p| {
+                if library && p.route.0 == Page::Library {
+                    let id = p.route.1.clone();
+                    p.load_library(&id);
+                }
+                p.store(|st| {
+                    let (pinned, lists, folders) = crate::bridge::load_sidebar_with_folders(st);
+                    post(move |sh| sh.set_sidebar(pinned, lists, folders));
+                });
+            }),
+            Ok(false) => {}
+            Err(e) => warn(format!("dinlenme sayıları okunamadı: {e:#}")),
+        });
     }
 
     pub(super) fn reload_library_and_sidebar(&mut self) {
@@ -5071,25 +5114,27 @@ impl PagesCtl {
     /// gizli oturumda da değil). Satırın yeri değişecekse (yeni ya da zaten en üstte değil)
     /// kenar çubuğu yenilenir.
     pub(super) fn record_played(&mut self, source: &QueueSource, meta: Option<&PinMeta>) {
-        let (kind, key) = match source {
-            QueueSource::Album(id) => ("album", id.clone()),
-            QueueSource::Artist(id) => ("artist", id.clone()),
-            QueueSource::Playlist(id) => match PlaylistRoute::parse(id) {
-                Some(PlaylistRoute::Local(n)) => ("local", n.to_string()),
-                Some(PlaylistRoute::Remote(id)) => ("playlist", id),
-                _ => return,
-            },
-            _ => return,
+        // Anahtarı çekirdek de aynı işlevden alır: dinlenme sayısı bu satıra yazılır.
+        if let QueueSource::Playlist(id) = source
+            && !matches!(
+                PlaylistRoute::parse(id),
+                Some(PlaylistRoute::Local(_) | PlaylistRoute::Remote(_))
+            )
+        {
+            return;
+        }
+        let Some((kind, key)) = source.played_key() else {
+            return;
         };
         let Some(ui) = self.ui() else { return };
-        if key.is_empty() || ui.global::<SettingsState>().get_private_session() {
+        if ui.global::<SettingsState>().get_private_session() {
             return;
         }
         let app = ui.global::<AppState>();
-        let rows: Vec<(String, String)> = app
+        let rows: Vec<(String, String, i32)> = app
             .get_library()
             .iter()
-            .map(|r| (r.kind.to_string(), r.menu_id.to_string()))
+            .map(|r| (r.kind.to_string(), r.menu_id.to_string(), r.recent))
             .collect();
         let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
         let refresh = played_changes_sidebar(&rows, pinned, kind, &key);
@@ -9895,19 +9940,28 @@ fn played_subtitle(kind: &str, subtitle: &str) -> String {
         .to_string()
 }
 
-/// Bu çalma kenar çubuğunu değiştirir mi? Satır sabitlenmişse (üstte ayrı blok) ya da karışık
-/// listenin zaten ilk satırıysa hayır. Başka yerdeyse evet; listede yoksa yalnız albüm ve uzak
-/// liste için evet (yeni satır olur; takip edilmeyen sanatçı ve silinmiş liste satır olmaz).
-fn played_changes_sidebar(rows: &[(String, String)], pinned: usize, kind: &str, key: &str) -> bool {
+/// Bu çalma kenar çubuğunu değiştirir mi? Satır sabitlenmişse (üstte ayrı blok) ya da zaten en
+/// son çalınansa hayır. Başka satırsa evet ("Son çalınanlar" sırası değişir); listede yoksa
+/// albüm, uzak liste ve sanatçı için evet (yeni satır olur; silinmiş liste satır olmaz).
+fn played_changes_sidebar(
+    rows: &[(String, String, i32)],
+    pinned: usize,
+    kind: &str,
+    key: &str,
+) -> bool {
     // Kenar çubuğu satır türü: yerel liste "playlist", uzak liste "rplaylist".
     let row_kind = match kind {
         "local" => "playlist",
         "playlist" => "rplaylist",
         other => other,
     };
-    match rows.iter().position(|(k, id)| k == row_kind && id == key) {
-        Some(i) => i > pinned,
-        None => matches!(kind, "album" | "playlist"),
+    let newest = rows.iter().map(|r| r.2).max().unwrap_or(0);
+    match rows
+        .iter()
+        .position(|(k, id, _)| k == row_kind && id == key)
+    {
+        Some(i) => i >= pinned && (rows[i].2 == 0 || rows[i].2 < newest),
+        None => matches!(kind, "album" | "playlist" | "artist"),
     }
 }
 
@@ -9968,10 +10022,10 @@ mod play_context_tests {
 mod played_source_tests {
     use super::*;
 
-    fn rows(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    fn rows(items: &[(&str, &str, i32)]) -> Vec<(String, String, i32)> {
         items
             .iter()
-            .map(|(k, id)| (k.to_string(), id.to_string()))
+            .map(|(k, id, at)| (k.to_string(), id.to_string(), *at))
             .collect()
     }
 
@@ -9987,25 +10041,26 @@ mod played_source_tests {
     }
 
     #[test]
-    fn sidebar_refreshes_only_when_the_row_would_move() {
-        // 0 Beğenilenler, 1 sabitlenmiş albüm | karışık: 2 liste, 3 sanatçı, 4 uzak liste.
+    fn sidebar_refreshes_when_the_played_order_changes() {
+        // 0 Beğenilenler, 1 sabitlenmiş albüm | karışık: 2 en çok dinlenen liste, 3 sanatçı,
+        // 4 en son çalınan uzak liste (üçüncü alan: son çalınma sırası).
         let model = rows(&[
-            ("liked", ""),
-            ("album", "pinned"),
-            ("playlist", "7"),
-            ("artist", "UC1"),
-            ("rplaylist", "PL1"),
+            ("liked", "", 0),
+            ("album", "pinned", 1),
+            ("playlist", "7", 3),
+            ("artist", "UC1", 2),
+            ("rplaylist", "PL1", 4),
         ]);
-        // Zaten ilk karışık satır ya da sabitlenmiş: yenileme yok.
-        assert!(!played_changes_sidebar(&model, 2, "local", "7"));
+        // Zaten en son çalınan ya da sabitlenmiş: yenileme yok.
+        assert!(!played_changes_sidebar(&model, 2, "playlist", "PL1"));
         assert!(!played_changes_sidebar(&model, 2, "album", "pinned"));
-        // Başka yerdeki satır öne geçer.
+        // Başka satır en son çalınan olur.
         assert!(played_changes_sidebar(&model, 2, "artist", "UC1"));
-        assert!(played_changes_sidebar(&model, 2, "playlist", "PL1"));
-        // Yeni albüm / uzak liste satır olur; takip edilmeyen sanatçı ve silinmiş liste olmaz.
+        assert!(played_changes_sidebar(&model, 2, "local", "7"));
+        // Yeni albüm, uzak liste ve sanatçı satır olur; silinmiş liste olmaz.
         assert!(played_changes_sidebar(&model, 2, "album", "yeni"));
         assert!(played_changes_sidebar(&model, 2, "playlist", "PL2"));
-        assert!(!played_changes_sidebar(&model, 2, "artist", "UC9"));
+        assert!(played_changes_sidebar(&model, 2, "artist", "UC9"));
         assert!(!played_changes_sidebar(&model, 2, "local", "99"));
     }
 }

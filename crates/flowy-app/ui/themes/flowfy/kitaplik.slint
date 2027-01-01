@@ -259,11 +259,11 @@ export component Kitaplik inherits Panel {
             x: parent.width - self.width - 8px;
             width: sirala-ic.preferred-width;
             height: 32px;
-            property <string> ad: Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik");
+            property <string> ad: Plakci.sirala-adi(Plakci.sirala);
             property <color> renk: sirala-ta.has-hover ? Theme.text : Theme.text-2;
             accessible-role: button;
             accessible-label: @tr("Sırala") + ": " + self.ad;
-            accessible-action-default => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+            accessible-action-default => { Plakci.sirala-sonraki(); }
             sirala-ic := HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
@@ -279,8 +279,8 @@ export component Kitaplik inherits Panel {
                     Image { width: 16px; height: 16px; source: @image-url("../../icons/list.svg"); colorize: sirala.renk; }
                 }
             }
-            sirala-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; } }
-            KeyFocus { radius: 4px; activate => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; } }
+            sirala-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Plakci.sirala-sonraki(); } }
+            KeyFocus { radius: 4px; activate => { Plakci.sirala-sonraki(); } }
         }
     }
 

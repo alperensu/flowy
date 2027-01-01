@@ -36,7 +36,11 @@ impl LibraryFilter {
     }
 }
 
-/// Sıralama: 0 Son, 1 Alfabetik, 2 Oluşturulma.
+/// Kitaplık sayfasının "En çok dinlenenler" sıralaması (`LibraryState.sort`, varsayılan).
+pub const SORT_MOST_PLAYED: i32 = 5;
+
+/// Sıralama: 0 Son, 1 Alfabetik, 2 Oluşturulma; "En çok dinlenenler" listeleri de son
+/// değişene göre okunur (hiç çalınmamışlar o sırayla kalır).
 pub fn sort_from_index(i: i32) -> LibrarySort {
     match i {
         1 => LibrarySort::Alphabetical,
@@ -740,6 +744,111 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
 }
 
+/// "En çok dinlenenler" sırasının baş tarafındaki öğe sayısı.
+pub const TOP_PLAYED: usize = 5;
+
+/// "En çok dinlenenler": önce en çok dinlenen [`TOP_PLAYED`] öğe (eşitlikte son çalınan önde),
+/// sonra kalanların hepsi en son çalınandan eskiye, hiç çalınmamışlar verilen sırayla en sonda.
+/// `stat`: (dinlenme sayısı, son çalınma; 0 hiç). Kenar çubuğu, raflar ve kitaplık bunu kullanır.
+pub fn most_played<T>(items: Vec<T>, stat: impl Fn(&T) -> (u32, i64)) -> Vec<T> {
+    let stats: Vec<(u32, i64)> = items.iter().map(stat).collect();
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(stats[i].1));
+    let mut top: Vec<usize> = order.iter().copied().filter(|&i| stats[i].0 > 0).collect();
+    top.sort_by_key(|&i| std::cmp::Reverse(stats[i].0));
+    top.truncate(TOP_PLAYED);
+    order.retain(|i| !top.contains(i));
+    let mut slots: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    top.into_iter()
+        .chain(order)
+        .filter_map(|i| slots[i].take())
+        .collect()
+}
+
+/// Kitaplık sayfasında "En çok dinlenenler": Beğenilenler, yerel müzik ve akıllı listeler
+/// yerinde, altında sabitlenenler (sabitleme sırasıyla), sonra kalanlar [`most_played`] ile.
+/// Sıra listeler üzerinden kurulur; klasör, sıradaki ilk listesinin yerinde durur. `playlists`
+/// son değişene göre gelir.
+pub fn most_played_cards(
+    cards: Vec<CardItem>,
+    playlists: &[LocalPlaylist],
+    folders: &[Folder],
+    pins: &[(PinKind, String)],
+    stats: &flowy_store::SourceStats,
+) -> Vec<CardItem> {
+    let stat = |kind: &str, key: &str| {
+        stats
+            .get(&(kind.to_string(), key.to_string()))
+            .copied()
+            .unwrap_or_default()
+    };
+    let head = |c: &CardItem| matches!(c.kind.as_str(), "liked" | "locallib" | "smart");
+    let pin_place = |c: &CardItem| {
+        let kind = match c.kind.as_str() {
+            "local" => PinKind::Playlist,
+            "artist" => PinKind::Artist,
+            "album" => PinKind::Album,
+            "automatic" => PinKind::Automatic,
+            _ => return usize::MAX,
+        };
+        pins.iter()
+            .position(|(k, id)| *k == kind && id == c.id.as_str())
+            .unwrap_or(usize::MAX)
+    };
+    let find = |kind: &str, id: &str| {
+        cards
+            .iter()
+            .position(|c| c.kind.as_str() == kind && c.id.as_str() == id)
+    };
+    // (kartın yeri, sayı, son çalınma): yerel listeler (klasördekiler klasör kartıyla), sonra
+    // diğer kartlar, en sonda içinde liste olmayan klasörler.
+    let mut leaves: Vec<(usize, u32, i64)> = Vec::new();
+    for p in playlists {
+        let id = p.id.to_string();
+        let card = match p.folder {
+            None => find("local", &id),
+            Some(mut f) => {
+                // En üstteki klasör (kısır döngüye karşı sınırlı).
+                for _ in 0..folders.len() {
+                    let parent = folders.iter().find(|x| x.id == f).and_then(|x| x.parent);
+                    let Some(up) = parent else { break };
+                    f = up;
+                }
+                find("folder", &f.to_string())
+            }
+        };
+        if let Some(card) = card {
+            let (plays, at) = stat("local", &id);
+            leaves.push((card, plays, at));
+        }
+    }
+    for (i, c) in cards.iter().enumerate() {
+        if !matches!(c.kind.as_str(), "local" | "folder") && !head(c) {
+            let (plays, at) = stat(c.kind.as_str(), c.id.as_str());
+            leaves.push((i, plays, at));
+        }
+    }
+    for (i, c) in cards.iter().enumerate() {
+        if c.kind.as_str() == "folder" && !leaves.iter().any(|l| l.0 == i) {
+            leaves.push((i, 0, 0));
+        }
+    }
+    let mut order: Vec<usize> = (0..cards.len()).filter(|&i| head(&cards[i])).collect();
+    let mut pinned: Vec<usize> = (0..cards.len())
+        .filter(|&i| !head(&cards[i]) && cards[i].pinned)
+        .collect();
+    pinned.sort_by_key(|&i| pin_place(&cards[i]));
+    order.extend(pinned);
+    leaves.retain(|l| !cards[l.0].pinned);
+    for (card, ..) in most_played(leaves, |l| (l.1, l.2)) {
+        if !order.contains(&card) {
+            order.push(card);
+        }
+    }
+    let mut slots: Vec<Option<CardItem>> = cards.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
 /// "Beğenilenlerden liste yap" için ad: "Beğenilenler (11.12.2026)".
 pub fn liked_playlist_name(day: u32, month: u32, year: i32) -> String {
     format!("Beğenilenler ({day:02}.{month:02}.{year})")
@@ -1339,5 +1448,47 @@ mod tests {
         // PC beğenisi kalkınca (küme yenilenince) kalp önceki değere bakmadan boşalır.
         hearts_set(&HashSet::new(), Arc::new(HashSet::new()));
         assert!(!hearted("ytmusic:onlypc00001"));
+    }
+    #[test]
+    fn most_played_takes_five_then_goes_by_recency_and_leaves_unplayed_last() {
+        // (ad, dinlenme sayısı, son çalınma)
+        let rows = vec![
+            ("hiç-1", 0, 0),
+            ("az", 1, 1),
+            ("sayısız-yeni", 0, 90),
+            ("a", 9, 2),
+            ("b", 7, 3),
+            ("eşit-eski", 5, 4),
+            ("eşit-yeni", 5, 8),
+            ("c", 6, 5),
+            ("d", 2, 6),
+            ("hiç-2", 0, 0),
+        ];
+        let names: Vec<&str> = most_played(rows, |r| (r.1, r.2))
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "a",
+                "b",
+                "c",
+                "eşit-yeni",
+                "eşit-eski",
+                "sayısız-yeni",
+                "d",
+                "az",
+                "hiç-1",
+                "hiç-2"
+            ]
+        );
+        // Sayı birikene kadar sıra "son dinlenen"dir; sayısı 0 olan ilk beşe girmez.
+        let rows = vec![("eski", 0, 1), ("yeni", 0, 2), ("sayılı", 1, 0)];
+        let names: Vec<&str> = most_played(rows, |r| (r.1, r.2))
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(names, ["sayılı", "yeni", "eski"]);
     }
 }

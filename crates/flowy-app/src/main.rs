@@ -151,6 +151,12 @@ fn watch_minimized(ui: &AppWindow) {
         if let EventResult::PreventDefault = autoscroll.handle(window, event) {
             return EventResult::PreventDefault;
         }
+        if matches!(event, WindowEvent::Focused(true)) {
+            // Olay işlenirken Slint özelliklerine dokunulmaz: sonraki turda.
+            slint::Timer::single_shot(Duration::ZERO, || {
+                with_pages(|p| p.refresh_list_order(true));
+            });
+        }
         if matches!(event, WindowEvent::Resized(_)) {
             let weak = weak.clone();
             // Olay işlenirken Slint özelliklerine dokunulmaz: sonraki turda.

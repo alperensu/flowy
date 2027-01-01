@@ -140,6 +140,7 @@ pub fn lifecycle(state: Lifecycle) {
         Lifecycle::Resumed => {
             refresh_system_animations();
             crate::bridge::with_shell(|sh| sh.set_minimized(false));
+            crate::pages::controller::with_pages(|p| p.refresh_list_order(true));
             DISPLAY_WATCH.with(|t| {
                 if let Some(t) = &*t.borrow() {
                     t.restart();

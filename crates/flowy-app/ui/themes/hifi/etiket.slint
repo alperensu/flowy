@@ -144,9 +144,9 @@ export component Etiketler inherits Unite {
             Simge {
                 boy: 34px;
                 icon: @image-url("../../icons/arrow-down-up.svg");
-                label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
-                active: Plakci.sirala == 1;
-                clicked => { Plakci.sirala = 1 - Plakci.sirala; }
+                label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
+                active: Plakci.sirala != 2;
+                clicked => { Plakci.sirala-sonraki(); }
             }
             Simge {
                 boy: 34px;
