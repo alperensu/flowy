@@ -224,7 +224,7 @@ fn flowfy_homes_and_side_library_come_back_where_they_were() {
     ui.global::<AppState>()
         .set_library(ModelRc::new(VecModel::from(library)));
     settle();
-    stays(&ui, "Raf 02", (800.0, 500.0), (0.0, -400.0));
+    stays(&ui, "Kart 02-00", (800.0, 500.0), (0.0, -400.0));
     stays(&ui, "Plak 12", (150.0, 500.0), (0.0, -400.0));
 }
 
