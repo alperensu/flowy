@@ -9,7 +9,7 @@ import { IconButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { ProgressRing } from "../components/download.slint";
 import { ImportState } from "import.slint";
-import { Drag } from "../components/drag.slint";
+import { Drag, DropZone } from "../components/drag.slint";
 import { KitaplikUst } from "../themes/flowfy/kitaplik_genis.slint";
 import { TelKitaplikUst, TelKitapSatir } from "../themes/flowfy/telefon.slint";
 import { Flowfy } from "../themes/flowfy/parcalar.slint";
@@ -256,6 +256,17 @@ export component LibraryPage inherits Rectangle {
     property <bool> downloads: !LibraryState.in-folder && LibraryState.filter == 4;
     property <bool> tagview: !LibraryState.in-folder && LibraryState.filter == 5;
 
+    // Bekleyince açılan klasör sürükleme sürerken bırakmayı almayı sürdürür: boş yer ve
+    // klasörde taşınamayan listeler klasörün kendisidir.
+    if !Phone.active && Drag.active && LibraryState.in-folder: DropZone {
+        width: root.width;
+        height: root.height;
+        owner: "folder-page";
+        target: "folder";
+        target-id: LibraryState.folder-id;
+        target-name: LibraryState.folder-name;
+    }
+
     // Akışkan seçim hapları (yerleşimin altında; yalnız geçişte görünür).
     density-pill := LiquidPill { }
     ust := Rectangle {
@@ -500,6 +511,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if root.offline-view && LibraryState.offline-status == 1: offline-lv := ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             for t[i] in LibraryState.offline-tracks: TrackTableRow {
                 track: t;
@@ -614,6 +626,7 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 1: ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             for it[i] in DownloadsState.items: DownloadRow {
                 item: it;
@@ -647,6 +660,7 @@ export component LibraryPage inherits Rectangle {
             Rectangle { vertical-stretch: 1; }
         }
         if !root.offline-view && root.tagview && LibraryState.tag-tracks.length > 0: tag-lv := ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + LibraryState.density : "";
             vertical-stretch: 1;
             property <int> focus-tick: Pages.focus-tick;
             changed focus-tick => {
@@ -714,10 +728,12 @@ export component LibraryPage inherits Rectangle {
             }
         }
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && root.tel && root.gorunum < 2: ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + root.gorunum : "";
             vertical-stretch: 1;
             for card in LibraryState.items: TelKitapSatir { it: card; sikisik: root.gorunum == 0; }
         }
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && !root.tel && root.gorunum < 2: ListView {
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + root.gorunum : "";
             vertical-stretch: 1;
             for card in LibraryState.items: Rectangle {
                 height: LibraryState.density == 0 ? (Phone.active ? 48px : 32px) : 64px;
@@ -735,10 +751,25 @@ export component LibraryPage inherits Rectangle {
                     Text { text: card.subtitle; color: Theme.text-2; font-size: Theme.fs-12; overflow: elide; vertical-alignment: center; }
                 }
                 init => { if card.art-url != "" { Pages.want-art(card.art-url, Phone.enabled ? 512 : 160); } }
+                // Liste görünümünde de kapalı klasör bırakmayı alır ve bekleyince açılır.
+                if !Phone.active && Drag.active && card.kind == "folder": DropZone {
+                    owner: "row-folder" + card.id;
+                    target: "folder";
+                    target-id: card.id;
+                    target-name: card.title;
+                    radius: Theme.r-card;
+                }
+                Timer {
+                    interval: 600ms;
+                    running: !Phone.active && card.kind == "folder" && Drag.inside(parent.absolute-position.x, parent.absolute-position.y, parent.width, parent.height);
+                    triggered => { Drag.spring-route = true; Pages.open-card(card); }
+                }
                 row-hit := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
-                    clicked => { Pages.open-card(card); }
-                    pointer-event(e) => { if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
+                    clicked => { if !Drag.blocks-click { Pages.open-card(card); } }
+                    pointer-event(e) => { if !Phone.active && e.button == PointerEventButton.left && e.kind == PointerEventKind.down
+                            && (card.kind == "album" || card.kind == "playlist" || card.kind == "local" || card.kind == "automatic" || card.kind == "liked") { Drag.arm-card(card); }
+                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.down { Pages.card-menu(card, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } }
                 }
                 if Phone.active: IconButton {
                     x: parent.width - self.width;
@@ -754,6 +785,7 @@ export component LibraryPage inherits Rectangle {
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && root.gorunum >= 2: CardGrid {
             vertical-stretch: 1;
             items: LibraryState.items;
+            place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + root.gorunum : "";
             dense: root.gorunum == 2;
         }
         if LayoutSlots.bos-durum == 0 && (!root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 3): EmptyState {

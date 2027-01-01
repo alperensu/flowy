@@ -44,8 +44,16 @@ pub(super) enum DragPayload {
 
 /// Bırakmanın ne yapacağı.
 pub(super) enum Add {
-    Playlist(i64, String),
+    /// Liste; `Some` satır: onun önüne (sürükleyip araya bırakma), yoksa sona.
+    Playlist(i64, String, Option<flowy_store::EntryRef>),
+    /// Sıradaki listede `gap` aralığına (bırakma anındaki sıra sürümüyle).
+    QueueAt {
+        revision: u64,
+        gap: usize,
+    },
     Liked,
+    /// Klasörde, bırakılan şarkılardan yeni liste (klasör kimliği, liste adı).
+    FolderList(i64, String),
     Queue,
     Player,
     /// Bağlam menüsü: koleksiyonu çal (`shuffle`: karıştırarak, rastgele şarkıdan başla).
@@ -66,7 +74,12 @@ impl Add {
     fn confirms_big(&self) -> bool {
         matches!(
             self,
-            Add::Queue | Add::Player | Add::Playlist(..) | Add::Liked
+            Add::Queue
+                | Add::QueueAt { .. }
+                | Add::Player
+                | Add::Playlist(..)
+                | Add::Liked
+                | Add::FolderList(..)
         )
     }
 }
@@ -221,17 +234,57 @@ impl PagesCtl {
                 }
                 return;
             }
+            "readonly" => {
+                toast(t("Bu liste düzenlenemez"));
+                return;
+            }
+            "insert" if target_id == "queue" => {
+                let mut revision = None;
+                with_shell(|sh| revision = Some(sh.queue_revision()));
+                match (revision, gap) {
+                    (Some(revision), Some(gap)) => Add::QueueAt { revision, gap },
+                    _ => Add::Queue,
+                }
+            }
+            "insert" => {
+                let Some(id) = self.local_playlist_id() else {
+                    return;
+                };
+                let Some(view) = &self.local_view else { return };
+                let before = gap.and_then(|g| view.rows.get(g).cloned());
+                Add::Playlist(id, view.name.clone(), before)
+            }
             "playlist" => match PlaylistRoute::parse(&target_id) {
-                Some(PlaylistRoute::Local(n)) => Add::Playlist(n, name),
+                Some(PlaylistRoute::Local(n)) => Add::Playlist(n, name, None),
                 _ => return,
             },
             "liked" => Add::Liked,
+            "folder" => {
+                let Ok(folder) = target_id.parse::<i64>() else {
+                    return;
+                };
+                match &payload {
+                    DragPayload::Card(card) if card.kind.as_str() == "local" => {
+                        if let Ok(list) = card.id.parse::<i64>() {
+                            self.drop_list_in_folder(list, folder, name);
+                        }
+                        return;
+                    }
+                    DragPayload::Card(card) => Add::FolderList(folder, card.title.to_string()),
+                    DragPayload::Rows { tracks, .. } | DragPayload::Queue { tracks, .. } => {
+                        let Some(first) = tracks.first() else { return };
+                        Add::FolderList(folder, first.title.clone())
+                    }
+                    DragPayload::Download(e) => Add::FolderList(folder, e.title.clone()),
+                    DragPayload::Sidebar(..) => return,
+                }
+            }
             "queue" => Add::Queue,
             "player" => Add::Player,
             _ => return,
         };
         // Bir liste kendine bırakılmaz (kart ya da kenar çubuğu).
-        if let (Add::Playlist(n, _), DragPayload::Card(card)) = (&add, &payload)
+        if let (Add::Playlist(n, ..), DragPayload::Card(card)) = (&add, &payload)
             && card.kind.as_str() == "local"
             && card.id.as_str().parse::<i64>().ok() == Some(*n)
         {
@@ -254,6 +307,45 @@ impl PagesCtl {
         }
     }
 
+    /// Liste kartı klasöre bırakıldı: taşınır, geri al eski yerine koyar.
+    fn drop_list_in_folder(&mut self, list: i64, folder: i64, name: String) {
+        self.store(move |st| {
+            let old = st
+                .playlists()
+                .unwrap_or_default()
+                .into_iter()
+                .find(|p| p.id == list)
+                .map(|p| p.folder);
+            let Some(old) = old else { return };
+            if old == Some(folder) {
+                return;
+            }
+            match st.move_playlist(list, Some(folder)) {
+                Ok(()) => post_pages(move |p| {
+                    p.reload_library_and_sidebar();
+                    let text = tf("Liste “{name}” klasörüne taşındı", &[("name", &name)]);
+                    with_shell(|sh| {
+                        sh.show_undo_toast(&text, move || {
+                            post_pages(move |p| {
+                                p.store(move |st| {
+                                    if let Err(e) = st.move_playlist(list, old) {
+                                        warn(format!("liste taşınamadı: {e:#}"));
+                                        toast(t("Liste taşınamadı"));
+                                    }
+                                    post_pages(|p| p.reload_library_and_sidebar());
+                                });
+                            });
+                        })
+                    });
+                }),
+                Err(e) => {
+                    warn(format!("liste taşınamadı: {e:#}"));
+                    toast(t("Liste taşınamadı"));
+                }
+            }
+        });
+    }
+
     /// Aralık kipi: aynı listede yeniden sıralama.
     fn drop_in_gap(&mut self, list: &str, payload: DragPayload, gap: usize) {
         match (list, payload) {
@@ -265,7 +357,9 @@ impl PagesCtl {
                     positions: Some(positions),
                     ..
                 },
-            ) if from_list == "detail" => self.reorder_local_playlist(rows, positions, gap),
+            ) if from_list == "detail" => {
+                self.reorder_local_playlist(rows, positions, gap);
+            }
             ("queue", DragPayload::Queue { rows, from, .. }) => {
                 with_shell(|sh| sh.drop_queue_rows(rows, from, gap));
             }
@@ -274,38 +368,69 @@ impl PagesCtl {
         }
     }
 
+    /// Klavyeyle taşıma: satır (seçiliyse seçimle birlikte) bir yukarı ya da aşağı.
+    pub(super) fn move_row(&mut self, index: usize, delta: i32) {
+        let Some(positions) = self.local_view.as_ref().map(|v| v.rows.clone()) else {
+            return;
+        };
+        let rows: Vec<usize> = if self.playlist_selection.rows().contains(&index) {
+            self.playlist_selection.rows().iter().copied().collect()
+        } else {
+            vec![index]
+        };
+        let (Some(&first), Some(&last)) = (rows.first(), rows.last()) else {
+            return;
+        };
+        let gap = if delta < 0 {
+            first.checked_sub(1)
+        } else {
+            Some(last + 2).filter(|&g| g <= positions.len())
+        };
+        let Some(gap) = gap else { return };
+        let selected = self.playlist_selection.rows().contains(&index);
+        let new = moved_order(positions.len(), &rows, gap);
+        if self.reorder_local_playlist(rows.clone(), positions, gap) && selected {
+            // Blok seçili kalır: sonraki basış yine hepsini taşır.
+            let now = |old: usize| new.iter().position(|&i| i == old);
+            self.playlist_selection
+                .restore(rows.iter().filter_map(|&i| now(i)).collect(), now(index));
+            self.publish_playlist_selection();
+        }
+    }
+
     pub(super) fn reorder_local_playlist(
         &mut self,
         rows: Vec<usize>,
         positions: Vec<flowy_store::EntryRef>,
         gap: usize,
-    ) {
+    ) -> bool {
         let Some(id) = self.local_playlist_id() else {
-            return;
+            return false;
         };
         let Some(view) = &mut self.local_view else {
-            return;
+            return false;
         };
         if !matches!(view.sort.field, SortField::Added) {
-            return;
+            return false;
         }
         // Sürüklerken liste değiştiyse (başka bir düzenleme) eski dizinlerle yazılmaz.
         if view.rows != positions {
             toast(t("Liste değişti, yeniden sürükle"));
-            return;
+            return false;
         }
         let len = positions.len();
         if is_noop(len, &rows, gap) {
-            return;
+            return false;
         }
         let new = moved_order(len, &rows, gap);
         let (visible, order) = drag_plan(&positions, &new, view.sort.descending);
-        // Satır referansları görünen modelle aynı permütasyonla taşınır: depo yanıtından önce
-        // seçilip silinen satır gerçekten ekranda görülen satırdır. Sıralama sonra kabul
-        // edilirse bu referansların konumu eskir ve depo silmeyi reddeder; reddedilirse
-        // satırlar yerinde kalır ve aynı referans doğru satırı bulur. İki durumda da başka
-        // bir satır silinmez.
-        view.rows = visible;
+        // Satır referansları görünen modelle aynı permütasyonla taşınır ve deponun yazacağı
+        // konumları alır (aynı konum kümesi yeni sırayla dağıtılır): depo yanıtı gelmeden
+        // yapılan sonraki taşıma ya da silme ekranda görülen satırı bulur. Yazım reddedilirse
+        // konumlar tutmaz ve depo onları da reddeder; başka bir satıra dokunulmaz.
+        view.rows = renumbered(visible, &positions, view.sort.descending);
+        // Yolda olan eski bir yükleme bu sırayı ezmesin.
+        self.route_gen += 1;
         // Hemen görünsün: model satırları yeni sırada (depo yanıtıyla yeniden yüklenir).
         if let Some(ui) = self.ui() {
             let model = ui.global::<DetailState>().get_tracks();
@@ -353,6 +478,7 @@ impl PagesCtl {
                 post_pages(move |p| p.refresh_playlist_after_edit(id));
             }
         });
+        true
     }
 
     /// Sabitlenmiş satırı kendi aralarında taşır; yeni sıra `pins.pin_order`a yazılır.
@@ -597,11 +723,16 @@ impl PagesCtl {
                     "{n} şarkı sıradakiler olarak eklenecek. Devam edilsin mi?",
                     n,
                 ),
-                Add::Playlist(_, name) => tf(
+                Add::QueueAt { .. } => tn("{n} şarkı sıraya eklenecek. Devam edilsin mi?", n),
+                Add::Playlist(_, name, _) => tf(
                     "{n} şarkı “{name}” listesine eklenecek. Devam edilsin mi?",
                     &[("n", &n), ("name", name)],
                 ),
                 Add::Liked => tn("{n} şarkı beğenilenlere eklenecek. Devam edilsin mi?", n),
+                Add::FolderList(_, name) => tf(
+                    "{n} şarkı “{name}” listesine eklenecek. Devam edilsin mi?",
+                    &[("n", &n), ("name", name)],
+                ),
                 _ => unreachable!("yalnız ekleme eylemleri onay ister"),
             };
             self.open_dialog(
@@ -654,9 +785,45 @@ impl PagesCtl {
             Add::DlRemove(t) => self.remove_download_of(t, tracks),
             Add::DlResume => self.resume_downloads_of(&tracks),
             Add::NewList => self.new_playlist_dialog(tracks),
+            Add::FolderList(folder, name) => {
+                self.store(move |st| {
+                    match st.create_playlist_with_tracks(&name, Some(folder), &tracks) {
+                        Ok(id) => post_pages(move |p| {
+                            p.reload_library_and_sidebar();
+                            let text = tf("“{name}” klasörde oluşturuldu", &[("name", &name)]);
+                            with_shell(|sh| {
+                                sh.show_undo_toast(&text, move || {
+                                    post_pages(move |p| {
+                                        p.store(move |st| {
+                                            if let Err(e) = st.delete_playlist(id) {
+                                                warn(format!("yeni liste geri alınamadı: {e:#}"));
+                                                toast(t("Ekleme geri alınamadı"));
+                                            }
+                                            post_pages(|p| p.reload_library_and_sidebar());
+                                        });
+                                    });
+                                })
+                            });
+                        }),
+                        Err(e) => {
+                            warn(format!("klasörde liste oluşturulamadı: {e:#}"));
+                            toast(t("Listeye eklenemedi"));
+                        }
+                    }
+                });
+            }
             Add::Queue => {
                 // Tek komut: kuyruk bir kez güncellenir ve yayınlanır.
                 if self.try_send(AppCommand::AddLastMany(tracks)) {
+                    toast_owned(tn("{n} şarkı sıraya eklendi", n));
+                }
+            }
+            Add::QueueAt { revision, gap } => {
+                if self.try_send(AppCommand::AddAt {
+                    revision,
+                    gap,
+                    tracks,
+                }) {
                     toast_owned(tn("{n} şarkı sıraya eklendi", n));
                 }
             }
@@ -665,7 +832,7 @@ impl PagesCtl {
                     toast_owned(tn("{n} şarkı sıradaki olarak eklendi", n));
                 }
             }
-            Add::Playlist(id, name) => {
+            Add::Playlist(id, name, before) => {
                 // Listede zaten olan şarkı varsa seçicideki soru sorulur.
                 self.store(move |st| match st.playlist_tracks(id) {
                     Ok(existing) => {
@@ -675,17 +842,17 @@ impl PagesCtl {
                                 .ui()
                                 .is_some_and(|ui| ui.global::<crate::Phone>().get_active());
                             if fresh == tracks.len() {
-                                p.append_dropped(id, name, tracks, false);
+                                p.append_dropped(id, name, tracks, before, false);
                             } else if phone {
                                 // Soru penceresi yalnız bilgisayarda çizilir (telefonun kendi
                                 // sayfası var); kart menüsünden eklerken olanlar atlanır.
                                 if fresh == 0 {
                                     toast(t("Şarkılar zaten bu listede"));
                                 } else {
-                                    p.append_dropped(id, name, tracks, true);
+                                    p.append_dropped(id, name, tracks, before, true);
                                 }
                             } else {
-                                p.ask_duplicate_drop(id, name, tracks, fresh > 0);
+                                p.ask_duplicate_drop(id, name, tracks, before, fresh > 0);
                             }
                         });
                     }
@@ -748,6 +915,7 @@ impl PagesCtl {
         id: i64,
         name: String,
         tracks: Vec<Track>,
+        before: Option<flowy_store::EntryRef>,
         only_new: bool,
     ) {
         self.store(move |st| {
@@ -757,7 +925,7 @@ impl PagesCtl {
                 } else {
                     tracks
                 };
-                st.append_to_playlist(id, &tracks)
+                st.insert_into_playlist(id, &tracks, before.as_ref())
             })();
             match result {
                 Ok(added) => post_pages(move |p| {
@@ -1064,7 +1232,7 @@ mod liked_drop_tests {
             &DragPayload::Card(card("liked"))
         ));
         assert!(!is_liked_self_drop(
-            &Add::Playlist(1, "x".into()),
+            &Add::Playlist(1, "x".into(), None),
             &DragPayload::Download(entry(LibKind::Collection(CollectionKind::Liked)))
         ));
     }
@@ -1295,6 +1463,23 @@ fn undo_rows(
 
 /// Sürükleyerek sıralamanın planı: `new` permütasyonuyla görünen satırların yeni referans sırası
 /// (görünüm modeliyle aynı) ve depoya gidecek eklenme sırası (azalan görünümde ters).
+/// Görünen sıradaki `rows`, deponun bu sırayı yazınca vereceği konumlarla.
+fn renumbered(
+    mut rows: Vec<flowy_store::EntryRef>,
+    before: &[flowy_store::EntryRef],
+    descending: bool,
+) -> Vec<flowy_store::EntryRef> {
+    let mut slots: Vec<i64> = before.iter().map(|r| r.position).collect();
+    slots.sort_unstable();
+    if descending {
+        slots.reverse();
+    }
+    for (row, position) in rows.iter_mut().zip(slots) {
+        row.position = position;
+    }
+    rows
+}
+
 pub(super) fn drag_plan(
     view_rows: &[flowy_store::EntryRef],
     new: &[usize],

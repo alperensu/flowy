@@ -1675,6 +1675,10 @@ msgstr "Diese Liste beeinflusst deinen Geschmack nicht mehr"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Diese Playlist wurde aus einer Freigabedatei geöffnet. Flowy stellt erst eine Verbindung her, wenn du die Playlist speicherst oder abspielst. Die Titel werden über deine eigene YouTube Music-Verbindung abgespielt."
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "Diese Liste lässt sich nicht bearbeiten"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Diese Liste ist fertig; wähle die Datei erneut, um sie noch einmal zu importieren."
@@ -1950,6 +1954,10 @@ msgstr "Auch hier löschen"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "Hier behalten"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "Hier hinzufügen"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4433,9 +4441,17 @@ msgid_plural "Klasör · {n} liste"
 msgstr[0] "Ordner · {n} Playlist"
 msgstr[1] "Ordner · {n} Playlists"
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr "Neue Playlist im Ordner: "
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "In Ordner verschieben"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
+msgstr "In Ordner verschieben: "
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
@@ -4893,7 +4909,7 @@ msgstr "Playlist-Reihenfolge konnte nicht rückgängig gemacht werden"
 msgid "Liste sırası kaydedilemedi"
 msgstr "Playlist-Reihenfolge konnte nicht gespeichert werden"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "Playlist konnte nicht verschoben werden"
 
@@ -4908,6 +4924,10 @@ msgstr "Playlist {index}/{total}: {n} Titel geladen…"
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
 msgstr "Liste {n}/{total}"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
+msgstr "Playlist in Ordner „{name}“ verschoben"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/liste.slint
 msgid "Listede ara"
@@ -6771,7 +6791,7 @@ msgstr "Songtextzeile anzeigen"
 msgid "Sürdür"
 msgstr "Fortsetzen"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/parcalar.slint
 msgid "Süre"
 msgstr "Dauer"
 
@@ -8741,6 +8761,12 @@ msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n} Titel zur Warteschlange hinzugefügt"
 msgstr[1] "{n} Titel zur Warteschlange hinzugefügt"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n} Titel wird zur Warteschlange hinzugefügt. Fortfahren?"
+msgstr[1] "{n} Titel werden zur Warteschlange hinzugefügt. Fortfahren?"
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"
 msgid_plural "{n} şarkı taşınacak"
@@ -9868,6 +9894,10 @@ msgstr "„{name}“ aus der Seitenleiste entfernt"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
 msgstr "„{name}“ aus der Mediathek entfernt. Dateien und Playlists bleiben erhalten"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
+msgstr "„{name}“ im Ordner erstellt"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"

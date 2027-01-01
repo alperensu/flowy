@@ -527,6 +527,7 @@ export component TelAna inherits Rectangle {
     ListView {
         width: 100%;
         height: 100%;
+        place: AppState.page == Page.home ? "home-plakci" : "";
         for i in max(1, HomeState.shelves.length): VerticalLayout {
             if i == 0: TelUst {
                 width: root.width;

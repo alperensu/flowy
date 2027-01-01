@@ -46,6 +46,7 @@ pub mod meta;
 pub mod mini_player;
 pub mod motion;
 pub mod pages;
+pub mod places;
 pub mod plakci;
 pub mod prefs;
 pub mod pulse;

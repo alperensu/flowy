@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, Pages, Page, NowState, HomeState, SearchState, CardItem, LibraryState } from "../../state.slint";
+import { AppState, Pages, Page, NowState, HomeState, SearchState, CardItem, LibraryState, Places } from "../../state.slint";
 import { ArtCard, ActionButton } from "../../components/page_parts.slint";
 import { KaraokeText, Karaoke } from "../../components/karaoke.slint";
 import { KeyFocus } from "../../components/focus.slint";
@@ -206,7 +206,11 @@ export component Film inherits Rectangle {
     property <length> adim: root.kare + 16px;
     property <length> sayfa: max(root.adim, floor(serit.width / root.adim) * root.adim);
     height: root.kare + 104px;
-    changed sira => { serit.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
+    changed sira => {
+        serit.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant);
+        // Sekme başa döner: eski kaydı kalmaz.
+        Places.save("home-serit:" + root.sira, { y: 0px, h: serit.content-width, w: serit.width });
+    }
     Flickable {
         x: 0px;
         y: 0px;
@@ -249,6 +253,12 @@ export component Film inherits Rectangle {
         }
     }
     serit := Flickable {
+        // Geri dönünce şerit kaldığı yerden açılır.
+        init => {
+            if AppState.nav-back { self.content-x = clamp(Places.recall("home-serit:" + root.sira).y, min(0px, self.width - self.content-width), 0px); }
+            else { Places.save("home-serit:" + root.sira, { y: 0px, h: self.content-width, w: self.width }); }
+        }
+        changed content-x => { Places.save("home-serit:" + root.sira, { y: self.content-x, h: self.content-width, w: self.width }); }
         y: 52px;
         height: root.height - self.y;
         content-width: max(self.width, root.kartlar.length * root.adim - 16px);

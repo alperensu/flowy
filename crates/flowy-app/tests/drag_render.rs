@@ -294,12 +294,13 @@ fn drag_states_render_cleanly() {
         render(&window, w, h, &format!("surukle-kuyruk-sira-{w}"));
         stop(&ui);
 
-        // Listeden bir şarkı çekmeceye: bütün çekmece vurgulanır.
+        // Listeden bir şarkı sıradaki satırların arasına: gösterilen araya girer.
         drag(&ui, "track", "detail", 5, SONGS[5].0, SONGS[5].1, 1);
         point(&ui, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
         settle(&window, w, h);
         let d = ui.global::<Drag>();
-        assert_eq!(d.get_target().as_str(), "queue", "{w}");
+        assert_eq!(d.get_target().as_str(), "insert", "{w}");
+        assert_eq!(d.get_gap(), 4);
         render(&window, w, h, &format!("surukle-kuyruga-{w}"));
         stop(&ui);
     }

@@ -1,5 +1,5 @@
 import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, Page, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
+import { AppState, Page, DetailState, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
 import { IconButton } from "../../components/buttons.slint";
 import { KeyFocus } from "../../components/focus.slint";
 
@@ -83,11 +83,54 @@ export global Flowfy {
     out property <ControlColors> ak: { normal: #ffffff, secondary: #ffffff, muted: #ffffff66, active: Theme.accent, hover: transparent, pressed: transparent };
 }
 
-component SutunAdi inherits Text {
-    font-size: Flowfy.yazi(14px);
-    color: Theme.text-2;
-    vertical-alignment: center;
-    overflow: elide;
+// Sütun adı. Sıralanabilir listede tıklayınca o sütuna göre sıralar, yeniden tıklayınca yön döner.
+// Listenin kendi sırasında ok çizilmez.
+component SutunAdi inherits Rectangle {
+    in property <string> text;
+    in property <string> label: root.text;
+    in property <image> icon;
+    in property <bool> sirali;
+    in property <int> alan;
+    in property <TextHorizontalAlignment> hiza: left;
+    property <bool> secili: root.sirali && DetailState.sort-field == root.alan;
+    property <bool> oklu: root.secili && (root.alan != 0 || DetailState.sort-descending != (DetailState.kind == "locallib"));
+    property <color> renk: (root.sirali && ta.has-hover) || root.oklu ? Theme.text : Theme.text-2;
+    accessible-role: button;
+    accessible-label: root.label + (!root.oklu ? "" : DetailState.sort-descending ? " ↓" : " ↑");
+    accessible-enabled: root.sirali;
+    accessible-action-default => { root.sec(); }
+    function sec() {
+        if root.sirali { DetailState.change-sort(root.alan, root.secili && !DetailState.sort-descending); }
+    }
+    if root.icon.width > 0: Image {
+        x: parent.width - self.width;
+        width: 16px;
+        height: 16px;
+        source: root.icon;
+        colorize: root.renk;
+    }
+    ad := Text {
+        x: root.hiza == TextHorizontalAlignment.right ? root.width - self.width : 0px;
+        width: min(self.preferred-width, max(0px, root.width - (root.oklu && root.hiza == TextHorizontalAlignment.left ? 20px : 0px)));
+        height: parent.height;
+        text: root.text;
+        font-size: Flowfy.yazi(14px);
+        color: root.renk;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.oklu: Image {
+        x: root.hiza == TextHorizontalAlignment.left ? ad.width + 4px : root.width - (root.icon.width > 0 ? 36px : ad.width + 20px);
+        width: 16px;
+        height: 16px;
+        source: DetailState.sort-descending ? @image-url("../../icons/chevron-down.svg") : @image-url("../../icons/chevron-up.svg");
+        colorize: Theme.accent;
+    }
+    ta := TouchArea {
+        enabled: root.sirali;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.sec(); }
+    }
 }
 
 // Şarkı tablosunun başlık satırı (`TrackRowBody` ile aynı sütunlar).
@@ -96,21 +139,24 @@ export component SutunAdlari inherits Rectangle {
     in property <bool> album;
     in property <bool> eklenme;
     in property <bool> dinlenme;
+    in property <bool> sirali;
+    in property <bool> sure-sirali: true;
     property <length> fr: Flowfy.oran(root.width, root.album, root.eklenme, root.dinlenme);
     property <length> x-album: 64px + 6 * root.fr + 16px;
     property <length> x-tarih: root.x-album + (root.album ? 4 * root.fr + 16px : 0px);
     property <length> x-dinlenme: root.x-tarih + (root.eklenme ? 3 * root.fr + 16px : 0px);
-    if root.numara: SutunAdi { x: 16px; width: 32px; text: "#"; horizontal-alignment: right; }
-    SutunAdi { x: 64px; width: 6 * root.fr; text: @tr("Başlık"); }
-    if root.album: SutunAdi { x: root.x-album; width: 4 * root.fr; text: @tr("Albüm"); }
-    if root.eklenme: SutunAdi { x: root.x-tarih; width: 3 * root.fr; text: @tr("Eklenme tarihi"); }
-    if root.dinlenme: SutunAdi { x: root.x-dinlenme; width: 64px; text: @tr("Dinlenme"); horizontal-alignment: right; }
-    Image {
-        x: root.width - 32px;
-        width: 16px;
-        height: 16px;
-        source: @image-url("../../icons/clock-3.svg");
-        colorize: Theme.text-2;
+    if root.numara: SutunAdi { x: 16px; width: 32px; text: "#"; hiza: right; sirali: root.sirali && !root.eklenme; alan: 0; }
+    SutunAdi { x: 64px; width: 6 * root.fr; text: @tr("Başlık"); sirali: root.sirali; alan: 1; }
+    if root.album: SutunAdi { x: root.x-album; width: 4 * root.fr; text: @tr("Albüm"); sirali: root.sirali; alan: 3; }
+    if root.eklenme: SutunAdi { x: root.x-tarih; width: 3 * root.fr; text: @tr("Eklenme tarihi"); sirali: root.sirali; alan: 0; }
+    if root.dinlenme: SutunAdi { x: root.x-dinlenme; width: 64px; text: @tr("Dinlenme"); hiza: right; }
+    SutunAdi {
+        x: root.width - 16px - self.width;
+        width: 44px;
+        label: @tr("Süre");
+        icon: @image-url("../../icons/clock-3.svg");
+        sirali: root.sirali && root.sure-sirali;
+        alan: 4;
     }
     Rectangle { y: root.height - 1px; height: 1px; background: #ffffff1a; }
 }

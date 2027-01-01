@@ -411,6 +411,8 @@ export global Pages {
     callback multi-all(string);
     callback queue-menu(int, length, length);
     callback edit-history(bool, bool);
+    // Yerel listede satırı bir yukarı (-1) ya da aşağı (1) taşı.
+    callback move-row(int, int);
     // Kart sağ tık menüsü.
     callback card-menu(CardItem, length, length);
 }
@@ -537,6 +539,7 @@ export global LibraryState {
     in-out property <int> status: 0;
     in-out property <string> folder-name;
     in-out property <bool> in-folder;
+    in-out property <string> folder-id;
     // Açık klasör başka bir klasörün içinde (Geri üst klasöre döner) ve içine alt klasör
     // eklenebilir (en çok 3 düzey).
     in-out property <bool> folder-nested;
@@ -1368,4 +1371,11 @@ export global PhoneUpdate {
     callback open-settings();
     callback cancel();
     callback dismiss();
+}
+
+// Geri dönünce sayfanın kaldığı yer. Bellek Rust'ta (`places.rs`), sınırlı sayıda anahtar tutar.
+export struct Place { y: length, h: length, w: length }
+export global Places {
+    callback save(string, Place);
+    pure callback recall(string) -> Place;
 }

@@ -1686,6 +1686,10 @@ msgstr "Этот список больше не влияет на ваши вк�
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Этот плейлист открыт из файла для обмена. Flowy подключится к сервису только при сохранении или воспроизведении плейлиста. Треки воспроизводятся через ваше подключение к YouTube Music."
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "Этот список нельзя изменить"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Этот список уже готов; чтобы импортировать его ещё раз, снова выберите файл."
@@ -1961,6 +1965,10 @@ msgstr "Удалить и здесь"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "Оставить здесь"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "Добавить сюда"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4449,9 +4457,17 @@ msgstr[0] "Папка · {n} плейлист"
 msgstr[1] "Папка · {n} плейлиста"
 msgstr[2] "Папка · {n} плейлистов"
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr "Новый плейлист в папке: "
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "Переместить в папку"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
+msgstr "Переместить в папку: "
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
@@ -4909,7 +4925,7 @@ msgstr "Не удалось отменить изменение порядка"
 msgid "Liste sırası kaydedilemedi"
 msgstr "Не удалось сохранить порядок в плейлисте"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "Не удалось переместить плейлист"
 
@@ -4924,6 +4940,10 @@ msgstr "Плейлист {index}/{total}: получено треков — {n}�
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
 msgstr "Список {n}/{total}"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
+msgstr "Плейлист перемещён в папку «{name}»"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/liste.slint
 msgid "Listede ara"
@@ -6790,7 +6810,7 @@ msgstr "Показывать строку текста"
 msgid "Sürdür"
 msgstr "Продолжить"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/parcalar.slint
 msgid "Süre"
 msgstr "Длительность"
 
@@ -8819,6 +8839,13 @@ msgstr[0] "В очередь добавлен {n} трек"
 msgstr[1] "В очередь добавлено {n} трека"
 msgstr[2] "В очередь добавлено {n} треков"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n} трек будет добавлен в очередь. Продолжить?"
+msgstr[1] "{n} трека будут добавлены в очередь. Продолжить?"
+msgstr[2] "{n} треков будут добавлены в очередь. Продолжить?"
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"
 msgid_plural "{n} şarkı taşınacak"
@@ -9954,6 +9981,10 @@ msgstr "“{name}” удалён из боковой панели"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
 msgstr "Папка «{name}» убрана из медиатеки. Файлы и плейлисты сохранены"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
+msgstr "«{name}» создан в папке"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"

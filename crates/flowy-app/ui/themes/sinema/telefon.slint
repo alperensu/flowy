@@ -65,6 +65,7 @@ component Kisayol inherits Rectangle {
 }
 
 export component TelAna inherits AutoScrollView {
+    place: AppState.page == Page.home ? "home-sinema" : "";
     property <bool> yatay: Phone.landscape;
     property <int> n: min(root.width >= 430px ? 8 : 6, Plakci.kisayol.length);
     property <length> kare: clamp((root.width - 52px) / 2.5, 108px, 152px);

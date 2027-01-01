@@ -288,6 +288,8 @@ export component Kitaplik inherits Panel {
         y: root.dar ? 100px : 104px + Flowfy.boy(36px);
         width: root.width;
         height: root.height - self.y - 4px;
+        place: "flowfy-kitaplik";
+        place-always: true;
         property <int> tik: root.odak-tik;
         changed tik => {
             let ust = root.odak * root.satir-h;

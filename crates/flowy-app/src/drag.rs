@@ -867,6 +867,178 @@ mod tests {
         assert!(!d.get_blocks_click());
     }
 
+    /// Dışarıdan gelen şarkı açık yerel listede imlecin gösterdiği satır aralığını alır.
+    #[test]
+    fn headless_drag_from_elsewhere_finds_the_gap_in_the_open_list() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        let det = ui.global::<crate::DetailState>();
+        det.set_kind("playlist".into());
+        det.set_local(true);
+        det.set_reorderable(true);
+        det.set_status(1);
+        det.set_tracks(slint::ModelRc::new(slint::VecModel::from(
+            (0..3)
+                .map(|i| crate::TrackRow {
+                    title: format!("Satır {i}").into(),
+                    ..Default::default()
+                })
+                .collect::<Vec<_>>(),
+        )));
+        ui.global::<AppState>().set_page(Page::Playlist);
+        mock_elapsed_time(Duration::from_millis(200));
+        // İkinci satır: adı taşıyan öğelerin en yükseği (satırın kendisi, içindeki yazı değil).
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l.starts_with("Satır 1"))
+            })
+            .find_all()
+            .into_iter()
+            .max_by(|a, b| a.size().height.total_cmp(&b.size().height))
+            .expect("liste satırı yok");
+        let at = row.absolute_position();
+        let h = row.size().height;
+        press_row(&ui, &driver, (400.0, 30.0));
+        // İkinci satırın üst yarısı: onun önü.
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y + h * 0.25)),
+        );
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "insert");
+        assert_eq!(d.get_target_id().as_str(), "detail");
+        assert_eq!(d.get_gap(), 1);
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["insert"]);
+
+        // Düzenlenemeyen liste (çevrimiçi, bağlı bilgisayar): ret hedefi.
+        det.set_local(false);
+        det.set_reorderable(false);
+        mock_elapsed_time(Duration::from_millis(200));
+        press_row(&ui, &driver, (400.0, 30.0));
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y + h * 0.25)),
+        );
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "readonly");
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["insert", "readonly"]);
+    }
+
+    /// Kapalı klasör kartı bırakmayı alır (bekleyip açılmadan önce bırakılabilir).
+    #[test]
+    fn headless_drag_onto_a_closed_folder_targets_it() {
+        let (ui, driver, log) = window();
+        let d = ui.global::<Drag>();
+        let library = ui.global::<crate::LibraryState>();
+        library.set_status(1);
+        library.set_density(1);
+        library.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            crate::CardItem {
+                kind: "folder".into(),
+                id: "7".into(),
+                title: "Arşiv".into(),
+                ..Default::default()
+            },
+        ])));
+        ui.global::<AppState>().set_page(Page::Library);
+        mock_elapsed_time(Duration::from_millis(200));
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label().is_some_and(|l| l.starts_with("Arşiv"))
+            })
+            .find_first()
+            .expect("klasör satırı yok");
+        let at = row.absolute_position();
+        press_row(&ui, &driver, (400.0, 30.0));
+        cursor(
+            &ui,
+            &driver,
+            (f64::from(at.x) + 60.0, f64::from(at.y) + 20.0),
+        );
+        for _ in 0..3 {
+            mock_elapsed_time(FRAME);
+        }
+        assert_eq!(d.get_target().as_str(), "folder");
+        assert_eq!(d.get_target_id().as_str(), "7");
+        left(&ui, &driver, ElementState::Released);
+        assert_eq!(log.borrow().1, ["folder"]);
+    }
+
+    /// Bekleyince açılan klasörde sürüklenen liste kartın üstünde de boşlukta da klasöre gider.
+    #[test]
+    fn headless_drag_of_a_list_inside_an_open_folder_targets_the_folder() {
+        let (ui, driver, _log) = window();
+        let d = ui.global::<Drag>();
+        let library = ui.global::<crate::LibraryState>();
+        library.set_status(1);
+        // Izgara: kartlar kendileri de bırakma alır.
+        library.set_density(3);
+        library.set_in_folder(true);
+        library.set_folder_id("7".into());
+        library.set_folder_name("Arşiv".into());
+        library.set_items(slint::ModelRc::new(slint::VecModel::from(vec![
+            crate::CardItem {
+                kind: "local".into(),
+                id: "9".into(),
+                title: "İçerideki".into(),
+                ..Default::default()
+            },
+        ])));
+        ui.global::<AppState>().set_page(Page::Library);
+        mock_elapsed_time(Duration::from_millis(200));
+        let row = i_slint_backend_testing::ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_predicate(|h: &i_slint_backend_testing::ElementHandle| {
+                h.accessible_label()
+                    .is_some_and(|l| l.starts_with("İçerideki"))
+            })
+            .find_first()
+            .expect("liste satırı yok");
+        let at = row.absolute_position();
+        let over = (f64::from(at.x) + 60.0, f64::from(at.y) + 40.0);
+        let drag = |kind: &str| {
+            press_row(&ui, &driver, (400.0, 30.0));
+            d.set_kind(kind.into());
+            d.set_card(crate::CardItem {
+                kind: "local".into(),
+                id: "3".into(),
+                title: "Taşınan".into(),
+                ..Default::default()
+            });
+        };
+        let target = |to: (f64, f64)| {
+            cursor(&ui, &driver, to);
+            for _ in 0..3 {
+                mock_elapsed_time(FRAME);
+            }
+            (d.get_target().to_string(), d.get_target_id().to_string())
+        };
+        let folder = ("folder".to_string(), "7".to_string());
+        drag("card");
+        assert_eq!(target(over), folder, "kartın üstünde");
+        assert_eq!(target((over.0, over.1 + 420.0)), folder, "boşlukta");
+        left(&ui, &driver, ElementState::Released);
+        // Şarkı listenin üstünde o listeye eklenir.
+        drag("track");
+        assert_eq!(
+            target(over),
+            ("playlist".to_string(), "local:9".to_string())
+        );
+        assert_eq!(target((over.0, over.1 + 420.0)), folder);
+        left(&ui, &driver, ElementState::Released);
+    }
+
     static LOST_PROBE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
     #[test]
@@ -1100,6 +1272,13 @@ pub fn valid_target(kind: &str, list: &str, target: &str, same_list: bool) -> bo
                     ("track", "detail") | ("queue", "queue") | ("sidebar", "sidebar")
                 )
         }
+        // Sıradaki listede ya da açık yerel listede araya bırakma; `same_list` olan sürükleme
+        // yeniden sıralamadır ("gap"). "readonly": düzenlenemeyen listenin ret hedefi.
+        "insert" | "readonly" => {
+            !same_list && matches!(kind, "track" | "queue" | "card" | "download")
+        }
+        // Kapalı klasör: liste taşınır, şarkılar klasörde yeni liste olur.
+        "folder" => matches!(kind, "track" | "queue" | "card" | "download"),
         "playlist" | "liked" => matches!(kind, "track" | "queue" | "card" | "download"),
         "queue" | "player" => matches!(kind, "track" | "card" | "download"),
         _ => false,
@@ -1116,5 +1295,11 @@ mod target_tests {
         assert!(valid_target("card", "", "playlist", false));
         assert!(!valid_target("sidebar", "sidebar", "queue", false));
         assert!(!valid_target("queue", "queue", "player", false));
+        assert!(valid_target("track", "search", "insert", false));
+        assert!(valid_target("queue", "queue", "insert", false));
+        assert!(!valid_target("track", "detail", "insert", true));
+        assert!(!valid_target("sidebar", "sidebar", "insert", false));
+        assert!(valid_target("card", "", "folder", false));
+        assert!(!valid_target("sidebar", "sidebar", "folder", false));
     }
 }

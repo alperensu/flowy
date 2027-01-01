@@ -1,5 +1,5 @@
 import { Theme, Motion, Phone, Settings } from "../../theme.slint";
-import { AppState, LibraryState, MenuState, Pages, SidebarItem } from "../../state.slint";
+import { AppState, LibraryState, MenuState, Pages, SidebarItem, Places } from "../../state.slint";
 import { ListView } from "../../components/autoscroll.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { TextField } from "../../components/page_parts.slint";
@@ -377,6 +377,12 @@ export component Raf inherits Rectangle {
     }
 
     kay := Flickable {
+        // Geri dönünce raf kaldığı yerden açılır.
+        init => {
+            if AppState.nav-back { self.content-x = clamp(Places.recall("home-raf").y, min(0px, self.width - self.content-width), 0px); }
+            else { Places.save("home-raf", { y: 0px, h: self.content-width, w: self.width }); }
+        }
+        changed content-x => { Places.save("home-raf", { y: self.content-x, h: self.content-width, w: self.width }); }
         x: root.yan - 4px;
         y: root.baslik-h;
         width: root.width - 2 * root.yan + 8px;

@@ -1,5 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme, Motion, Animations, Phone } from "../theme.slint";
+import { AppState, Places, Place } from "../state.slint";
 
 // Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
 // fare, Esc, tekerlek ve odak olayları pencere düzeyinde izlenir; hız eğrisi, ölü bölge ve
@@ -66,6 +67,10 @@ export global AutoScroll {
             return 18px * (AutoScroll.drag-y - (top + h - edge)) / edge;
         }
         return 0px;
+    }
+    // Saklanan yerin bu içerikteki karşılığı: genişlik değiştiyse içeriğe oranla.
+    public pure function place-y(want: Place, content-h: length, view-w: length) -> length {
+        return Math.abs((want.w - view-w) / 1px) < 1 || want.h <= 0px ? want.y : want.y / want.h * content-h;
     }
     // İçerik konumunu [görünür - içerik, 0] aralığına sıkıştırır.
     public pure function clamp-y(y: length, visible-h: length, content-h: length) -> length {
@@ -150,6 +155,64 @@ component ListBase inherits ScrollView {
 // (ör. AutoListView) satırlar sanallaştırılmaz, alt alta dizilmez, `content-height` hesaplanmaz ve
 // `ensure-row-visible` boş kalır.
 export component ListView inherits ListBase {
+    // Sayfaya geri dönünce (geri/ileri) kalınan yere gelir; boş anahtar hiçbir şey yapmaz.
+    // İçerik sonradan gelir: ölçüler değiştikçe yeniden uygulanır, liste kısaldıysa sonuna kısılır.
+    // (`ListView` çocuk öğe kabul etmez: zamanlayıcı yok.)
+    in property <string> place;
+    property <Place> place-want;
+    property <bool> place-pending;
+    property <length> place-set;
+    property <length> place-set-h;
+    property <int> place-tries;
+    // Sayfa değil sabit bir sütun (Flowfy kitaplığı): kaldırılıp yeniden kurulunca her zaman yerini bulur.
+    in property <bool> place-always;
+    function place-apply() {
+        if !root.place-pending || root.visible-height <= 0px || root.content-height <= 0px { return; }
+        let target = AutoScroll.place-y(root.place-want, root.content-height, root.visible-width);
+        root.place-set = AutoScroll.clamp-y(target, root.visible-height, root.content-height);
+        root.place-set-h = root.content-height;
+        root.content-y = root.place-set;
+        root.place-tries += 1;
+        // Sanal listede içerik boyu bir tahmindir: satırlar ölçüldükçe değişir ve konumu da
+        // kaydırır. Boy saklanan boya oturana dek yeniden uygulanır (kısalan listede en çok 8 kez).
+        if (abs(root.content-height - root.place-want.h) < 1px && root.content-height - root.visible-height >= -target)
+            || root.place-tries >= 8 {
+            root.place-pending = false;
+        }
+    }
+    function place-restart() {
+        root.place-pending = false;
+        root.place-set = 0px;
+        root.place-tries = 0;
+        if root.place == "" { return; }
+        if !AppState.nav-back && !root.place-always {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
+        root.place-want = Places.recall(root.place);
+        root.place-pending = root.place-want.y < 0px;
+        root.place-apply();
+    }
+    init => { root.place-restart(); }
+    changed place => { root.place-restart(); }
+    property <length> place-content: self.content-height;
+    changed place-content => { root.place-apply(); }
+    property <length> place-view: self.visible-height;
+    changed place-view => { root.place-apply(); }
+    property <length> place-at: self.content-y;
+    changed place-at => {
+        // Beklerken kullanıcı kaydırdıysa eski yere atlanmaz.
+        if root.place-pending {
+            // Boy da değiştiyse bu, tahminin kaymasıdır; yeniden uygulanacak.
+            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px
+                || abs(root.content-height - root.place-set-h) >= 1px { return; }
+            root.place-pending = false;
+        }
+        if root.place != "" && root.content-height > 0px {
+            Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.visible-width });
+        }
+    }
     // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
     in property <int> zone-priority: 0;
     // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.
@@ -188,6 +251,47 @@ export component ListView inherits ListBase {
 }
 
 export component AutoScrollView inherits ScrollView {
+    // `ListView.place` ile aynı; boş anahtar hiçbir şey yapmaz.
+    in property <string> place;
+    property <Place> place-want;
+    property <bool> place-pending;
+    property <length> place-set;
+    function place-apply() {
+        if !root.place-pending || root.visible-height <= 0px || root.content-height <= 0px { return; }
+        let target = AutoScroll.place-y(root.place-want, root.content-height, root.visible-width);
+        root.place-set = AutoScroll.clamp-y(target, root.visible-height, root.content-height);
+        root.content-y = root.place-set;
+        if root.content-height - root.visible-height >= -target { root.place-pending = false; }
+    }
+    function place-restart() {
+        root.place-pending = false;
+        root.place-set = 0px;
+        if root.place == "" { return; }
+        if !AppState.nav-back {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
+        root.place-want = Places.recall(root.place);
+        root.place-pending = root.place-want.y < 0px;
+        root.place-apply();
+    }
+    init => { root.place-restart(); }
+    changed place => { root.place-restart(); }
+    property <length> place-content: self.content-height;
+    changed place-content => { root.place-apply(); }
+    property <length> place-view: self.visible-height;
+    changed place-view => { root.place-apply(); }
+    property <length> place-at: self.content-y;
+    changed place-at => {
+        if root.place-pending {
+            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px { return; }
+            root.place-pending = false;
+        }
+        if root.place != "" && root.content-height > 0px {
+            Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.visible-width });
+        }
+    }
     vertical-scrollbar-policy: Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
     if Theme.siyah: BlackScrollBar {
         z: 1;
@@ -236,6 +340,51 @@ export component AutoScrollView inherits ScrollView {
 }
 
 export component AutoFlickable inherits Flickable {
+    // Sayfaya geri dönünce (geri/ileri) kalınan yere gelir; boş anahtar hiçbir şey yapmaz.
+    // İçerik sonradan gelir: ölçüler değiştikçe yeniden uygulanır, liste kısaldıysa sonuna kısılır.
+    // (`ListView` çocuk öğe kabul etmez: zamanlayıcı yok.)
+    in property <string> place;
+    property <Place> place-want;
+    property <bool> place-pending;
+    property <length> place-set;
+    function place-apply() {
+        if !root.place-pending || root.height <= 0px || root.content-height <= 0px { return; }
+        let target = AutoScroll.place-y(root.place-want, root.content-height, root.width);
+        root.place-set = AutoScroll.clamp-y(target, root.height, root.content-height);
+        root.content-y = root.place-set;
+        // Yer tam tuttuysa iş biter; tutmadıysa içerik büyüyebilir.
+        if root.content-height - root.height >= -target { root.place-pending = false; }
+    }
+    function place-restart() {
+        root.place-pending = false;
+        root.place-set = 0px;
+        if root.place == "" { return; }
+        if !AppState.nav-back {
+            // Yeni ziyaret: ekrandaki yer yazılır, yoksa kaydırmadan çıkınca eski kayıt kalır.
+            Places.save(root.place, { y: root.content-y, h: root.content-height, w: root.width });
+            return;
+        }
+        root.place-want = Places.recall(root.place);
+        root.place-pending = root.place-want.y < 0px;
+        root.place-apply();
+    }
+    init => { root.place-restart(); }
+    changed place => { root.place-restart(); }
+    property <length> place-content: self.content-height;
+    changed place-content => { root.place-apply(); }
+    property <length> place-view: self.height;
+    changed place-view => { root.place-apply(); }
+    property <length> place-at: self.content-y;
+    changed place-at => {
+        // Beklerken kullanıcı kaydırdıysa eski yere atlanmaz.
+        if root.place-pending {
+            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px { return; }
+            root.place-pending = false;
+        }
+        if root.place != "" && root.content-height > 0px {
+            Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.width });
+        }
+    }
     // Üst üste binen alanlarda büyük öncelik kazanır (kuyruk çekmecesi 1, pencereler 2).
     in property <int> zone-priority: 0;
     // Pencere (modal) içindeki alan mı: yalnız o zaman pencere açıkken sahiplenebilir.

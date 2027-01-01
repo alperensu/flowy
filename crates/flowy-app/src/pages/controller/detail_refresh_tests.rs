@@ -46,6 +46,7 @@ impl Rig {
         ui.show().unwrap();
         assert!(ui.global::<crate::Phone>().get_active(), "telefon düzeni");
         wire_list_search(&ui);
+        crate::places::wire(&ui);
         let (tx, jobs) = crossbeam_channel::unbounded::<crate::StoreJob>();
         let mut p = PagesCtl::new(ui.as_weak(), tx, PathBuf::new(), 0);
         ui.global::<AppState>().set_page(Page::Playlist);
@@ -118,6 +119,29 @@ impl Rig {
         assert_eq!(d.get_title(), title);
         assert_eq!(self.rows(), before, "tazelerken liste değişti");
     }
+}
+
+/// Başka sayfaya gidip geri dönünce liste kaldığı yerden açılır; kısaldıysa sonuna kısılır.
+#[test]
+fn going_back_returns_to_the_same_place() {
+    let mut r = Rig::open(songs(200));
+    r.scroll(3000.0);
+    let seen = r.first();
+    let leave_and_return = |r: &mut Rig, tracks: Vec<Track>| {
+        let app = r.ui.global::<AppState>();
+        app.set_page(Page::Home);
+        r.settle();
+        app.set_nav_back(true);
+        app.set_page(Page::Playlist);
+        r.p.load_detail(Page::Playlist, LIKED);
+        r.arrive(tracks);
+        r.settle();
+    };
+    leave_and_return(&mut r, songs(200));
+    assert_eq!(r.first(), seen);
+
+    leave_and_return(&mut r, songs(20));
+    assert!(!r.rows().is_empty(), "kısalan liste boş kaldı");
 }
 
 #[test]

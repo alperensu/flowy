@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, SearchState, LibraryState, Pages, CardItem, SidebarItem } from "../../state.slint";
+import { AppState, Page, SearchState, LibraryState, Pages, CardItem, SidebarItem } from "../../state.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { AutoFlickable } from "../../components/autoscroll.slint";
 import { ShelfView, TrackTableRow } from "../../components/page_parts.slint";
@@ -136,6 +136,7 @@ export component AraCipleri inherits Flickable {
 
 // Kitaplıkta adı ya da alt yazısı arananla eşleşenler.
 export component KitaptaBulunan inherits AutoFlickable {
+    place: AppState.page == Page.search ? "search-kitap:" + SearchState.result-query : "";
     in property <length> kenar: 16px;
     content-height: max(ic.preferred-height, bos.visible ? 120px : 0px);
     ic := VerticalLayout {
@@ -277,6 +278,7 @@ component EnIyi inherits Rectangle {
 
 // "Tümü" sekmesi: en iyi sonuç, ilk dört şarkı, raflar.
 export component AraOzet inherits AutoFlickable {
+    place: AppState.page == Page.search ? "search:" + SearchState.tab + ":" + SearchState.result-query : "";
     in property <bool> en-iyi-kart;
     in property <CardItem> en-iyi;
     property <length> ic-w: root.width - 48px;
@@ -415,6 +417,7 @@ component SonArama inherits Rectangle {
 
 // Aranmadan önce: son aramalar ve göz atma karoları.
 export component AraBos inherits AutoFlickable {
+    place: AppState.page == Page.search ? "search-bos" : "";
     in property <length> kenar: 24px;
     in property <length> ust: 16px;
     in property <length> alt: 24px;

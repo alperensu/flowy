@@ -162,6 +162,13 @@ pub enum AppCommand {
     /// Whole batch in one queue update (a dropped collection), keeping the given order.
     AddNextMany(Vec<Track>),
     AddLastMany(Vec<Track>),
+    /// Tracks dropped between two rows of the upcoming list: in front of row `gap` of that
+    /// revision. A queue that changed meanwhile takes them at the end of the manual part.
+    AddAt {
+        revision: u64,
+        gap: usize,
+        tracks: Vec<Track>,
+    },
     Next,
     Prev,
     TogglePlay,

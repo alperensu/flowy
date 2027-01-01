@@ -1664,6 +1664,10 @@ msgstr "このリストはもう好みに影響しません"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "このプレイリストは共有ファイルから開かれました。保存または再生するまで、Flowy は外部サービスに接続しません。曲はご自身の YouTube Music 接続を使って再生されます。"
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "このリストは編集できません"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "このリストは完了しています。もう一度インポートするには、ファイルを選び直してください。"
@@ -1939,6 +1943,10 @@ msgstr "ここでも消去"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "ここには残す"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "ここに追加"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4417,9 +4425,17 @@ msgid "Klasör · {n} liste"
 msgid_plural "Klasör · {n} liste"
 msgstr[0] "フォルダー · {n}件のプレイリスト"
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr "フォルダ内の新規プレイリスト: "
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "フォルダーに移動"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
+msgstr "フォルダに移動: "
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
@@ -4877,7 +4893,7 @@ msgstr "プレイリストの並べ替えを取り消せませんでした"
 msgid "Liste sırası kaydedilemedi"
 msgstr "プレイリストの並び順を保存できませんでした"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "プレイリストを移動できませんでした"
 
@@ -4892,6 +4908,10 @@ msgstr "プレイリスト {index}/{total}：{n}曲を取得しました…"
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
 msgstr "リスト {n}/{total}"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
+msgstr "プレイリストをフォルダ「{name}」に移動しました"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/liste.slint
 msgid "Listede ara"
@@ -6752,7 +6772,7 @@ msgstr "歌詞を表示"
 msgid "Sürdür"
 msgstr "再開"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/parcalar.slint
 msgid "Süre"
 msgstr "長さ"
 
@@ -8663,6 +8683,11 @@ msgid "{n} şarkı sıraya eklendi"
 msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n}曲をキューに追加しました"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n}曲をキューに追加します。続けますか？"
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"
 msgid_plural "{n} şarkı taşınacak"
@@ -9782,6 +9807,10 @@ msgstr "「{name}」をサイドバーから削除しました"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
 msgstr "「{name}」をライブラリから削除しました。ファイルとプレイリストは保持されます"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
+msgstr "「{name}」をフォルダに作成しました"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"

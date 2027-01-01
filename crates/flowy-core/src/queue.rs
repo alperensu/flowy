@@ -417,6 +417,49 @@ impl Queue {
         }
     }
 
+    /// Puts `tracks`, in the given order, in front of row `gap` of [`Queue::upcoming`]
+    /// (a gap past the end appends to the context). A gap inside the manual part, or right
+    /// after it, joins the manual part; a later one becomes part of the context.
+    pub fn add_at(&mut self, gap: usize, tracks: Vec<Track>) {
+        if tracks.is_empty() {
+            return;
+        }
+        self.touch();
+        let manual = self.manual.len();
+        if gap <= manual {
+            for (k, t) in tracks.into_iter().enumerate() {
+                let id = self.fresh_id();
+                self.manual.insert(gap + k, (id, t));
+            }
+            return;
+        }
+        self.context_edited = true;
+        let at = (self.next_ctx + (gap - manual)).min(self.order.len());
+        // Özgün sıradaki yeri: karıştırma kapanınca da sonraki şarkının önünde durur ve
+        // çalma ondan sonra sürer. O şarkı özgün sırada çalanın gerisindeyse yeni şarkı
+        // çalanın hemen ardına yazılır (geride kalmasın).
+        let here = self
+            .cur_idx
+            .or_else(|| self.history.iter().rev().find_map(|(_, i, _)| *i));
+        let ins = match self.order.get(at) {
+            None => self.tracks.len(),
+            Some(&next) if here.is_none_or(|h| next > h) => next,
+            Some(_) => here.map_or(0, |h| h + 1),
+        };
+        let n = tracks.len();
+        let shift = |i: usize| if i >= ins { i + n } else { i };
+        self.order.iter_mut().for_each(|i| *i = shift(*i));
+        self.removed = self.removed.drain().map(shift).collect();
+        self.cur_idx = self.cur_idx.map(shift);
+        for (_, idx, _) in &mut self.history {
+            *idx = idx.map(shift);
+        }
+        let ids: Vec<u64> = tracks.iter().map(|_| self.fresh_id()).collect();
+        self.ids.splice(ins..ins, ids);
+        self.tracks.splice(ins..ins, tracks);
+        self.order.splice(at..at, ins..ins + n);
+    }
+
     /// Position in `order` of the most recently played context track that is still in the
     /// order. A playing recommendation (or manual track) has no place of its own there, so the
     /// original sequence continues after the track played before it.

@@ -1675,6 +1675,10 @@ msgstr "Cette liste n’influencera plus tes goûts"
 msgid "Bu liste bir paylaşım dosyasından açıldı. Kaydedene ya da çalana kadar Flowy hiçbir şeye bağlanmadı; şarkılar kendi YouTube Music bağlantınla çalar."
 msgstr "Cette playlist a été ouverte depuis un fichier de partage. Flowy ne se connecte à aucun service tant que vous n’enregistrez pas ou ne lancez pas la lecture de la playlist. Les titres sont lus via votre propre connexion à YouTube Music."
 
+#: crates/flowy-app/ui/components/drag.slint crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Bu liste düzenlenemez"
+msgstr "Cette liste ne peut pas être modifiée"
+
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Bu liste tamamlandı; yeniden aktarmak için dosyayı yeniden seç."
 msgstr "Cette liste est terminée ; choisissez à nouveau le fichier pour l'importer encore une fois."
@@ -1950,6 +1954,10 @@ msgstr "Effacer ici aussi"
 #: crates/flowy-app/ui/pages/devices.slint
 msgid "Burada kalsın"
 msgstr "Garder ici"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Buraya ekle"
+msgstr "Ajouter ici"
 
 #: crates/flowy-app/ui/components/drag.slint
 msgid "Buraya taşı"
@@ -4433,9 +4441,17 @@ msgid_plural "Klasör · {n} liste"
 msgstr[0] "Dossier · {n} playlist"
 msgstr[1] "Dossier · {n} playlists"
 
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasörde yeni liste: "
+msgstr "Nouvelle playlist dans le dossier : "
+
 #: crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Klasöre taşı"
 msgstr "Déplacer dans un dossier"
+
+#: crates/flowy-app/ui/components/drag.slint
+msgid "Klasöre taşı: "
+msgstr "Déplacer dans le dossier : "
 
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "Klasöre ulaşılamıyor (sürücü bağlı değil ya da klasör taşınmış olabilir)"
@@ -4893,7 +4909,7 @@ msgstr "Impossible d’annuler la réorganisation de la playlist"
 msgid "Liste sırası kaydedilemedi"
 msgstr "Impossible d’enregistrer l’ordre de la playlist"
 
-#: crates/flowy-app/src/pages/controller/menu_ctl.rs
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs crates/flowy-app/src/pages/controller/menu_ctl.rs
 msgid "Liste taşınamadı"
 msgstr "Impossible de déplacer la playlist"
 
@@ -4908,6 +4924,10 @@ msgstr "Playlist {index}/{total} : {n} titres récupérés…"
 #: crates/flowy-app/src/pages/import_files.rs
 msgid "Liste {n}/{total}"
 msgstr "Liste {n}/{total}"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "Liste “{name}” klasörüne taşındı"
+msgstr "Playlist déplacée dans le dossier « {name} »"
 
 #: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/liste.slint
 msgid "Listede ara"
@@ -6771,7 +6791,7 @@ msgstr "Afficher les paroles"
 msgid "Sürdür"
 msgstr "Reprendre"
 
-#: crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint
+#: crates/flowy-app/ui/components/page_parts.slint crates/flowy-app/ui/pages/album.slint crates/flowy-app/ui/pages/phone_list.slint crates/flowy-app/ui/themes/flowfy/parcalar.slint
 msgid "Süre"
 msgstr "Durée"
 
@@ -8741,6 +8761,12 @@ msgid_plural "{n} şarkı sıraya eklendi"
 msgstr[0] "{n} titre ajouté à la file d’attente"
 msgstr[1] "{n} titres ajoutés à la file d’attente"
 
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgid_plural "{n} şarkı sıraya eklenecek. Devam edilsin mi?"
+msgstr[0] "{n} titre sera ajouté à la file d’attente. Continuer ?"
+msgstr[1] "{n} titres seront ajoutés à la file d’attente. Continuer ?"
+
 #: crates/flowy-app/src/pages/devices.rs
 msgid "{n} şarkı taşınacak"
 msgid_plural "{n} şarkı taşınacak"
@@ -9868,6 +9894,10 @@ msgstr "« {name} » retiré de la barre latérale"
 #: crates/flowy-app/src/pages/local_music.rs
 msgid "“{name}” kitaplıktan kaldırıldı; dosyalar ve çalma listeleri korundu"
 msgstr "« {name} » a été retiré de la bibliothèque. Les fichiers et les playlists ont été conservés"
+
+#: crates/flowy-app/src/pages/controller/drag_ctl.rs
+msgid "“{name}” klasörde oluşturuldu"
+msgstr "« {name} » créée dans le dossier"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "“{name}” listesi oluşturuldu"

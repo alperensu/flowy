@@ -203,6 +203,7 @@ export component PlakciAna inherits Rectangle {
             }
             CardGrid {
                 vertical-stretch: 1;
+                place: AppState.page == Page.home ? "plakci-hepsi:" + root.bolme : "";
                 items: HomeState.shelves[root.bolme].items;
             }
         }

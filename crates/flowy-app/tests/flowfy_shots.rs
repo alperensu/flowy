@@ -11,7 +11,7 @@ use flowy_app::{
     Pages, Phone, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem, Theme,
     TrackRow, UpdateState,
 };
-use i_slint_backend_testing::ElementQuery;
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
 use slint::platform::{
     Key, Platform, PlatformError, PointerEventButton, Renderer, WindowAdapter, WindowEvent,
@@ -715,6 +715,7 @@ fn simsiyah(s: &Sahne) {
     for w in [640, 1280] {
         s.cek(&format!("masa-liste-{w}"), w, 800);
     }
+    siralama(s, 0, "masa");
     app.set_panel_open(true);
     s.cek("masa-liste-panel", 1280, 800);
     app.set_panel_open(false);
@@ -1093,6 +1094,9 @@ fn davranis(s: &Sahne) {
     d.set_kind(tur);
     s.liste();
 
+    // Sütun adına tıklayınca sıralanır; kaydırınca başlık üst çubuğun altına yapışır.
+    siralama(s, 7, "masa");
+
     // Büyük pencere, en küçük pencere ve %120 yazı.
     now.set_chords_enabled(true);
     arama(s);
@@ -1125,6 +1129,77 @@ fn davranis(s: &Sahne) {
     app.set_panel_open(true);
     s.boyut(1280, 800);
     s.sayfa(Page::Home);
+}
+
+fn siralama(s: &Sahne, tema: i32, on: &str) {
+    s.ui.global::<Theme>().set_kind(tema);
+    let d = s.ui.global::<DetailState>();
+    let istenen: Rc<Cell<Option<(i32, bool)>>> = Rc::default();
+    d.on_change_sort({
+        let (n, w) = (istenen.clone(), s.ui.as_weak());
+        move |alan, azalan| {
+            n.set(Some((alan, azalan)));
+            let ui = w.unwrap();
+            let d = ui.global::<DetailState>();
+            d.set_sort_field(alan);
+            d.set_sort_descending(azalan);
+        }
+    });
+    // Başlık satırındaki ad: aynı adlı sıralama düğmesi daha yukarıdadır.
+    let yer = |ad: &str| {
+        let ad = ad.to_string();
+        ElementQuery::from_root(&s.ui)
+            .match_descendants()
+            .match_predicate(move |h: &ElementHandle| {
+                h.accessible_label().is_some_and(|l| l.starts_with(&ad))
+            })
+            .find_all()
+            .into_iter()
+            .filter(|h| (0.0..800.0).contains(&h.absolute_position().y))
+            .max_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+            .map(|h| (h.absolute_position(), h.size()))
+            .unwrap_or_else(|| panic!("sütun yok: {ad}"))
+    };
+    let tekerlek = |dy: f32| {
+        let position = LogicalPosition::new(700.0, 500.0);
+        let w = s.ui.window();
+        w.dispatch_event(WindowEvent::PointerScrolled {
+            position,
+            delta_x: 0.0,
+            delta_y: dy,
+        });
+        w.dispatch_event(WindowEvent::PointerExited);
+        for _ in 0..8 {
+            s.otur();
+        }
+    };
+    s.liste();
+    s.boyut(1280, 800);
+    s.sayfa(Page::Playlist);
+    s.otur();
+    for (ad, beklenen) in [
+        ("Başlık", (1, false)),
+        ("Başlık", (1, true)),
+        ("Albüm", (3, false)),
+        ("Süre", (4, false)),
+    ] {
+        let (p, b) = yer(ad);
+        s.tikla(p.x + b.width / 2.0, p.y + b.height / 2.0);
+        assert_eq!(istenen.take(), Some(beklenen), "{tema}: {ad}");
+    }
+    s.cek(&format!("{on}-liste-sirali"), 1280, 800);
+    let once = yer("Başlık").0;
+    tekerlek(-700.0);
+    let sonra = yer("Başlık").0;
+    assert_eq!(once.x, sonra.x, "{tema}: yapışan başlık yana kaydı");
+    assert!(sonra.y < once.y, "{tema}: başlık yapışmadı");
+    s.cek(&format!("{on}-liste-yapisik"), 1280, 800);
+    let (p, b) = yer("Başlık");
+    s.tikla(p.x + b.width / 2.0, p.y + b.height / 2.0);
+    assert_eq!(istenen.take(), Some((1, false)), "{tema}: yapışan başlık");
+    tekerlek(3000.0);
+    d.set_sort_field(0);
+    d.set_sort_descending(false);
 }
 
 fn arama(s: &Sahne) {

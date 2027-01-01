@@ -260,6 +260,7 @@ export component FlowfyAna inherits Rectangle {
         width: root.width;
         changed content-y => { root.kayma = self.content-y; }
         init => { root.kayma = 0px; }
+        place: AppState.page == Page.home ? "home-flowfy" : "";
         for raf[i] in HomeState.shelves: VerticalLayout {
             if i == 0: VerticalLayout {
                 padding-left: 24px;
@@ -321,6 +322,6 @@ export component FlowfyAna inherits Rectangle {
             Text { text: Flowfy.raf-adi; font-family: Theme.font-display; font-size: Flowfy.yazi(24px); font-weight: 700; color: Theme.text; overflow: elide; vertical-alignment: center; }
         }
         if self.kartlar.length == 0: Text { text: HomeState.automatic-hint; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
-        CardGrid { vertical-stretch: 1; items: parent.kartlar; }
+        CardGrid { vertical-stretch: 1; items: parent.kartlar; place: AppState.page == Page.home ? "flowfy-raf:" + Flowfy.raf-adi : ""; }
     }
 }

@@ -1,3 +1,4 @@
+import { Drag, DropZone } from "../components/drag.slint";
 import { LiquidPill } from "../components/liquid.slint";
 import { ListView } from "../components/autoscroll.slint";
 import { Baslik as HifiBaslik } from "../themes/hifi/liste.slint";
@@ -581,6 +582,9 @@ component LocalLibActions inherits Rectangle {
 
 // Albüm ve çalma listesi: başlık ilk satırın içinde (tek sanal liste, birlikte kayar).
 export component TrackListPage inherits Rectangle {
+    // Bu yuvanın sayfası: sönmekte olan öbür yuva kalınan yeri yazmaz.
+    in property <Page> slot-page: Page.album;
+    property <string> place-key: AppState.page == root.slot-page ? "list:" + AppState.route-id : "";
     in property <string> empty-title: @tr("Bu listede şarkı yok");
     in property <string> empty-body;
     // Boş durumdaki düğme (boşsa düğme yok) ve tıklanınca olan.
@@ -597,6 +601,10 @@ export component TrackListPage inherits Rectangle {
     property <bool> dinlenme: !root.narrow && DetailState.has-plays && (!root.flowfy || root.width >= (root.eklenme ? 1000px : 700px));
     property <bool> compact: root.height < 600px || root.width < 700px;
     property <length> scroll-offset;
+    // Sütun adlarından sıralanabilen liste (bilgisayar).
+    property <bool> columns: !Phone.active && PhoneList.can-sort;
+    // Sütun başlığının kaydırılmamış yeri (sayfaya göre); ölçülene kadar yapışmaz.
+    property <length> header-at: 100000px;
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
         if root.basta && !Phone.active { PhoneList.pick(root.width - 48px, 240px); }
@@ -676,7 +684,19 @@ export component TrackListPage inherits Rectangle {
         if DetailState.local && EnrichState.status == 2: Rectangle { vertical-stretch: 1; }
     }
 
+    // Dışarıdan sürüklenen şarkı: boş yerel liste sona alır; düzenlenemeyen liste (bağlı
+    // bilgisayar, albüm, çevrimiçi liste) reddeder. Dolu listede satır aralıkları alır.
+    if !Phone.active && Drag.active && DetailState.status == 1 && (DetailState.local ? DetailState.tracks.length == 0
+        : !DetailState.account-edit && DetailState.kind != "liked" && DetailState.kind != "locallib"): DropZone {
+        width: root.width;
+        height: root.height;
+        owner: "page";
+        target: DetailState.local ? "insert" : "readonly";
+        target-id: "detail";
+        highlight: DetailState.local;
+    }
     if !Phone.active && DetailState.status == 1 && DetailState.tracks.length > 0: lv := ListView {
+        place: root.place-key;
         x: root.sinema ? root.bilgi-w + 16px : root.basta ? 0px : Theme.sp-16;
         y: root.sinema ? 20px : 0px;
         height: root.sinema ? root.height - 40px : root.height;
@@ -739,7 +759,15 @@ export component TrackListPage inherits Rectangle {
                 text <=> DetailState.filter-query;
                 init => { self.focus-input(); }
             }
-            if i == 0 && Theme.kind != 0: TableHeader {
+            if i == 0 && (Theme.kind != 0 || root.columns): TableHeader {
+                sortable: root.columns;
+                // Başlık yukarı kayınca yerine yapışan kopyası çıkar.
+                property <length> at: self.absolute-position.y - root.absolute-position.y - root.scroll-offset;
+                changed at => { root.header-at = self.at; }
+                property <length> left: self.absolute-position.x - root.absolute-position.x;
+                init => { root.header-at = self.at; root.header-x = self.left; root.header-w = self.width; }
+                changed left => { root.header-x = self.left; }
+                changed width => { root.header-w = self.width; }
                 show-plays: root.dinlenme;
                 show-added: root.eklenme;
                 show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
@@ -764,7 +792,7 @@ export component TrackListPage inherits Rectangle {
             if i == DetailState.tracks.length - 1: Rectangle { height: Theme.sp-32; }
         }
     }
-    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.scroll-offset < -(root.play-threshold + 64px) && root.flowfy: YapisikBaslik {
+    if !root.sutun && !Phone.active && !DetailState.filter-open && DetailState.status == 1 && DetailState.tracks.length > 0 && root.bar && root.flowfy: YapisikBaslik {
         y: 0px;
         height: 64px;
         width: root.width;
@@ -784,6 +812,31 @@ export component TrackListPage inherits Rectangle {
                 clicked => { DetailState.play-all(); }
             }
             Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
+        }
+    }
+    // Yapışan sütun başlığı: yapışan oynatma şeridi varsa onun altında.
+    // Flowfy'de ikisi aynı anda yapışır: şerit, sütun başlığı onun altına gelince çıkar.
+    property <bool> bar: !root.sutun && !DetailState.filter-open
+        && (root.flowfy && root.columns ? root.header-at + root.scroll-offset < 64px : root.scroll-offset < -(root.play-threshold + 64px));
+    property <length> stick: (root.sutun ? 20px : 0px) + (root.bar ? 64px : 0px);
+    property <length> header-x;
+    property <length> header-w;
+    if root.columns && DetailState.status == 1 && DetailState.tracks.length > 0 && root.header-at + root.scroll-offset < root.stick: Rectangle {
+        x: root.flowfy ? 0px : root.header-x;
+        y: root.stick;
+        width: root.flowfy ? root.width : root.header-w;
+        height: kopya.height;
+        background: root.flowfy ? Theme.surface : Theme.popup;
+        TouchArea { }
+        kopya := TableHeader {
+            x: root.header-x - parent.x;
+            y: 0px;
+            width: root.header-w;
+            sortable: true;
+            show-plays: root.dinlenme;
+            show-added: root.eklenme;
+            show-album: !root.narrow && (Theme.kind != 0 || root.width >= 850px) && (Theme.kind != 3 || root.width >= 800px) && DetailState.kind != "album" && DetailState.has-album;
+            show-art: Theme.kind != 3 && DetailState.kind != "album";
         }
     }
 }

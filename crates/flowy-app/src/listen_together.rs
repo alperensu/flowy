@@ -1652,6 +1652,7 @@ fn blocked_for_guest(cmd: &AppCommand) -> bool {
             | AppCommand::AddLast(_)
             | AppCommand::AddNextMany(_)
             | AppCommand::AddLastMany(_)
+            | AppCommand::AddAt { .. }
             | AppCommand::SetRepeat(_)
             | AppCommand::SetShuffle(_)
             | AppCommand::SetShuffleMode(_)
@@ -1691,7 +1692,11 @@ fn guest_decision(cmd: &AppCommand, following: bool, shared: bool) -> GuestComma
         AppCommand::AddNext(track) | AppCommand::AddLast(track) if shared => {
             GuestCommand::Suggest(track)
         }
-        AppCommand::AddNextMany(tracks) | AppCommand::AddLastMany(tracks) if shared => {
+        AppCommand::AddNextMany(tracks)
+        | AppCommand::AddLastMany(tracks)
+        | AppCommand::AddAt { tracks, .. }
+            if shared =>
+        {
             match tracks.as_slice() {
                 [track] => GuestCommand::Suggest(track),
                 _ => GuestCommand::SuggestMany,
