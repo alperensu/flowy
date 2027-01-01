@@ -219,7 +219,6 @@ component TuneContent inherits VerticalLayout {
         on: AudioState.remember-tune;
         toggled(v) => { AudioState.set-remember-tune(v); }
     }
-    if !root.trim-first: TrimSection { }
     TuneRule { }
     Text {
         text: @tr("Ses efekti");
@@ -244,6 +243,7 @@ component TuneContent inherits VerticalLayout {
         key-step: 0.05;
         moved(v) => { AudioState.set-effect-amount(v); }
     }
+    if !root.trim-first: TrimSection { }
     TuneRule { }
     HorizontalLayout {
         Text {
