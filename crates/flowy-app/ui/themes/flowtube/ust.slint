@@ -108,6 +108,9 @@ export component Ust inherits Rectangle {
     if root.calan: Rectangle { y: root.height - 1px; height: 1px; background: Theme.separator; }
     if !root.calan: Rectangle { x: root.kenar-w - 1px; width: 1px; background: Theme.separator; }
 
+    // Çekmece açıkken çubuğun boş yerine tıklamak da onu kapatır.
+    if Flowtube.cekmece: TouchArea { clicked => { Flowtube.cekmece = false; AppState.restore-focus(); } }
+
     Simge {
         x: root.bas - 6px;
         y: 14px;
