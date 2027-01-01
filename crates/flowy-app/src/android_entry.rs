@@ -401,6 +401,7 @@ fn restore_queue(store: &Store, handle: &ControllerHandle) {
         start: 0,
         source: crate::pages::settings::source_from_string(&q.source),
         position_ms: q.position_ms,
+        from_source: q.from_source,
     });
 }
 

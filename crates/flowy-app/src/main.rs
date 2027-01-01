@@ -334,6 +334,7 @@ fn restore_queue(store: &Store, handle: &ControllerHandle) {
         start: 0,
         source: flowy_app::pages::settings::source_from_string(&q.source),
         position_ms: q.position_ms,
+        from_source: q.from_source,
     });
     if plan.resume {
         // Çekirdek yükleme bitince çalmaya başlar (duraklatılmış yükleme sürerken Play hatırlanır).
@@ -1525,6 +1526,7 @@ mod tests {
             tracks: Vec::new(),
             source: "single".into(),
             position_ms: 42,
+            from_source: Vec::new(),
         };
         store.set(keys::LAST_QUEUE, &old).unwrap();
 

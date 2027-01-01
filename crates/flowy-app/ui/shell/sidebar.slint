@@ -416,7 +416,16 @@ component SideFolderRow inherits Rectangle {
     // Klavyeyle açıp kapatınca satırlar yeniden kurulur; odak bu klasöre geri döner.
     in property <bool> refocus;
     callback toggle(bool);
-    init => { if root.refocus { keys.focus(); } }
+    // Odak isteği tek kullanımlıktır: satır alınca ya da odak başka yere gidince düşer.
+    callback refocus-done();
+    init => {
+        if root.refocus {
+            keys.focus();
+            root.refocus-done();
+        }
+    }
+    property <bool> focused: keys.has-focus;
+    changed focused => { if !self.focused { root.refocus-done(); } }
     property <length> thumb: Theme.kind == 0 ? (!root.compact && LibraryState.density == 0 ? 24px : 32px) : 40px;
     height: root.thumb + 12px;
     border-radius: Theme.corner(8px);
@@ -715,6 +724,7 @@ export component Sidebar inherits GlassPanel {
                     root.focus-folder = keyboard ? s.klasor : 0;
                     Plakci.klasor-degistir(s.klasor);
                 }
+                refocus-done => { root.focus-folder = 0; }
               }
               if s.tur != 1 && item.id != "": LibraryRow {
                 item: item;

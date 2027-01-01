@@ -267,6 +267,10 @@ pub struct SavedQueue {
     /// `pages::settings::source_to_string`.
     pub source: String,
     pub position_ms: u64,
+    /// `tracks` ile satır satır: kaynağın kendi şarkısı (elle eklenen değil). Eski kayıtta yoktur;
+    /// o zaman hiçbiri kaynağa sayılmaz.
+    #[serde(default)]
+    pub from_source: Vec<bool>,
 }
 
 /// Kayıtlı kuyruğun ayrıştırılmadan önceki en büyük boyutu.
@@ -280,7 +284,10 @@ impl SavedQueue {
     pub fn from_snapshot(s: flowy_core::QueueSnapshot) -> SavedQueue {
         let mut tracks = s.tracks;
         tracks.truncate(SAVED_QUEUE_MAX);
+        let mut from_source = s.from_source;
+        from_source.truncate(SAVED_QUEUE_MAX);
         SavedQueue {
+            from_source,
             tracks,
             source: crate::pages::settings::source_to_string(&s.source),
             position_ms: s.position_ms,
@@ -298,8 +305,16 @@ impl SavedQueue {
                 && t.thumbnails.len() <= 16
                 && t.thumbnails.iter().all(|th| th.url.len() <= 2048)
         };
+        // İşaretler kalan şarkılarla satır satır kalır; uzunluklar tutmuyorsa hiçbiri sayılmaz.
+        if self.from_source.len() == self.tracks.len() {
+            let mut keep = self.tracks.iter().map(ok);
+            self.from_source.retain(|_| keep.next().unwrap_or(false));
+        } else {
+            self.from_source.clear();
+        }
         self.tracks.retain(ok);
         self.tracks.truncate(SAVED_QUEUE_MAX);
+        self.from_source.truncate(SAVED_QUEUE_MAX);
         if self.source.len() > TEXT_MAX {
             self.source = "single".into();
         }
@@ -687,6 +702,17 @@ impl Shell {
         handle.try_send(cmd)
     }
 
+    /// Kullanıcının seçimi olmayan komut (sessize alınca duraklatma): bekleyen çalma seçimi
+    /// düşmez.
+    fn send_automatic(&self, cmd: AppCommand) -> bool {
+        if crate::listen_together::guest_blocks(&cmd) {
+            return false;
+        }
+        self.handle
+            .as_ref()
+            .is_some_and(|h| h.try_send_automatic(cmd))
+    }
+
     pub fn show_toast(&mut self, text: &str) {
         // Oyun sırasında bildirim gösterilmez (oyunun üstünde çizim ve dikkat dağıtma yok).
         if crate::game::ui_quiet() {
@@ -1021,9 +1047,9 @@ impl Shell {
         self.commit_volume(next);
         if self.prefs.pause_on_mute {
             if next == 0.0 && self.playing {
-                self.paused_by_mute = self.try_send(AppCommand::TogglePlay);
+                self.paused_by_mute = self.send_automatic(AppCommand::TogglePlay);
             } else if next > 0.0 && std::mem::take(&mut self.paused_by_mute) && !self.playing {
-                self.send(AppCommand::TogglePlay);
+                self.send_automatic(AppCommand::TogglePlay);
             }
         }
         next
@@ -1355,6 +1381,9 @@ impl Shell {
                 track_id,
                 prepared_at,
             } => flowy_import::counter::submit(&artist_id, track_id.as_deref(), prepared_at),
+            CoreEvent::SourcePlayed(source) => {
+                crate::pages::controller::post_pages(move |p| p.on_source_played(&source));
+            }
         }
     }
 
@@ -1950,93 +1979,18 @@ pub fn load_sidebar_with_folders(
         crate::warn(format!("dinlenme sayıları okunamadı: {e:#}"));
         Default::default()
     });
-    let (followed, auto) = crate::pages::sidebar_artists::sidebar_artists(store, &pinned_artists);
-    let artist_row = |id: String, name: String, art: &str, auto: bool| SidebarEntry {
-        kind: "artist".into(),
-        title: name,
-        subtitle: t("Sanatçı").to_string(),
-        art_url: crate::images::photo_key(art),
-        menu_id: id.clone(),
-        id,
-        section: 1,
-        auto,
-        ..Default::default()
-    };
-    let mut mixed: Vec<SidebarEntry> = Vec::new();
-    for e in followed
-        .into_iter()
-        .map(|f| artist_row(f.id, f.name, &f.art_url, false))
-        .chain(
-            auto.into_iter()
-                .map(|a| artist_row(a.id, a.name, &a.art_url, true)),
-        )
-    {
-        mixed.push(e);
-    }
+    let (mut mixed, remote) =
+        followed_and_played(store, &pinned_artists, &pinned_albums, &played, &stats);
+    // Yerel listeler sanatçılarla çalınanların arasında: oynatılmayanlar bu sırayla kalır.
     mixed.extend(playlists.iter().filter(|p| !p.pinned).map(item));
-    // Çalınmış albüm ve uzak çalma listeleri: ad ve kapak oynatırken kaydedilir, ağ gerekmez.
-    // Profilinden çalınmış ama takip edilmeyen sanatçı da adıyla ve kapağıyla girer; "Kitaplıktan
-    // kaldır" ile gizlenen geri gelmez, ayar kapalıysa hiçbiri girmez.
-    let shown: std::collections::HashSet<String> = mixed
-        .iter()
-        .filter(|e| e.kind == "artist")
-        .map(|e| e.id.clone())
-        .collect();
-    let artists_on = crate::pages::sidebar_artists::auto_enabled(store);
-    let removed = crate::pages::sidebar_artists::prefs(store).removed;
-    let candidates: Vec<&flowy_store::PlayedSource> = played
-        .iter()
-        .filter(|p| !p.title.is_empty())
-        .filter(|p| match p.kind.as_str() {
-            "album" => !pinned_albums.contains(&p.key),
-            "playlist" => true,
-            "artist" => {
-                artists_on
-                    && !shown.contains(&p.key)
-                    && !pinned_artists.contains(&p.key)
-                    && !removed.contains(&p.key)
-                    && !crate::pages::sidebar_artists::is_hidden(&blocked, &p.key, &p.title)
-            }
-            _ => false,
-        })
-        .collect();
-    // Sınır en yenileri tutar; en çok dinlenenler sınırın gerisinde kalsa da girer.
-    let mut top: Vec<_> = candidates
-        .iter()
-        .filter_map(|p| {
-            let stat = *stats.get(&(p.kind.clone(), p.key.clone()))?;
-            (stat.0 > 0).then_some((stat, (p.kind.as_str(), p.key.as_str())))
-        })
-        .collect();
-    top.sort_by_key(|(stat, _)| std::cmp::Reverse(*stat));
-    top.truncate(crate::pages::library::TOP_PLAYED);
-    for (_, p) in candidates.iter().enumerate().filter(|(i, p)| {
-        *i < PLAYED_REMOTE_MAX
-            || top
-                .iter()
-                .any(|(_, k)| *k == (p.kind.as_str(), p.key.as_str()))
-    }) {
-        if p.kind == "artist" {
-            mixed.push(artist_row(p.key.clone(), p.title.clone(), &p.art_url, true));
-            continue;
+    mixed.extend(remote);
+    for e in &mut mixed {
+        if e.kind != "playlist" {
+            e.art_url = match e.kind.as_str() {
+                "artist" => crate::images::photo_key(&e.art_url),
+                _ => side_art(&e.art_url),
+            };
         }
-        let album = p.kind == "album";
-        let subtitle = match (album, p.subtitle.trim()) {
-            (true, artist) if !artist.is_empty() => tf("Albüm • {artist}", &[("artist", &artist)]),
-            (true, _) => t("Albüm").to_string(),
-            (false, _) => t("Çalma listesi").to_string(),
-        };
-        mixed.push(SidebarEntry {
-            // "rplaylist": uzak çalma listesi (yerel liste "playlist").
-            kind: if album { "album" } else { "rplaylist" }.into(),
-            id: p.key.clone(),
-            title: p.title.clone(),
-            subtitle,
-            art_url: side_art(&p.art_url),
-            menu_id: p.key.clone(),
-            section: 1,
-            ..Default::default()
-        });
     }
     rank_rows(&mut mixed, &stats, &played);
     let mut lists = crate::pages::library::most_played(mixed, |e| {
@@ -2048,6 +2002,112 @@ pub fn load_sidebar_with_folders(
         }
     }
     (pinned, lists, folders)
+}
+
+/// Kenar çubuğunun ve "En çok dinlenenler" kitaplık sayfasının ortak adayları: takip edilen ve
+/// otomatik sanatçılar ile çalınmış albüm, uzak liste ve sanatçılar (sabitlenenler hariç).
+/// Kapak adresleri ham gelir; yerel listeleri çağıran ekler.
+pub(crate) fn followed_and_played(
+    store: &flowy_store::Store,
+    pinned_artists: &std::collections::HashSet<String>,
+    pinned_albums: &std::collections::HashSet<String>,
+    played: &[flowy_store::PlayedSource],
+    stats: &flowy_store::SourceStats,
+) -> (Vec<SidebarEntry>, Vec<SidebarEntry>) {
+    let blocked = crate::pages::sidebar_artists::hidden_set(store);
+    let (followed, auto) = crate::pages::sidebar_artists::sidebar_artists(store, pinned_artists);
+    let artist_row = |id: String, name: String, art: String, auto: bool| SidebarEntry {
+        kind: "artist".into(),
+        title: name,
+        subtitle: t("Sanatçı").to_string(),
+        art_url: art,
+        menu_id: id.clone(),
+        id,
+        section: 1,
+        auto,
+        ..Default::default()
+    };
+    let artists: Vec<SidebarEntry> = followed
+        .into_iter()
+        .map(|f| artist_row(f.id, f.name, f.art_url, false))
+        .chain(
+            auto.into_iter()
+                .map(|a| artist_row(a.id, a.name, a.art_url, true)),
+        )
+        .collect();
+    // Çalınmış albüm ve uzak çalma listeleri: ad ve kapak oynatırken kaydedilir, ağ gerekmez.
+    // Profilinden çalınmış ama takip edilmeyen sanatçı da adıyla ve kapağıyla girer; "Kitaplıktan
+    // kaldır" ile gizlenen geri gelmez, ayar kapalıysa hiçbiri girmez.
+    let shown: std::collections::HashSet<&str> = artists.iter().map(|e| e.id.as_str()).collect();
+    let artists_on = crate::pages::sidebar_artists::auto_enabled(store);
+    let removed = crate::pages::sidebar_artists::prefs(store).removed;
+    let mut candidates: Vec<&flowy_store::PlayedSource> = played
+        .iter()
+        .filter(|p| !p.title.is_empty())
+        .filter(|p| match p.kind.as_str() {
+            "album" => !pinned_albums.contains(&p.key),
+            "playlist" => true,
+            "artist" => {
+                artists_on
+                    && !shown.contains(p.key.as_str())
+                    && !pinned_artists.contains(&p.key)
+                    && !removed.contains(&p.key)
+                    && !crate::pages::sidebar_artists::is_hidden(&blocked, &p.key, &p.title)
+            }
+            _ => false,
+        })
+        .collect();
+    let stat = |p: &flowy_store::PlayedSource| stats.get(&(p.kind.clone(), p.key.clone()));
+    // Aday kümesi de sıra gibi dondurulmuştur: sınır, görüntüdeki zamanlarla hesaplanır. Görüntüden
+    // sonra ilk kez çalınanlar sona eklenir, kimseyi dışarı itmez.
+    candidates.sort_by_key(|p| std::cmp::Reverse(stat(p).map(|s| s.1)));
+    let known = candidates.iter().filter(|p| stat(p).is_some()).count();
+    // Sınır en yenileri tutar; en çok dinlenenler sınırın gerisinde kalsa da girer.
+    let mut top: Vec<_> = candidates
+        .iter()
+        .filter_map(|p| {
+            let stat = *stat(p)?;
+            (stat.0 > 0).then_some((stat, (p.kind.as_str(), p.key.as_str())))
+        })
+        .collect();
+    top.sort_by_key(|(stat, _)| std::cmp::Reverse(*stat));
+    top.truncate(crate::pages::library::TOP_PLAYED);
+    let mut remote = Vec::new();
+    for (_, p) in candidates.iter().enumerate().filter(|(i, p)| {
+        *i < PLAYED_REMOTE_MAX.min(known)
+            || (*i >= known && *i < known + PLAYED_REMOTE_MAX)
+            || top
+                .iter()
+                .any(|(_, k)| *k == (p.kind.as_str(), p.key.as_str()))
+    }) {
+        if p.kind == "artist" {
+            remote.push(artist_row(
+                p.key.clone(),
+                p.title.clone(),
+                p.art_url.clone(),
+                true,
+            ));
+            continue;
+        }
+        let album = p.kind == "album";
+        let subtitle = match (album, p.subtitle.trim()) {
+            (true, artist) if !artist.is_empty() => tf("Albüm • {artist}", &[("artist", &artist)]),
+            (true, _) => t("Albüm").to_string(),
+            (false, _) => t("Çalma listesi").to_string(),
+        };
+        remote.push(SidebarEntry {
+            // "rplaylist": uzak çalma listesi (yerel liste "playlist").
+            kind: if album { "album" } else { "rplaylist" }.into(),
+            id: p.key.clone(),
+            title: p.title.clone(),
+            subtitle,
+            art_url: p.art_url.clone(),
+            menu_id: p.key.clone(),
+            section: 1,
+            ..Default::default()
+        });
+    }
+    (artists, remote)
 }
 
 /// İlk yükleme ve indirme olayları aynı koleksiyon kimliklerini kullanır.
@@ -2162,5 +2222,41 @@ fn playlist_item(
         section: 1,
         count: i32::try_from(p.track_count).unwrap_or(i32::MAX),
         ..Default::default()
+    }
+}
+
+#[cfg(test)]
+mod saved_queue_source_marks {
+    use super::SavedQueue;
+
+    #[test]
+    fn an_old_record_has_no_marks_and_a_new_one_keeps_them_in_step() {
+        let old = r#"{"tracks":[],"source":"single","position_ms":0}"#;
+        let old: SavedQueue = serde_json::from_str(old).expect("eski kayıt");
+        assert!(old.from_source.is_empty());
+        let track = |id: &str| flowy_plugin_api::Track {
+            id: id.into(),
+            provider: "fake".into(),
+            title: String::new(),
+            artists: Vec::new(),
+            album: None,
+            duration_ms: None,
+            thumbnails: Vec::new(),
+            explicit: false,
+            view_count: None,
+        };
+        let mut q = SavedQueue {
+            tracks: vec![track("a"), track(&"x".repeat(300)), track("c")],
+            source: "single".into(),
+            position_ms: 0,
+            from_source: vec![true, false, true],
+        };
+        let json = serde_json::to_string(&q).unwrap();
+        assert_eq!(serde_json::from_str::<SavedQueue>(&json).unwrap(), q);
+        // Atılan şarkının işareti de atılır.
+        q = q.sanitized();
+        assert_eq!(q.from_source, [true, true]);
+        q.from_source.pop();
+        assert!(q.sanitized().from_source.is_empty());
     }
 }

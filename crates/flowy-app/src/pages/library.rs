@@ -744,6 +744,62 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
 }
 
+/// Kenar çubuğundaki takip edilen sanatçılar ile çalınmış albüm, uzak liste ve sanatçılar, kart
+/// bilgisi olarak: (tür, kimlik, ad, alt yazı, kapak). Depo iş parçacığında okunur.
+pub fn mixed_cards(
+    store: &flowy_store::Store,
+    stats: &flowy_store::SourceStats,
+) -> Vec<[String; 5]> {
+    let pins = store.pinned().unwrap_or_default();
+    let keys = |kind: PinKind| -> HashSet<String> {
+        pins.iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| id.clone())
+            .collect()
+    };
+    let played = store.played_sources().unwrap_or_default();
+    let (artists, remote) = crate::bridge::followed_and_played(
+        store,
+        &keys(PinKind::Artist),
+        &keys(PinKind::Album),
+        &played,
+        stats,
+    );
+    artists
+        .into_iter()
+        .chain(remote)
+        .map(|e| {
+            let kind = if e.kind == "rplaylist" {
+                "playlist".to_string()
+            } else {
+                e.kind
+            };
+            [kind, e.id, e.title, e.subtitle, e.art_url]
+        })
+        .collect()
+}
+
+/// [`mixed_cards`] satırlarını sayfada henüz olmayan kartlar olarak ekler.
+pub fn append_mixed(cards: &mut Vec<CardItem>, mixed: Vec<[String; 5]>) {
+    for [kind, id, title, subtitle, art] in mixed {
+        if cards
+            .iter()
+            .any(|c| c.kind.as_str() == kind && c.id.as_str() == id)
+        {
+            continue;
+        }
+        let round = kind == "artist";
+        cards.push(card(&kind, id, title, subtitle, round, art));
+    }
+}
+
+/// Ters sıra, masaüstünde de telefonda da; elle sıra (4) ters çevrilmez.
+pub fn reverse_if_descending(cards: &mut [CardItem], sort: i32, descending: bool) {
+    if sort != 4 && descending {
+        cards.reverse();
+    }
+}
+
 /// "En çok dinlenenler" sırasının baş tarafındaki öğe sayısı.
 pub const TOP_PLAYED: usize = 5;
 
@@ -818,7 +874,11 @@ pub fn most_played_cards(
             }
             None
         });
-        if let Some(card) = card {
+        // Sabitlenmiş liste zaten yukarıda: içinde durduğu klasörü öne taşıyıp yer harcamaz.
+        let pinned = pins
+            .iter()
+            .any(|(k, i)| *k == PinKind::Playlist && *i == id);
+        if let Some(card) = card.filter(|_| !pinned) {
             let (plays, at) = stat("local", &id);
             leaves.push((card, plays, at));
         }
@@ -1498,6 +1558,89 @@ mod tests {
             .collect();
         assert_eq!(names, ["sayılı", "yeni", "eski"]);
     }
+    #[test]
+    fn reversing_applies_to_every_order_but_the_manual_one() {
+        let names = |sort, descending| {
+            let mut cards: Vec<CardItem> = ["a", "b"]
+                .iter()
+                .map(|n| {
+                    card(
+                        "local",
+                        (*n).into(),
+                        String::new(),
+                        String::new(),
+                        false,
+                        String::new(),
+                    )
+                })
+                .collect();
+            reverse_if_descending(&mut cards, sort, descending);
+            cards.iter().map(|c| c.id.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(SORT_MOST_PLAYED, true), ["b", "a"]);
+        assert_eq!(names(SORT_MOST_PLAYED, false), ["a", "b"]);
+        assert_eq!(names(4, true), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_all_view_gets_the_sidebars_candidates_once() {
+        use flowy_store::PinKind;
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        s.touch_played_source("album", "al", "Albüm", "Biri", "http://a")
+            .unwrap();
+        s.touch_played_source("playlist", "PL1", "Uzak", "", "")
+            .unwrap();
+        s.touch_played_source("artist", "UC1", "Sanatçı", "", "")
+            .unwrap();
+        s.touch_played_source("album", "sabit", "Sabitli", "", "")
+            .unwrap();
+        s.set_pinned(PinKind::Album, "sabit", true).unwrap();
+        let mixed = mixed_cards(&s, &s.source_stats().unwrap());
+        let mut cards = vec![card(
+            "album",
+            "al".into(),
+            "Albüm".into(),
+            String::new(),
+            false,
+            String::new(),
+        )];
+        append_mixed(&mut cards, mixed);
+        let mut got: Vec<String> = cards
+            .iter()
+            .map(|c| format!("{}:{}", c.kind, c.id))
+            .collect();
+        got.sort();
+        assert_eq!(got, ["album:al", "artist:UC1", "playlist:PL1"]);
+        assert!(cards.iter().find(|c| c.kind == "artist").unwrap().round);
+    }
+
+    #[test]
+    fn a_pinned_list_does_not_drag_its_folder_forward() {
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        let folder = s.create_folder("Klasör", None).unwrap();
+        let pinned = s.create_playlist("Sabit", Some(folder)).unwrap();
+        s.create_playlist("İçerdeki", Some(folder)).unwrap();
+        let other = s.create_playlist("Diğer", None).unwrap();
+        s.set_pinned(PinKind::Playlist, &pinned.to_string(), true)
+            .unwrap();
+        let playlists = s.playlists_sorted(LibrarySort::Recent).unwrap();
+        let folders = s.folders().unwrap();
+        let cards = vec![
+            folder_card(&folders[0], 2, 0),
+            local_card(playlists.iter().find(|p| p.id == other).unwrap(), false, ""),
+        ];
+        let stats: flowy_store::SourceStats = [
+            (("local".to_string(), pinned.to_string()), (9, 20)),
+            (("local".to_string(), other.to_string()), (1, 10)),
+        ]
+        .into_iter()
+        .collect();
+        let pins = s.pinned().unwrap();
+        let out = most_played_cards(cards, &playlists, &folders, &pins, &stats);
+        assert_eq!(out[0].kind.as_str(), "local");
+        assert_eq!(out[1].kind.as_str(), "folder");
+    }
+
     #[test]
     fn a_folder_stands_at_its_first_list_and_keeps_its_lists_inside() {
         let s = flowy_store::Store::open_in_memory().unwrap();

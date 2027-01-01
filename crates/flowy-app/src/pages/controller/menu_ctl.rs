@@ -960,7 +960,6 @@ impl PagesCtl {
                 subtitle: card.subtitle.to_string(),
                 art_url: card.art_url.to_string(),
             };
-            self.record_played(&source, Some(&meta));
             let ticket = self.begin_play();
             self.resolve_card(
                 card,
@@ -968,6 +967,7 @@ impl PagesCtl {
                     shuffle: false,
                     source,
                     ticket,
+                    meta: Some(meta),
                 },
             );
         } else {
@@ -1039,7 +1039,6 @@ impl PagesCtl {
                             .unwrap_or_else(|| card.subtitle.to_string()),
                         art_url: card.art_url.to_string(),
                     };
-                    self.record_played(&source, Some(&meta));
                     let ticket = self.begin_play();
                     self.resolve_card(
                         card,
@@ -1047,6 +1046,7 @@ impl PagesCtl {
                             shuffle,
                             source,
                             ticket,
+                            meta: Some(meta),
                         },
                     );
                 }

@@ -62,6 +62,8 @@ pub(super) enum Add {
         source: QueueSource,
         /// `begin_play` sırası: şarkılar gelene kadar başka bir şey seçildiyse çalınmaz.
         ticket: u64,
+        /// Kaynağın adı ve kapağı (`record_played`).
+        meta: Option<crate::pages::library::PinMeta>,
     },
     /// Bağlam menüsü: koleksiyonu indir / indirmeyi kaldır / sürdür.
     Download(DlTarget),
@@ -762,6 +764,7 @@ impl PagesCtl {
                 shuffle,
                 source,
                 ticket,
+                meta,
             } => {
                 // "Bu sanatçıyı çalma": engelli sanatçıların şarkıları başlangıçta da yer almaz.
                 self.store(move |st| {
@@ -776,7 +779,7 @@ impl PagesCtl {
                     };
                     post_pages(move |p| {
                         if p.still_wanted(ticket) {
-                            p.play_collection(tracks, shuffle, source);
+                            p.play_collection(tracks, shuffle, source, meta.as_ref());
                         }
                     });
                 });
@@ -968,10 +971,16 @@ impl PagesCtl {
     /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.
     /// Aktarma penceresinden gelen listeyi (paylaşım dosyası) kaydetmeden çalar.
     pub fn play_imported(&mut self, tracks: Vec<Track>) {
-        self.play_collection(tracks, false, QueueSource::Search);
+        self.play_collection(tracks, false, QueueSource::Search, None);
     }
 
-    fn play_collection(&mut self, tracks: Vec<Track>, shuffle: bool, source: QueueSource) {
+    fn play_collection(
+        &mut self,
+        tracks: Vec<Track>,
+        shuffle: bool,
+        source: QueueSource,
+        meta: Option<&crate::pages::library::PinMeta>,
+    ) {
         let n = tracks.len();
         if n == 0 {
             toast("Çalınacak şarkı yok");
@@ -988,6 +997,8 @@ impl PagesCtl {
         } else {
             0
         };
+        // Ad ve kapak, bağlamın hemen önünden gider.
+        self.record_played(&source, meta);
         for cmd in super::play_context_commands(tracks, start, source, shuffle.then_some(true)) {
             self.send(cmd);
         }
@@ -1461,6 +1472,37 @@ mod sidebar_order_tests {
         let remote_rows = lists.iter().filter(|e| e.kind == "rplaylist").count();
         assert_eq!(remote_rows, 30);
         assert_eq!(lists[0].title, "L39");
+    }
+
+    #[test]
+    fn new_plays_neither_reorder_nor_evict_rows_until_the_order_is_refreshed() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let now = Arc::new(AtomicI64::new(1));
+        let clock = now.clone();
+        let s = Store::open_in_memory()
+            .unwrap()
+            .with_clock(Arc::new(move || clock.fetch_add(1, Ordering::SeqCst)));
+        let play = |key: String| {
+            s.touch_played_source("playlist", &key, &key, "", "")
+                .unwrap();
+        };
+        for i in 0..30 {
+            play(format!("PL{i}"));
+        }
+        s.refresh_source_stats().unwrap();
+        let before = titles(&load_sidebar(&s).1);
+        assert_eq!(before.len(), 30);
+        for i in 30..35 {
+            play(format!("PL{i}"));
+        }
+        let after = titles(&load_sidebar(&s).1);
+        assert_eq!(after[..30], before[..]);
+        assert_eq!(after.len(), 35);
+        s.refresh_source_stats().unwrap();
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(lists.len(), 30);
+        assert_eq!(lists[0].title, "PL34");
     }
 
     #[test]
