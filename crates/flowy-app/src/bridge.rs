@@ -2001,7 +2001,7 @@ pub fn load_sidebar_with_folders(
         })
         .collect();
     // Sınır en yenileri tutar; en çok dinlenenler sınırın gerisinde kalsa da girer.
-    let mut top: Vec<((u32, i64), (&str, &str))> = candidates
+    let mut top: Vec<_> = candidates
         .iter()
         .filter_map(|p| {
             let stat = *stats.get(&(p.kind.clone(), p.key.clone()))?;
