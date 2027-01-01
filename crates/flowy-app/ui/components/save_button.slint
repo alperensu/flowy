@@ -45,11 +45,20 @@ export component SaveButton inherits Rectangle {
         triggered => { root.popping = false; }
     }
 
+    // Flowfy: dolu onay yeşil daire, içi siyah tiktir; çevresindeki boş pay kadar büyük çizilir.
+    property <bool> dolu: Theme.kind == 7 && root.saved && !root.heart;
+    property <length> cizim: root.dolu ? root.icon-size * 1.09 : root.icon-size;
+    if root.dolu: Rectangle {
+        width: root.icon-size * 0.6;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #000000;
+    }
     Image {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: root.icon-size;
-        height: root.icon-size;
+        width: root.cizim;
+        height: root.cizim;
         source: root.heart ? (root.saved ? @image-url("../icons/heart-fill.svg") : @image-url("../icons/heart.svg")) : root.saved ? @image-url("../icons/circle-check-fill.svg") : @image-url("../icons/circle-plus.svg");
         colorize: root.saved ? (Theme.kind == 0 && !Theme.siyah ? root.colors.normal : root.colors.active) : root.colors.secondary;
         transform-scale: (ta.pressed ? 0.9 : 1.0) * (1 + (Phone.active ? 0.3 : 0.1) * sin(root.p * 180deg));

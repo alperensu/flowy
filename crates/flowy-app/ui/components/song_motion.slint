@@ -77,7 +77,7 @@ export component SongIdentity inherits Rectangle {
     in property <ControlColors> colors: Theme.controls;
     in property <bool> large: false;
     // Temanın kendi yerleşimi başka ölçü isterse; varsayılanlar ortak ölçülerdir.
-    in property <length> title-size: root.large ? (Theme.kind == 0 ? 34px * Settings.text-scale : Theme.fs-28) : Theme.fs-15;
+    in property <length> title-size: root.large ? (Theme.siyah ? Theme.fs-28 : Theme.kind == 0 ? 34px * Settings.text-scale : Theme.fs-28) : Theme.fs-15;
     in property <int> title-weight: Theme.w-strong;
     in property <length> artist-size: root.large ? Theme.fs-15 : Theme.fs-13;
     // Kapak panosu üstünde sanatçı satırı düz gri yerine panoya göre karışmış yazı rengi alır.

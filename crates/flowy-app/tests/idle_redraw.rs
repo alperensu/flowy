@@ -32,14 +32,14 @@ fn advance() {
 }
 
 /// Sonlu geçişler (sayfa solması vb.) bitene dek çizer; hiç bitmezse sürekli yeniden çizim var demektir.
-fn settle_frames(window: &MinimalSoftwareWindow) {
+fn settle_frames(window: &MinimalSoftwareWindow, why: &str) {
     for _ in 0..40 {
         advance();
         if !frame(window) {
             return;
         }
     }
-    panic!("hareket hiç bitmedi: sürekli yeniden çizim");
+    panic!("{why}: hareket hiç bitmedi, sürekli yeniden çizim");
 }
 
 #[test]
@@ -70,7 +70,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     assert!(frame(&window), "ilk çizim");
 
     // Açılış geçişleri (sayfa solması vb.) bitene dek bekle; sonra boşta çizim kalmamalı.
-    settle_frames(&window);
+    settle_frames(&window, "açılış");
     // Duraklatılmış: zaman geçer, hiçbir şey yeniden çizilmez.
     for _ in 0..4 {
         advance();
@@ -80,13 +80,13 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     assert_eq!(a.get_audio_level(), 0.0);
     // Karşılama boş durumu da (eskiden "nefes" alırdı) boşta durur.
     ui.global::<HomeState>().set_status(3);
-    settle_frames(&window);
+    settle_frames(&window, "boş durum");
     for _ in 0..3 {
         advance();
         assert!(!frame(&window), "boş durum boştayken yeniden çizildi");
     }
     ui.global::<HomeState>().set_status(1);
-    settle_frames(&window);
+    settle_frames(&window, "ana sayfa");
 
     // Çalıyor ve görünür: saat ilerler, düzey örneklenir, pencere yeniden çizilir.
     now.playing = true;
@@ -104,7 +104,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     a.set_window_minimized(true);
     advance();
     assert_eq!(a.get_audio_level(), 0.0);
-    settle_frames(&window);
+    settle_frames(&window, "küçültülmüş");
     let phase = a.get_ambient_phase();
     for _ in 0..3 {
         advance();
@@ -121,7 +121,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     assert!(a.get_ambient_phase() > phase);
     g.set_motion_level(0);
     advance();
-    settle_frames(&window);
+    settle_frames(&window, "hareket kapalı");
     let phase = a.get_ambient_phase();
     for _ in 0..3 {
         advance();
@@ -154,7 +154,7 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     assert!(frame(&window), "çalarken plak dönmedi");
     let stopped = |why: &str| {
         advance();
-        settle_frames(&window);
+        settle_frames(&window, why);
         let phase = a.get_ambient_phase();
         for _ in 0..3 {
             advance();
@@ -314,6 +314,10 @@ fn idle_app_does_not_redraw_and_motion_runs_only_while_visible_and_playing() {
     g.set_rhythm_pulse(false);
     g.set_seasonal_effect(0);
     g.set_motion_level(2);
+    // Uzun ad çalarken kendiliğinden kayar; burada ölçülen, ad sığdığında hiçbir şeyin çizilmemesidir.
+    let mut track = a.get_now();
+    track.title = "Kısa ad".into();
+    a.set_now(track);
     theme.set_kind(7);
     stopped("Flowfy çalarken");
     let mut track = a.get_now();
@@ -478,7 +482,7 @@ fn idle_cpu_samples_with_and_without_jelly() {
 
     for enabled in [false, true] {
         a.set_enabled(enabled);
-        settle_frames(&window);
+        settle_frames(&window, "geçiş");
         let start = cpu();
         for _ in 0..25 {
             advance();

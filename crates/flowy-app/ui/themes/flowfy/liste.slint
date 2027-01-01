@@ -18,6 +18,8 @@ component Ad inherits Text {
 
 // Sıralama: seçili sıranın adı ve liste simgesi.
 export component Sirala inherits Rectangle {
+    // Dar pencerede ad yazılmaz, yalnız simge kalır (ad erişilebilirlik etiketinde durur).
+    in property <bool> dar;
     property <string> ad: PhoneList.sort-names[clamp(DetailState.sort-field, 0, PhoneList.sort-names.length - 1)];
     property <color> renk: ta.has-hover ? Theme.text : Theme.text-2;
     width: ic.preferred-width;
@@ -28,7 +30,7 @@ export component Sirala inherits Rectangle {
         padding-left: 8px;
         padding-right: 8px;
         spacing: 8px;
-        Text { text: root.ad; font-size: Flowfy.yazi(14px); color: root.renk; vertical-alignment: center; }
+        if !root.dar: Text { text: root.ad; font-size: Flowfy.yazi(14px); color: root.renk; vertical-alignment: center; }
         VerticalLayout {
             alignment: center;
             Image { width: 18px; height: 18px; source: @image-url("../../icons/list.svg"); colorize: root.renk; }
@@ -288,7 +290,7 @@ export component FlowfyBaslik inherits Rectangle {
                     }
                 }
             }
-            if PhoneList.can-sort: Sirala { }
+            if PhoneList.can-sort: Sirala { dar: root.width < 640px; }
         }
         if DetailState.selected-count > 0: HorizontalLayout {
             spacing: 12px;

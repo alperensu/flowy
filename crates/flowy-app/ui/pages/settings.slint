@@ -94,7 +94,7 @@ component PresetCard inherits Rectangle {
     preferred-width: 0px;
     horizontal-stretch: 1;
     border-radius: Theme.corner(14px);
-    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.group-fill);
+    background: Theme.siyah ? (root.hot ? Theme.hover : transparent) : root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.group-fill);
     border-width: root.selected ? 1.5px : 1px;
     border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.siyah ? Theme.separator : Theme.text.with-alpha(0.071));
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
@@ -173,7 +173,7 @@ component PresetCard inherits Rectangle {
                 width: 16px;
                 height: 16px;
                 y: (parent.height - self.height) / 2;
-                border-radius: Theme.corner(8px);
+                border-radius: Theme.kind == 7 ? 8px : Theme.corner(8px);
                 border-width: root.selected ? 0px : 1.5px;
                 border-color: Theme.text.with-alpha(0.251);
                 background: root.selected ? Theme.control-fill : transparent;

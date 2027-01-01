@@ -80,7 +80,7 @@ export component AccountButton inherits Rectangle {
 
     height: 32px;
     min-width: caption.preferred-width + 32px;
-    border-radius: 16px;
+    border-radius: Theme.siyah ? Theme.r-button : 16px;
     border-width: root.primary ? 0px : 1px;
     border-color: Theme.siyah ? Theme.button-edge : Theme.glass-border;
     background: !root.enabled ? Theme.text.with-alpha(0.031) : root.primary ? (hit.has-hover ? Theme.primary-hover : Theme.primary-fill) :

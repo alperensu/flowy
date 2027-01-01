@@ -412,7 +412,11 @@ impl Sahne {
                 kind: if tur == "local" { "playlist" } else { tur }.into(),
                 title: ad.into(),
                 subtitle: alt.into(),
-                art: kapak(k),
+                art: if tur == "liked" {
+                    Image::default()
+                } else {
+                    kapak(k)
+                },
                 pinned: i < 1,
                 ..Default::default()
             })
@@ -429,7 +433,8 @@ impl Sahne {
         let app = self.ui.global::<AppState>();
         app.set_route_id(if p == Page::Playlist { "local:1" } else { "" }.into());
         app.set_page(p);
-        self.kitaplik(p != Page::Home);
+        let siyah = self.ui.global::<Theme>().get_siyah();
+        self.kitaplik(p != Page::Home && !siyah);
     }
 
     fn boyut(&self, w: u32, h: u32) {

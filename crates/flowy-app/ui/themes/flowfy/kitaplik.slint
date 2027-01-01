@@ -388,7 +388,7 @@ export component Kitaplik inherits Panel {
                     if satir.klasor || (satir.caliyor && AppState.now.playing): VerticalLayout {
                         alignment: center;
                         Image {
-                            width: satir.klasor ? 12px : 16px;
+                            width: 16px;
                             height: self.width;
                             source: satir.klasor ? @image-url("../../icons/uc.svg") : @image-url("../../icons/volume-2.svg");
                             colorize: satir.klasor ? Theme.text-2 : Theme.accent;

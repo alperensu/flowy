@@ -849,13 +849,13 @@ export component CardGrid inherits AutoFlickable {
     // Fareyle basılı kaydırma kapalı: kartlar sürüklenir (tekerlek ve dokunma kaydırır).
     mouse-drag-pan-enabled: false;
     in property <bool> dense: false;
-    // Flowfy: kartlar bitişiktir, boşluk kartın kendi payından gelir.
+    // Flowfy: kartlar arasında 5 px vardır, kalan boşluk kartın kendi payından gelir.
     property <bool> duz: Theme.kind == 7;
-    property <length> ara: !root.duz ? 8px : Phone.active ? 14px : 0px;
+    property <length> ara: !root.duz ? 8px : Phone.active ? 14px : 5px;
     property <length> min-cell: root.dense ? 128px : root.duz ? 196px : 188px;
     property <int> cols: Phone.active ? max(root.duz ? 2 : 1, floor((self.width + root.ara) / (root.dense ? 116px : 176px))) : clamp(floor((self.width + root.ara) / root.min-cell), 2, 9);
     property <length> cell-w: Phone.active && !root.dense && !root.duz ? 176px : (self.width + root.ara) / root.cols;
-    property <length> cell-h: root.cell-w + 52px;
+    property <length> cell-h: root.cell-w + 52px - (root.duz && !Phone.active ? root.ara : 0px);
     content-height: ceil(root.items.length / root.cols) * root.cell-h + Theme.sp-16;
 
     for it[i] in root.items: ArtCard {

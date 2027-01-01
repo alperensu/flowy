@@ -108,7 +108,7 @@ export component Card inherits Rectangle {
         border-radius: root.round-cover ? self.width / 2 : root.duz ? Theme.r-card : Theme.r-cover-s;
         // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
         clip: !Theme.lite || root.round-cover;
-        background: root.duz ? Theme.popup : Theme.text.with-alpha(0.051);
+        background: root.duz ? Theme.popup : Theme.siyah ? #000000 : Theme.text.with-alpha(0.051);
         transform-scale: Theme.lite ? 1.0 : self.lift && Animations.jelly ? 1.035 : 1.0;
         drop-shadow-blur: self.lift && !Theme.lite ? Theme.elevation(20px) : 0px;
         drop-shadow-offset-y: self.lift && !Theme.lite ? Theme.offset-y(8px) : 0px;

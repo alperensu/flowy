@@ -111,7 +111,7 @@ export component DetailHeader inherits Rectangle {
             Text {
                 text: DetailState.title;
                 font-family: Theme.font-display;
-                font-size: root.compact ? Theme.fs-28 : Theme.kind == 0 ? Theme.fs-40 * 1.2 : Theme.fs-40;
+                font-size: root.compact ? Theme.fs-28 : Theme.siyah ? Theme.fs-40 * 1.1 : Theme.kind == 0 ? Theme.fs-40 * 1.2 : Theme.fs-40;
                 font-weight: Theme.w-strong;
                 letter-spacing: -0.6px;
                 color: Theme.text;
