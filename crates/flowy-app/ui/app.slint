@@ -393,6 +393,13 @@ export component AppWindow inherits Window {
     // Telefonda Geri tuşu kök odakta yakalanır; masaüstünde odak açan düğmeye döner.
     property <bool> headphone-open: HeadphoneState.open;
     changed headphone-open => { if root.phone { root.restore-focus(); } }
+    // Araçlar kutusu açılırken odağı içine alır; kapanınca kök odağa döner, yoksa kısayollar ölür.
+    // Klasik'te Esc ile kapanınca odağı araçlar düğmesi alır (player_bar.slint).
+    property <bool> tune-open: AudioState.tune-open;
+    changed tune-open => {
+        if self.tune-open { AudioState.tune-esc = false; }
+        else if !root.phone && !(Theme.kind == 0 && AudioState.tune-esc && !AppState.queue-open && !AppState.devices-open) { root.restore-focus(); }
+    }
     property <bool> menu-open: MenuState.open;
     changed menu-open => { if !self.menu-open { root.restore-focus(); } }
     // Palet, menü, iletişim kutusu, geri bildirim, aktarma, hesap kitaplığı, kısayol yardımı, cihaz
@@ -554,7 +561,7 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.shift && (e.text == "n" || e.text == "N" || e.text == "\u{e}") {
-                    AppState.toggle-panel();
+                    if !root.flowfy-genis { AppState.toggle-panel(); }
                     return accept;
                 }
 
@@ -573,7 +580,9 @@ export component AppWindow inherits Window {
             }
             // Alt+← geri, Alt+→ ileri (tarayıcı gibi). Modal katmanlar açıkken çalışmaz.
             if !root.phone && !root.any-modal && e.modifiers.alt && e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                AppState.panel-width = clamp(AppState.panel-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                // Flowfy'nin kayıtlı 360'ı 300 px çizilir: adım görünen genişlikten sayılır.
+                let w = clamp((root.flowfy && AppState.panel-width == 360px ? 300px : AppState.panel-width) + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                AppState.panel-width = root.flowfy && w == 360px ? 361px : w;
                 AppState.panel-width-committed(AppState.panel-width);
                 return accept;
             }
@@ -1496,12 +1505,20 @@ export component AppWindow inherits Window {
             y: root.height - root.bar-h;
             width: root.width;
             height: root.bar-h;
+            pencere-h: root.height;
         }
         if root.flowfy && !NowState.fullscreen && StoryState.slide < 0: FlowfyUst {
             x: 0;
             y: 0;
             width: root.width;
             pencere-h: root.height;
+        }
+        if root.flowfy && !NowState.fullscreen && (Flowfy.ses || Flowfy.araclar): TouchArea {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.top-y;
+            clicked => { Flowfy.kapat(); root.restore-focus(); }
         }
         if root.sinema && !NowState.fullscreen && StoryState.slide < 0: Ust {
             x: 0;

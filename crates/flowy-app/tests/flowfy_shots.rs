@@ -14,11 +14,12 @@ use flowy_app::{
 use i_slint_backend_testing::ElementQuery;
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
 use slint::platform::{
-    Platform, PlatformError, Renderer, WindowAdapter, WindowEvent, update_timers_and_animations,
+    Key, Platform, PlatformError, PointerEventButton, Renderer, WindowAdapter, WindowEvent,
+    update_timers_and_animations,
 };
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, PhysicalSize, SharedString, VecModel, Window,
-    WindowSize,
+    Color, ComponentHandle, Image, LogicalPosition, ModelRc, PhysicalSize, SharedString, VecModel,
+    Window, WindowSize,
 };
 
 struct Yuzey {
@@ -478,6 +479,42 @@ impl Sahne {
         assert!(son <= genislik, "taşma: {son} > {genislik}");
     }
 
+    fn acik(&self, etiket: &str) -> bool {
+        ElementQuery::from_root(&self.ui)
+            .match_descendants()
+            .match_accessible_label(etiket)
+            .find_first()
+            .and_then(|e| e.accessible_enabled())
+            .unwrap_or_else(|| panic!("denetim yok: {etiket}"))
+    }
+
+    fn tus(&self, tuslar: &[SharedString]) {
+        for t in tuslar {
+            let text = t.clone();
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text });
+        }
+        for t in tuslar.iter().rev() {
+            let text = t.clone();
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        }
+        self.otur();
+    }
+
+    fn tikla(&self, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        let w = self.ui.window();
+        w.dispatch_event(WindowEvent::PointerMoved { position });
+        w.dispatch_event(WindowEvent::PointerPressed { position, button });
+        w.dispatch_event(WindowEvent::PointerReleased { position, button });
+        w.dispatch_event(WindowEvent::PointerExited);
+        self.otur();
+    }
+
     fn bas(&self, etiket: &str) {
         ElementQuery::from_root(&self.ui)
             .match_descendants()
@@ -635,6 +672,7 @@ fn flowfy_shots() {
     s.akorlar();
 
     masaustu(&s);
+    davranis(&s);
     telefon(&s);
 
     // Tema değişince açık raf ve kutular geride kalmaz.
@@ -891,6 +929,196 @@ fn masaustu(s: &Sahne) {
     s.ui.global::<MenuState>().set_open(false);
 }
 
+/// İncelemede bulunan davranış hataları geri gelmesin.
+fn davranis(s: &Sahne) {
+    let app = s.ui.global::<AppState>();
+    let now = s.ui.global::<NowState>();
+    let ses = s.ui.global::<AudioState>();
+    let ayar = s.ui.global::<SettingsState>();
+    let f = s.ui.global::<Flowfy>();
+    let sayac = |kur: &dyn Fn(Rc<Cell<u32>>)| {
+        let n = Rc::new(Cell::new(0));
+        kur(n.clone());
+        n
+    };
+    let cal = sayac(&|n| app.on_toggle_play(move || n.set(n.get() + 1)));
+    let panel = sayac(&|n| app.on_toggle_panel(move || n.set(n.get() + 1)));
+    let esc = [SharedString::from(Key::Escape)];
+    let bosluk = [SharedString::from(" ")];
+    app.set_panel_open(false);
+    s.boyut(1280, 800);
+    s.sayfa(Page::Home);
+    s.otur();
+
+    // Şarkı kırpma: menüden istenince açık gelir, sonraki açılışta kapalı satırdır.
+    ses.set_song_trim_start_text("0:12".into());
+    ses.set_song_trim_end_text("3:40".into());
+    ses.set_song_trim_active(true);
+    ses.set_show_trim(true);
+    ses.set_tune_open(true);
+    s.cek("masa-kirpma", 1280, 800);
+    assert!(!ses.get_show_trim());
+    for ad in ["Başlangıcı şimdiye ayarla", "Kırpmayı sıfırla"] {
+        assert!(s.acik(ad), "{ad}");
+    }
+    ses.set_tune_open(false);
+    s.otur();
+    ses.set_tune_open(true);
+    s.otur();
+    assert!(s.var("Şarkı kırpma") && !s.var("Kırpmayı sıfırla"));
+    ses.set_song_trim_active(false);
+
+    // Kutu Esc, dış tıklama ya da bir satırıyla kapanınca kısayollar yaşar (Klasik'te de).
+    for tema in [7, 0] {
+        s.ui.global::<Theme>().set_kind(tema);
+        s.sayfa(Page::Home);
+        ses.set_tune_open(false);
+        s.otur();
+        for yol in ["esc", "dis", "satir"] {
+            cal.set(0);
+            ses.set_tune_open(true);
+            s.otur();
+            match yol {
+                "esc" => s.tus(&esc),
+                "dis" => s.tikla(300.0, 300.0),
+                _ => {
+                    s.bas("Uyku zamanlayıcısı");
+                    s.ui.global::<OptionSheet>().set_open(false);
+                    s.otur();
+                }
+            }
+            assert!(!ses.get_tune_open(), "{tema} {yol}");
+            s.tus(&bosluk);
+            assert_eq!(cal.get(), 1, "{tema} {yol}: boşluk çal/duraklat'a ulaşmadı");
+        }
+    }
+
+    // Ayarlar'a atlama eski aramayı siler ve doğru bölümü açar; bütün temalarda.
+    ayar.on_search({
+        let w = s.ui.as_weak();
+        move |q| {
+            w.unwrap()
+                .global::<SettingsState>()
+                .set_searching(!q.is_empty())
+        }
+    });
+    for tema in [0, 1, 2, 3, 7] {
+        s.ui.global::<Theme>().set_kind(tema);
+        for acikken in [false, true] {
+            s.sayfa(if acikken { Page::Settings } else { Page::Home });
+            s.otur();
+            ayar.set_category(0);
+            ayar.set_query("dil".into());
+            ayar.set_searching(true);
+            ayar.invoke_aim(3);
+            s.sayfa(Page::Settings);
+            s.cek(&format!("masa-atlama-{tema}"), 1280, 800);
+            assert!(!ayar.get_searching() && ayar.get_query().is_empty());
+            assert_eq!((ayar.get_category(), ayar.get_phone_target()), (3, -1));
+        }
+    }
+    s.sayfa(Page::Home);
+    ayar.set_query("dil".into());
+    ayar.set_searching(true);
+    s.otur();
+    s.bas("Birlikte dinle");
+    assert_eq!((ayar.get_category(), ayar.get_searching()), (10, false));
+
+    // Dar pencerede ses ve araç kutuları dışarı tıklayınca kapanır: sayfa, üst çubuk, çalar.
+    for (w, ad) in [(1000, "Ses"), (680, "Diğer araçlar")] {
+        s.boyut(w, 700);
+        s.sayfa(Page::Home);
+        s.otur();
+        let acik = || f.get_ses() || f.get_araclar();
+        for (x, y) in [(400.0, 400.0), (200.0, 60.0), (70.0, 622.0)] {
+            if ad == "Ses" {
+                f.set_ses(true);
+            } else {
+                f.set_araclar(true);
+            }
+            s.otur();
+            assert!(acik());
+            s.tikla(x, y);
+            assert!(!acik(), "{ad}: {x},{y}");
+        }
+    }
+
+    // Kütüphane sayfası bütün genişliktedir: panel düğmesi, kapak ve kısayol orada kapalıdır.
+    s.boyut(1280, 800);
+    s.sayfa(Page::Home);
+    s.otur();
+    assert!(s.acik("Şimdi çalan panelini aç"));
+    s.bas("Şimdi çalan panelini aç");
+    assert_eq!(panel.get(), 1);
+    s.sayfa(Page::Library);
+    s.otur();
+    assert!(!s.acik("Şimdi çalan panelini aç"));
+    s.bas("Şimdi çalan panelini aç");
+    let (ctrl, shift, alt) = (Key::Control.into(), Key::Shift.into(), Key::Alt.into());
+    s.tus(&[ctrl, SharedString::from(Key::Shift), "n".into()]);
+    assert_eq!(panel.get(), 1);
+
+    // Daraltma kısayolu çizilen 300 px'ten sayar.
+    s.sayfa(Page::Home);
+    app.set_panel_open(true);
+    app.set_panel_width(360.0);
+    s.otur();
+    s.tus(&[alt, shift, Key::LeftArrow.into()]);
+    assert_eq!(app.get_panel_width(), 280.0);
+    app.set_panel_width(336.0);
+    s.tus(&[Key::Alt.into(), Key::Shift.into(), Key::RightArrow.into()]);
+    assert_eq!(app.get_panel_width(), 361.0);
+    app.set_panel_width(360.0);
+    app.set_panel_open(false);
+
+    // Yerel müzik sayfasında klasör ekleme ve yeniden tarama ⋯ menüsündedir.
+    let d = s.ui.global::<DetailState>();
+    let tur = d.get_kind();
+    d.set_kind("locallib".into());
+    s.sayfa(Page::Playlist);
+    s.otur();
+    s.bas("Diğer seçenekler");
+    let secenek = s.ui.global::<OptionSheet>();
+    assert!(secenek.get_open());
+    assert_eq!(secenek.get_owner(), "local-files");
+    secenek.set_open(false);
+    d.set_kind(tur);
+    s.liste();
+
+    // Büyük pencere, en küçük pencere ve %120 yazı.
+    now.set_chords_enabled(true);
+    arama(s);
+    for (ad, w, h, olcek) in [
+        ("tam", 2560, 1380, 1.0),
+        ("kucuk", 640, 600, 1.0),
+        ("kucuk-120", 640, 600, 1.2),
+        ("120", 1280, 800, 1.2),
+    ] {
+        s.ui.global::<Settings>().set_text_scale(olcek);
+        for (p, sayfa) in [
+            (Page::Home, "ana"),
+            (Page::Playlist, "liste"),
+            (Page::NowPlaying, "soz"),
+            (Page::Search, "arama"),
+            (Page::Library, "kitaplik"),
+            (Page::Settings, "ayarlar"),
+        ] {
+            s.sayfa(p);
+            s.cek(&format!("boy-{ad}-{sayfa}"), w, h);
+            s.sigar(&["Önceki", "Duraklat", "Sonraki"]);
+        }
+        ses.set_show_trim(true);
+        ses.set_tune_open(true);
+        s.cek(&format!("boy-{ad}-hiz"), w, h);
+        ses.set_tune_open(false);
+    }
+    s.ui.global::<Settings>().set_text_scale(1.0);
+    now.set_chords_enabled(false);
+    app.set_panel_open(true);
+    s.boyut(1280, 800);
+    s.sayfa(Page::Home);
+}
+
 fn arama(s: &Sahne) {
     let a = s.ui.global::<SearchState>();
     a.set_result_query("duman".into());
@@ -1028,6 +1256,11 @@ fn telefon(s: &Sahne) {
     now.set_fullscreen(true);
     s.cek("tel-sozler-120", 360, 780);
     now.set_fullscreen(false);
+    let ses = s.ui.global::<AudioState>();
+    ses.set_show_trim(true);
+    ses.set_tune_open(true);
+    s.cek("tel-kirpma-120", 360, 780);
+    ses.set_tune_open(false);
     phone.set_landscape(true);
     s.cek("tel-calan-yatay-120", 800, 360);
     phone.set_landscape(false);

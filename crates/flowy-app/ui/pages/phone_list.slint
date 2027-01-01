@@ -32,7 +32,7 @@ export global PhoneList {
 
     out property <bool> can-sort: DetailState.tracks.length > 0
         && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
-    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || DetailState.kind != "locallib")
+    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || Theme.kind == 7 || DetailState.kind != "locallib")
         && (DetailState.kind != "lanhost" || DetailState.account-edit);
     out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit || DetailState.songs-edit;
     // Şarkı eklenip çıkarılabilen ve sırası değiştirilebilen listeler.

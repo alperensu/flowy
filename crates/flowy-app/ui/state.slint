@@ -1216,7 +1216,12 @@ export global SettingsState {
     // Sayfa açılırken gösterilecek bölüm (-1: liste). Ayarlar sayfası okuyunca sıfırlar.
     in-out property <int> phone-target: -1;
     // Ayarlar'a belli bir kategoriden başlayarak gitmeden önce çağrılır (telefon ve masaüstü).
+    // Yazılı arama silinir: kalsaydı bölüm yerine eski sonuçlar görünürdü.
     public function aim(cat: int) {
+        if self.query != "" || self.searching {
+            self.query = "";
+            self.search("");
+        }
         self.category = cat;
         self.phone-target = cat;
     }

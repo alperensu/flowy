@@ -142,12 +142,101 @@ component Cizgi inherits VerticalLayout {
     Rectangle { height: 1px; background: #ffffff1a; }
 }
 
+component KirpmaSinir inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> label;
+    callback ayarla;
+    spacing: 8px;
+    Text {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: root.text;
+        font-size: Flowfy.yazi(14px);
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Cip {
+        text: @tr("Şimdiye ayarla");
+        label: root.label;
+        secilir: false;
+        zemin: #ffffff1a;
+        enabled: AppState.now.has-track && AudioState.song-trim-allowed;
+        clicked => { root.ayarla(); }
+    }
+}
+
+// Şarkı kırpma: başlangıç ve bitiş sınırı, dinleme ve sıfırlama.
+component Kirpma inherits VerticalLayout {
+    in property <bool> tel;
+    in property <bool> acik;
+    callback clicked;
+    Satir {
+        tel: root.tel;
+        icon: @image-url("../../icons/scissors.svg");
+        text: @tr("Şarkı kırpma");
+        deger: !AudioState.song-trim-active ? @tr("Kapalı")
+            : AudioState.song-trim-start-text + (AudioState.song-trim-end-text == "" ? " →" : " → " + AudioState.song-trim-end-text);
+        acilir: true;
+        acik: root.acik;
+        clicked => { root.clicked(); }
+    }
+    if root.acik: VerticalLayout {
+        padding-left: root.tel ? 20px : 12px;
+        padding-right: self.padding-left;
+        padding-top: 4px;
+        padding-bottom: 8px;
+        spacing: 8px;
+        KirpmaSinir {
+            text: @tr("Başlangıç: {}", AudioState.song-trim-start-text);
+            label: @tr("Başlangıcı şimdiye ayarla");
+            ayarla => { AudioState.set-song-trim-start-now(); }
+        }
+        KirpmaSinir {
+            text: AudioState.song-trim-end-text == "" ? @tr("Bitiş: şarkının sonu") : @tr("Bitiş: {}", AudioState.song-trim-end-text);
+            label: @tr("Bitişi şimdiye ayarla");
+            ayarla => { AudioState.set-song-trim-end-now(); }
+        }
+        // Alt alta: uzun çevirilerde iki çip dar kutuya yan yana sığmaz.
+        HorizontalLayout {
+            alignment: start;
+            Cip {
+                text: @tr("Kırpmayı dinle");
+                secilir: false;
+                zemin: #ffffff1a;
+                enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
+                clicked => { AudioState.listen-to-song-trim(); }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            Cip {
+                text: @tr("Kırpmayı sıfırla");
+                secilir: false;
+                zemin: #ffffff1a;
+                enabled: AudioState.song-trim-active && AudioState.song-trim-allowed;
+                clicked => { AudioState.reset-song-trim(); }
+            }
+        }
+        if !AudioState.song-trim-allowed: Aciklama { text: @tr("Birlikte dinlerken şarkılar kırpılmadan çalar."); }
+    }
+}
+
 // "Hız ve ton" kutusunun içeriği (bilgisayarda kutu, telefonda alt sayfa).
 export component Hiz inherits VerticalLayout {
     in property <bool> tel;
     property <length> kenar: root.tel ? 20px : 12px;
-    // Açık bölüm: 0 yok, 1 döngü, 2 efekt, 3 seçenekler.
+    // Açık bölüm: 0 yok, 1 döngü, 2 efekt, 3 seçenekler, 4 şarkı kırpma.
     property <int> bolum;
+    // Şarkı menüsünden kırpma için açılınca bölüm en üstte ve açık durur: kaydırma gerekmez.
+    property <bool> kirpma-once;
+    init => {
+        if AudioState.show-trim {
+            root.kirpma-once = true;
+            root.bolum = 4;
+            AudioState.show-trim = false;
+        }
+    }
     function ac(n: int) { root.bolum = root.bolum == n ? 0 : n; }
     property <[string]> etkiler: [@tr("Kapalı"), @tr("Su altı"), @tr("Lo-fi"), @tr("Telefon"), @tr("Yankı"), @tr("Reverb"), @tr("Koro")];
     alignment: start;
@@ -201,6 +290,8 @@ export component Hiz inherits VerticalLayout {
             KeyFocus { enabled: AudioState.tuned; radius: 4px; activate => { AudioState.reset-tune(); } }
         }
     }
+    if root.kirpma-once: Kirpma { tel: root.tel; acik: root.bolum == 4; clicked => { root.ac(4); } }
+    if root.kirpma-once: Cizgi { }
     VerticalLayout {
         padding-left: root.tel ? 8px : 0px;
         padding-right: self.padding-left;
@@ -242,8 +333,8 @@ export component Hiz inherits VerticalLayout {
         HorizontalLayout {
             alignment: start;
             spacing: 8px;
-            Cip { text: @tr("A noktası"); secilir: false; zemin: #ffffff1a; clicked => { if AppState.now.has-track { AudioState.set-loop-a(); } } }
-            Cip { text: @tr("B noktası"); secilir: false; zemin: #ffffff1a; clicked => { if AppState.now.has-track { AudioState.set-loop-b(); } } }
+            Cip { text: @tr("A noktası"); secilir: false; zemin: #ffffff1a; enabled: AppState.now.has-track; clicked => { AudioState.set-loop-a(); } }
+            Cip { text: @tr("B noktası"); secilir: false; zemin: #ffffff1a; enabled: AppState.now.has-track; clicked => { AudioState.set-loop-b(); } }
         }
         if AudioState.loop-text != "": HorizontalLayout {
             alignment: start;
@@ -251,6 +342,7 @@ export component Hiz inherits VerticalLayout {
         }
         if !root.tel: Aciklama { text: @tr("Kısayollar: A, B, L ve , . tuşları. Döngü parça değişince sıfırlanır."); }
     }
+    if !root.kirpma-once: Kirpma { tel: root.tel; acik: root.bolum == 4; clicked => { root.ac(4); } }
     Satir {
         tel: root.tel;
         icon: @image-url("../../icons/moon.svg");
@@ -268,8 +360,6 @@ export component Hiz inherits VerticalLayout {
             ? AudioState.presets[AudioState.preset-index] : root.tel ? @tr("Kapalı") : "";
         clicked => {
             AudioState.tune-open = false;
-            SettingsState.query = "";
-            SettingsState.search("");
             SettingsState.aim(3);
             AppState.navigate(Page.settings, "");
         }

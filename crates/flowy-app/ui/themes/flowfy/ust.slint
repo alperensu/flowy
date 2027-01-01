@@ -209,7 +209,7 @@ export component Ust inherits Rectangle {
         label: @tr("Birlikte dinle");
         tip-alta: true;
         clicked => {
-            SettingsState.category = 10;
+            SettingsState.aim(10);
             AppState.navigate(Page.settings, "");
         }
     }

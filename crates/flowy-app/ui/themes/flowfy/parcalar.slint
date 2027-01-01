@@ -1,5 +1,5 @@
 import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
+import { AppState, Page, HomeState, LibraryState, Pages, SidebarItem } from "../../state.slint";
 import { IconButton } from "../../components/buttons.slint";
 import { KeyFocus } from "../../components/focus.slint";
 
@@ -10,6 +10,8 @@ export global Flowfy {
     in-out property <bool> logo;
     in-out property <bool> ses;
     in-out property <bool> araclar;
+    // Kütüphane sayfası bütün genişliği kaplar: "Şimdi çalan" paneli orada açılmaz.
+    out property <bool> panelsiz: AppState.page == Page.library;
     // Ana sayfada ızgara olarak açılan raf (-1: yok). Raflar yenilenince sıra kayarsa ad tutmaz,
     // sayfa kendiliğinden bütün raflara döner.
     in-out property <int> raf: -1;
@@ -130,6 +132,7 @@ export component Cip inherits Rectangle {
     in property <bool> selected;
     in property <bool> kalin;
     in property <bool> secilir: true;
+    in property <bool> enabled: true;
     in property <bool> has-menu;
     in property <color> zemin: Flowfy.el2;
     in property <color> murekkep: Theme.text;
@@ -147,7 +150,9 @@ export component Cip inherits Rectangle {
     accessible-label: root.label;
     accessible-checkable: root.secilir;
     accessible-checked: root.selected;
-    accessible-action-default => { root.clicked(); }
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    property <color> renk: root.selected ? #000000 : root.enabled ? root.murekkep : root.murekkep.with-alpha(0.4);
     // Üstüne gelince beyaz perde: çipin zemini hangi renkse o parlar.
     Rectangle {
         border-radius: root.border-radius;
@@ -165,14 +170,14 @@ export component Cip inherits Rectangle {
                 width: root.icon-size;
                 height: root.icon-size;
                 source: root.icon;
-                colorize: root.selected ? #000000 : root.murekkep;
+                colorize: root.renk;
             }
         }
         if root.text != "": Text {
             text: root.text;
             font-size: Flowfy.yazi(14px);
             font-weight: root.kalin ? 700 : 400;
-            color: root.selected ? #000000 : root.murekkep;
+            color: root.renk;
             // İnce siyah yazı açık zeminde soluk çizilir; aynı renkte kıl payı kenar onu düz siyah gösterir.
             stroke: root.selected ? #000000 : transparent;
             stroke-width: root.selected ? 0.3px : 0px;
@@ -184,10 +189,12 @@ export component Cip inherits Rectangle {
         // Telefonda dokunma alanı çipten 6 px taşar.
         y: Phone.active ? -6px : 0px;
         height: parent.height - 2 * self.y;
-        mouse-cursor: MouseCursor.pointer;
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
         clicked => { root.clicked(); }
     }
     KeyFocus {
+        enabled: root.enabled;
         radius: root.border-radius;
         activate => { root.clicked(); }
     }

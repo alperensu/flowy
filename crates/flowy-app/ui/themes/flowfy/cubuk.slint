@@ -191,7 +191,9 @@ export component Cubuk inherits Rectangle {
     background: Theme.bar-bg;
     accessible-role: groupbox;
     accessible-label: @tr("Çalar");
+    in property <length> pencere-h;
     property <bool> var: AppState.now.has-track;
+    property <bool> panel-var: root.var && !Flowfy.panelsiz;
     // <1100: ses sürgüsü kutuya iner; <760: cihaz, mini ve tam ekran ⋯ kutusuna taşınır.
     property <bool> dar: root.width < 1100px;
     property <bool> ufak: root.width < 760px;
@@ -209,8 +211,17 @@ export component Cubuk inherits Rectangle {
     changed soluyor => { if !self.soluyor { root.soluk-ms = 0; } }
     Timer { interval: 50ms; running: root.soluyor; triggered => { root.soluk-ms += 50; } }
 
-    // Çubuğun boş yeri: sağ tık çalan şarkının menüsünü açar.
+    // Açık kutu varken çubuğun dışına tıklamak onu kapatır (üst çubuğun üstü: app.slint).
+    if Flowfy.ses || Flowfy.araclar: TouchArea {
+        y: root.height - root.pencere-h;
+        width: root.width;
+        height: root.pencere-h;
+        clicked => { Flowfy.kapat(); AppState.restore-focus(); }
+    }
+
+    // Çubuğun boş yeri: sağ tık çalan şarkının menüsünü açar, sol tık açık kutuyu kapatır.
     TouchArea {
+        clicked => { if Flowfy.kapat() { AppState.restore-focus(); } }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.var && self.mouse-x < root.sol-w + 16px {
                 Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -229,25 +240,25 @@ export component Cubuk inherits Rectangle {
         art: AppState.has-cover ? AppState.cover : @image-url("");
         placeholder: true;
         accessible-role: button;
-        accessible-enabled: root.var;
+        accessible-enabled: root.panel-var;
         accessible-label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
-        accessible-action-default => { if root.var { AppState.toggle-panel(); } }
+        accessible-action-default => { if root.panel-var { AppState.toggle-panel(); } }
         TouchArea {
             enabled: root.var;
-            mouse-cursor: MouseCursor.pointer;
+            mouse-cursor: root.panel-var ? MouseCursor.pointer : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
                     Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
-            clicked => { if !Drag.blocks-click { AppState.toggle-panel(); } }
+            clicked => { if root.panel-var && !Drag.blocks-click { AppState.toggle-panel(); } }
         }
         KeyFocus {
             enabled: root.var;
             radius: 4px;
             has-menu: true;
-            activate => { AppState.toggle-panel(); }
+            activate => { if root.panel-var { AppState.toggle-panel(); } }
             menu => { Pages.now-menu(kapak.absolute-position.x, kapak.absolute-position.y); }
         }
     }
@@ -293,8 +304,8 @@ export component Cubuk inherits Rectangle {
         alignment: end;
         Simge {
             icon: @image-url("../../icons/panel-cal.svg");
-            active: AppState.panel-open && !AppState.queue-open && !AppState.devices-open;
-            enabled: root.var;
+            active: AppState.panel-open && !Flowfy.panelsiz && !AppState.queue-open && !AppState.devices-open;
+            enabled: root.panel-var;
             label: AppState.panel-open ? @tr("Şimdi çalan panelini kapat") : @tr("Şimdi çalan panelini aç");
             tip: @tr("Şimdi çalan paneli");
             clicked => { AppState.toggle-panel(); }

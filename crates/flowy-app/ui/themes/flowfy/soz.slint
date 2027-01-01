@@ -6,6 +6,7 @@ import { LyricCard } from "../../components/lyric_card.slint";
 import { LyricsPanel } from "../../pages/lyrics_panel.slint";
 import { Flowfy, Cip, Simge } from "parcalar.slint";
 import { Durum } from "ana.slint";
+import { Plakci } from "../plakci/durum.slint";
 
 // Söz ve akor sayfasının zemini: çalan kapağın açık tonu. Üstünde beyaz da siyah da okunur.
 export global SozTonu {
@@ -590,7 +591,8 @@ export component FlowfySoz inherits Rectangle {
 export component FlowfyTamSoz inherits FocusScope {
     in property <length> ust-pay;
     in property <length> alt-pay;
-    init => { self.focus(); }
+    // Pencere düğmeleri burada yok: sağ üstteki düğmeler sayfanındır, sürükleme yalnız onların üstündeki şeritte.
+    init => { self.focus(); Plakci.ust-alan(16px, 0px, 0px, 0px, 0px); }
     FlowfySoz {
         width: 100%;
         height: 100%;

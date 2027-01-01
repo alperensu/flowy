@@ -35,7 +35,6 @@ export component PlayerBar inherits GlassPanel {
     property <bool> tools-open: AudioState.tune-open;
     changed tools-open => {
         if Theme.kind == 0 && !self.tools-open && AudioState.tune-esc && !AppState.queue-open && !AppState.devices-open {
-            AudioState.tune-esc = false;
             tools-btn.odaklan();
         }
     }

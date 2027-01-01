@@ -164,7 +164,11 @@ impl Layout {
 
     /// `resize_band`: üst kenar boyutlandırma şeridi (büyütülmüşken ya da şerit dışında false).
     /// Gezinme düğmeleri şeride girmez: sol üst köşe tutamacı birkaç pikselde bile kaybolmasın.
+    /// Bar düğmeden alçaksa (Flowfy tam ekran sözler) düğme çizilmiyordur.
     fn button_zone(self, x: f32, y: f32, width: f32, resize_band: bool) -> Option<Zone> {
+        if self.bar_h < self.btn_h {
+            return None;
+        }
         let nav = !resize_band
             && (0..2).any(|i| {
                 let (left, top, right, bottom) = self.nav_rect(i);
@@ -1104,6 +1108,20 @@ mod tests {
         assert_eq!((top, bottom), (18.0, 46.0));
         assert_eq!(hit(1280.0 - 70.0, 32.0), Zone::Max);
         assert_eq!(hit(250.0, 64.0), Zone::Client);
+    }
+
+    #[test]
+    fn a_bar_lower_than_its_buttons_has_no_hidden_buttons() {
+        // Flowfy tam ekran sözler: 16 px'lik sürükleme şeridi, altı sayfanın düğmeleri.
+        let bar = LAYOUT.with_area(Some(Area {
+            bar_h: 16.0,
+            client: [(0.0, 0.0); 2],
+        }));
+        for dx in 0..200 {
+            let x = W - dx as f32;
+            assert_eq!(bar.hit_zone(x, 12.0, W, 8.0, false), Zone::Caption, "{x}");
+            assert_eq!(bar.hit_zone(x, 20.0, W, 8.0, false), Zone::Client, "{x}");
+        }
     }
 
     #[test]
