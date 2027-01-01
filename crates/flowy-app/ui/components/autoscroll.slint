@@ -90,17 +90,26 @@ export component ListView inherits StdListView {
     property <Place> place-want;
     property <bool> place-pending;
     property <length> place-set;
+    property <length> place-set-h;
+    property <int> place-tries;
     function place-apply() {
         if !root.place-pending || root.visible-height <= 0px || root.content-height <= 0px { return; }
         let target = AutoScroll.place-y(root.place-want, root.content-height, root.visible-width);
         root.place-set = AutoScroll.clamp-y(target, root.visible-height, root.content-height);
+        root.place-set-h = root.content-height;
         root.content-y = root.place-set;
-        // Yer tam tuttuysa iş biter; tutmadıysa içerik büyüyebilir.
-        if root.content-height - root.visible-height >= -target { root.place-pending = false; }
+        root.place-tries += 1;
+        // Sanal listede içerik boyu bir tahmindir: satırlar ölçüldükçe değişir ve konumu da
+        // kaydırır. Boy saklanan boya oturana dek yeniden uygulanır (kısalan listede en çok 8 kez).
+        if (abs(root.content-height - root.place-want.h) < 1px && root.content-height - root.visible-height >= -target)
+            || root.place-tries >= 8 {
+            root.place-pending = false;
+        }
     }
     function place-restart() {
         root.place-pending = false;
         root.place-set = 0px;
+        root.place-tries = 0;
         if root.place == "" || !AppState.nav-back { return; }
         root.place-want = Places.recall(root.place);
         root.place-pending = root.place-want.y < 0px;
@@ -116,7 +125,9 @@ export component ListView inherits StdListView {
     changed place-at => {
         // Beklerken kullanıcı kaydırdıysa eski yere atlanmaz.
         if root.place-pending {
-            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px { return; }
+            // Boy da değiştiyse bu, tahminin kaymasıdır; yeniden uygulanacak.
+            if root.place-at == 0px || abs(root.place-at - root.place-set) < 1px
+                || abs(root.content-height - root.place-set-h) >= 1px { return; }
             root.place-pending = false;
         }
         if root.place != "" && root.content-height > 0px {
