@@ -762,8 +762,9 @@ pub fn sira(s: &Sahne) {
     ));
     app.set_queue_selected(model(vec![false; 10]));
     app.set_queue_hidden(model(vec![false; 10]));
-    app.set_queue_liked(model(vec![false; 10]));
-    app.set_queue_keys(model(
+    let sayfa = s.ui.global::<Pages>();
+    sayfa.set_queue_liked(model(vec![false; 10]));
+    sayfa.set_queue_keys(model(
         (0..10)
             .map(|i| format!("sira{i}").into())
             .collect::<Vec<SharedString>>(),
