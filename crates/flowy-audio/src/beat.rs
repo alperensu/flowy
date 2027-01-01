@@ -3,8 +3,10 @@
 //!
 //! The onset envelope (rise of the level in a low and a high band, every 5 ms, above its local
 //! mean) is autocorrelated for the tempo; a beat grid is then fitted to it. A grid is only
-//! given when the pulse is clear over the whole measured window and still there in the part
-//! the transition uses: otherwise the normal crossfade is the better choice.
+//! given when the pulse is clear over the whole measured window, still there in the part the
+//! transition uses, and goes a whole number of times into the period the music repeats at (a
+//! syncopated figure can be as regular as the beat): otherwise the normal crossfade is the
+//! better choice.
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
@@ -34,6 +36,16 @@ const MAX_BPM: f64 = 200.0;
 const MIN_PERIODICITY: f64 = 0.25;
 /// Mean onset strength on the fitted beats, relative to the mean of the envelope.
 const MIN_CONTRAST: f64 = 4.0;
+/// The strongest tempos tried.
+const CANDIDATES: usize = 4;
+/// Where the period of a bar or a few beats is looked for.
+const REPEAT_MIN_MS: f64 = 1_200.0;
+const REPEAT_MAX_MS: f64 = 7_500.0;
+/// The shortest repetition this close to the strongest one is the bar's.
+const REPEAT_SHARE: f64 = 0.9;
+/// Beats the repetition period may hold, and how exactly.
+const REPEAT_BEATS: [f64; 6] = [1.0, 2.0, 3.0, 4.0, 8.0, 16.0];
+const REPEAT_TOLERANCE: f64 = 0.06;
 
 /// A steady pulse: beats at `anchor_ms + k * period_ms` (song time).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -198,17 +210,6 @@ fn grid(
             / (n - lag) as f64
             / var
     };
-    // Of two tempos an octave apart the one nearer 120 BPM is the likelier.
-    let weight = |lag: usize| {
-        let octaves = (60_000.0 / (lag as f64 * frame_ms) / 120.0).log2();
-        (-0.5 * octaves * octaves).exp()
-    };
-    let (lag, strength) = (min_lag..=max_lag)
-        .map(|l| (l, corr(l)))
-        .max_by(|a, b| (a.1 * weight(a.0)).total_cmp(&(b.1 * weight(b.0))))?;
-    if strength < MIN_PERIODICITY {
-        return None;
-    }
     let at = |x: f64| {
         let i = x as usize;
         let t = x - i as f64;
@@ -225,27 +226,74 @@ fn grid(
         }
         sum / f64::from(beats.max(1))
     };
+    let repeat = repeat_period(
+        &corr,
+        (REPEAT_MIN_MS / frame_ms) as usize,
+        ((REPEAT_MAX_MS / frame_ms) as usize).min(n / 2),
+    )?;
+    // Of two tempos an octave apart the one nearer 120 BPM is the likelier.
+    let weight = |lag: usize| {
+        let octaves = (60_000.0 / (lag as f64 * frame_ms) / 120.0).log2();
+        (-0.5 * octaves * octaves).exp()
+    };
+    let near: Vec<f64> = (min_lag - 1..=max_lag + 1).map(corr).collect();
+    let mut tempos: Vec<(usize, f64)> = (min_lag..=max_lag)
+        .zip(near.windows(3))
+        .filter(|(_, c)| c[1] >= MIN_PERIODICITY && c[1] >= c[0] && c[1] >= c[2])
+        .map(|(lag, c)| (lag, c[1] * weight(lag)))
+        .collect();
+    tempos.sort_by(|a, b| b.1.total_cmp(&a.1));
     let all = 0..n;
-    let mut best = (0.0, lag as f64, 0.0);
-    for step in -150..=150 {
-        let period = lag as f64 + f64::from(step) * 0.01;
-        let mut phase = 0.0;
-        while phase < period {
-            let s = score(period, phase, &all);
-            if s > best.0 {
-                best = (s, period, phase);
+    let fit = |lag: usize| {
+        let mut best = (0.0, lag as f64, 0.0);
+        for step in -150..=150 {
+            let period = lag as f64 + f64::from(step) * 0.01;
+            let mut phase = 0.0;
+            while phase < period {
+                let s = score(period, phase, &all);
+                if s > best.0 {
+                    best = (s, period, phase);
+                }
+                phase += 0.5;
             }
-            phase += 0.5;
         }
-    }
-    let (s, period, phase) = best;
-    (s / mean >= MIN_CONTRAST && score(period, phase, &edge) / mean >= MIN_CONTRAST).then(|| {
-        BeatGrid {
-            period_ms: period * frame_ms,
-            // An onset is heard somewhere inside its frame.
-            anchor_ms: (offset as f64 + phase + 0.5) * frame_ms,
-        }
+        let (s, period, phase) = best;
+        (s / mean >= MIN_CONTRAST && score(period, phase, &edge) / mean >= MIN_CONTRAST)
+            .then_some((period, phase))
+    };
+    let (period, phase) = tempos
+        .iter()
+        .take(CANDIDATES)
+        .filter_map(|&(lag, _)| fit(lag))
+        .find(|&(period, _)| {
+            let beats = repeat / period;
+            REPEAT_BEATS.contains(&beats.round())
+                && (beats - beats.round()).abs() < REPEAT_TOLERANCE
+        })?;
+    Some(BeatGrid {
+        period_ms: period * frame_ms,
+        // An onset is heard somewhere inside its frame.
+        anchor_ms: (offset as f64 + phase + 0.5) * frame_ms,
     })
+}
+
+/// The shortest lag in `from..to` that the envelope nearly repeats best at, between frames.
+fn repeat_period(corr: &impl Fn(usize) -> f64, from: usize, to: usize) -> Option<f64> {
+    if to < from + 3 {
+        return None;
+    }
+    let c: Vec<f64> = (from..to).map(corr).collect();
+    let top = c.iter().copied().fold(0.0, f64::max);
+    let i = (1..c.len() - 1).find(|&i| {
+        c[i] > 0.0 && c[i] >= REPEAT_SHARE * top && c[i] >= c[i - 1] && c[i] >= c[i + 1]
+    })?;
+    let bend = c[i - 1] - 2.0 * c[i] + c[i + 1];
+    let shift = if bend < 0.0 {
+        0.5 * (c[i - 1] - c[i + 1]) / bend
+    } else {
+        0.0
+    };
+    Some((from + i) as f64 + shift)
 }
 
 /// Plans a crossfade of about `fade_ms` from a song that ends at `out_end_ms` (pulse `out`)
@@ -392,6 +440,33 @@ mod tests {
         assert_eq!(measure(&noise(60.0, 0.5)), SongBeats::default());
         assert_eq!(measure(&pad(60.0)), SongBeats::default());
         assert_eq!(measure(&clicks(120.0, 0.0, 5.0)), SongBeats::default());
+    }
+
+    #[test]
+    fn a_syncopated_figure_is_not_taken_for_the_beat() {
+        // 100 BPM: kick and bass on "2 and" and "3 and" of the bar, snare on 2 and 4, quiet
+        // hats in eighths. The dotted quarter is as regular as the beat, and alone it gave
+        // 66.7 BPM.
+        let mut song = silence(60.0);
+        let mut at_each_bar = |at: f64, amp: f32, hz: f32, decay: f32| {
+            drum(&mut song, 25.0, 300.0 + at, amp, hz, decay);
+        };
+        for at in [0.0, 900.0, 1_500.0] {
+            at_each_bar(at, 0.6, 55.0, 30.0);
+        }
+        for at in [600.0, 1_800.0] {
+            at_each_bar(at, 0.15, 2_000.0, 30.0);
+        }
+        for at in [0.0, 900.0] {
+            at_each_bar(at, 0.25, 110.0, 3.0);
+        }
+        drum(&mut song, 200.0, 300.0, 0.03, 5_000.0, 150.0);
+        let beats = measure(&song);
+        // Only the tempo: with the syncopation this loud the grid may sit on the off beats.
+        for grid in [beats.head, beats.tail] {
+            let bpm = grid.expect("a grid").bpm();
+            assert!((bpm - 100.0).abs() < 0.2, "{bpm}");
+        }
     }
 
     #[test]
