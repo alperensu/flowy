@@ -1380,7 +1380,7 @@ msgstr "Birkaç tür ya da sanatçı seç; ana sayfa buna göre şekillenir. Din
 msgid "Birleştir"
 msgstr "Birleştir"
 
-#: crates/flowy-app/ui/themes/flowfy/ust.slint
+#: crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/flowfy/ust.slint
 msgid "Birlikte dinle"
 msgstr "Birlikte dinle"
 

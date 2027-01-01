@@ -1,5 +1,5 @@
 import { Theme, Motion, Settings, Phone } from "../../theme.slint";
-import { AppState, CardItem, HomeState, LibraryState, MenuState, NowState, OptionSheet, Page, Pages, SaveSheet, SearchState } from "../../state.slint";
+import { AppState, CardItem, HomeState, LibraryState, MenuState, NowState, OptionSheet, Page, Pages, SaveSheet, SearchState, SettingsState } from "../../state.slint";
 import { HandoffState } from "../../components/handoff.slint";
 import { AutoScrollView, ListView } from "../../components/autoscroll.slint";
 import { CardGrid, ShelfView } from "../../components/page_parts.slint";
@@ -454,6 +454,15 @@ export component TelKitaplikUst inherits VerticalLayout {
                     text: @tr("Çevrimdışı mod");
                     selected: LibraryState.offline-only;
                     clicked => { LibraryState.toggle-offline(); }
+                }
+                // Davet bağlantısıyla başlar; ayarları Ayarlar > Bağlantılar'dadır (masaüstündeki gibi).
+                Cip {
+                    text: @tr("Birlikte dinle");
+                    icon: @image-url("../../icons/user-plus.svg");
+                    icon-size: 16px;
+                    secilir: false;
+                    selected: AppState.listen-together != "";
+                    clicked => { SettingsState.phone-section = 10; AppState.navigate(Page.settings, ""); }
                 }
             }
         }

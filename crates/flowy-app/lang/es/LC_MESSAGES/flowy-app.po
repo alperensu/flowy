@@ -1391,7 +1391,7 @@ msgstr "Elige algunos géneros o artistas para personalizar Inicio. El historial
 msgid "Birleştir"
 msgstr "Combinar"
 
-#: crates/flowy-app/ui/themes/flowfy/ust.slint
+#: crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/flowfy/ust.slint
 msgid "Birlikte dinle"
 msgstr "Escuchar juntos"
 

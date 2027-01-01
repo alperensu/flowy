@@ -1391,7 +1391,7 @@ msgstr "Pick a few genres or artists to shape Home. Your listening history takes
 msgid "Birleştir"
 msgstr "Merge"
 
-#: crates/flowy-app/ui/themes/flowfy/ust.slint
+#: crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/flowfy/ust.slint
 msgid "Birlikte dinle"
 msgstr "Listen together"
 

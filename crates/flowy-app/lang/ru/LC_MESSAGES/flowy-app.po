@@ -1402,7 +1402,7 @@ msgstr "Выберите несколько жанров или исполнит
 msgid "Birleştir"
 msgstr "Объединить"
 
-#: crates/flowy-app/ui/themes/flowfy/ust.slint
+#: crates/flowy-app/ui/themes/flowfy/telefon.slint crates/flowy-app/ui/themes/flowfy/ust.slint
 msgid "Birlikte dinle"
 msgstr "Слушать вместе"
 
