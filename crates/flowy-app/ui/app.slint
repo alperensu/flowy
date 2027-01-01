@@ -294,10 +294,10 @@ export component AppWindow inherits Window {
     property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.flowfy ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
     property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? (root.flowfy-genis ? 0px : root.flowfy-kitaplik) : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
-    // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir. Sağ panel açıkken
-    // 1365 px'in altında 288, yer varsa 420 px; 900 px'in altında yalnız kapaklar.
+    // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir: 1365 px'in altında
+    // 288, yer varsa 420 px; 900 px'in altında yalnız kapaklar.
     property <length> flowfy-kitaplik: root.width < 900px || AppState.sidebar-width == 72px ? 72px
-        : AppState.sidebar-width == 280px ? (root.width >= 1365px || (root.width >= 1100px && !root.panel-shown) ? 420px : 288px)
+        : AppState.sidebar-width == 280px ? (root.width >= 1365px ? 420px : 288px)
         : clamp(AppState.sidebar-width, 280px, root.width < 1100px ? 320px : 420px);
 
     // Yatık raf: ana sayfada raf vardır; dar pencerede sütun yerine açılır panel gelir.

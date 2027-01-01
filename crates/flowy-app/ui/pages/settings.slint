@@ -94,9 +94,9 @@ component PresetCard inherits Rectangle {
     preferred-width: 0px;
     horizontal-stretch: 1;
     border-radius: Theme.corner(14px);
-    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.text.with-alpha(0.031));
+    background: root.selected ? Theme.accent.with-alpha(0.10) : (root.hot ? Theme.text.with-alpha(0.059) : Theme.group-fill);
     border-width: root.selected ? 1.5px : 1px;
-    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.text.with-alpha(0.071));
+    border-color: root.selected ? Theme.accent.with-alpha(0.75) : (root.hot ? Theme.text.with-alpha(0.149) : Theme.siyah ? Theme.separator : Theme.text.with-alpha(0.071));
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
     drop-shadow-blur: root.hot ? Theme.elevation(18px) : 0px;
     drop-shadow-offset-y: root.hot ? Theme.offset-y(6px) : 0px;
@@ -288,9 +288,9 @@ component WideRow inherits Rectangle {
 
     height: body.preferred-height + 28px;
     border-radius: Theme.corner(10px);
-    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.text.with-alpha(0.031);
+    background: root.hit ? Theme.accent.with-alpha(0.08) : Theme.group-fill;
     border-width: Theme.border-w;
-    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.text.with-alpha(0.051);
+    border-color: root.hit ? Theme.accent.with-alpha(0.55) : Theme.group-line;
     animate background, border-color { duration: Motion.base; easing: Motion.ease; }
 
     body := VerticalLayout {
@@ -958,7 +958,9 @@ export component SettingsPage inherits Rectangle {
                 for id in root.p-ids: Rectangle {
                     height: 72px;
                     border-radius: Theme.corner(14px);
-                    background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.047);
+                    background: row-ta.pressed ? Theme.text.with-alpha(0.102) : Theme.siyah ? transparent : Theme.text.with-alpha(0.047);
+                    border-width: Theme.siyah ? 1px : 0px;
+                    border-color: Theme.separator;
                     accessible-role: button;
                     accessible-label: root.p-title(id) + ". " + root.p-desc(id);
                     accessible-action-default => { root.open-section(id); }
@@ -2023,7 +2025,7 @@ export component SettingsPage inherits Rectangle {
                             min-height: 56px;
                             preferred-height: 56px;
                             border-radius: Theme.corner(8px);
-                            background: Theme.text.with-alpha(0.031);
+                            background: Theme.group-fill;
                             opacity: AudioState.eq-enabled ? 1 : 0.4;
                             animate opacity { duration: Motion.base; easing: Motion.ease; }
                             Path {
@@ -2544,9 +2546,9 @@ export component SettingsPage inherits Rectangle {
                     }
                     if !root.searching && SettingsState.category == 7 && UpdateState.notes != "": Rectangle {
                         border-radius: Theme.corner(10px);
-                        background: Theme.text.with-alpha(0.031);
+                        background: Theme.group-fill;
                         border-width: Theme.border-w;
-                        border-color: Theme.text.with-alpha(0.051);
+                        border-color: Theme.group-line;
                         height: notes.preferred-height;
                         notes := VerticalLayout {
                             padding: 16px;

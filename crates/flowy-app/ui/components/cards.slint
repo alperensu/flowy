@@ -12,13 +12,14 @@ import { Flowfy, Cal } from "../themes/flowfy/parcalar.slint";
 export component LikedTile inherits Rectangle {
     in property <float> icon-ratio: Theme.kind == 7 ? 0.46 : 0.4;
     border-radius: Theme.r-cover-s;
-    background: Theme.kind == 7 ? @linear-gradient(135deg, #ff5f7e 0%, #ffd788 100%) : @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
+    background: Theme.siyah ? #000000 : Theme.kind == 7 ? @linear-gradient(135deg, #ff5f7e 0%, #ffd788 100%) : @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
     Image {
         source: @image-url("../icons/heart-fill.svg");
         width: root.width * root.icon-ratio;
         height: root.height * root.icon-ratio;
-        colorize: Theme.cover-plate;
+        colorize: Theme.siyah ? Theme.accent : Theme.cover-plate;
     }
+    if Theme.siyah: CoverLine { border-radius: root.border-radius; }
 }
 
 // Kapaklı kart (raflar, ızgaralar). Üzerine gelince hafifçe büyür, yalnız o zaman gölge alır.
@@ -43,6 +44,8 @@ export component Card inherits Rectangle {
     // Şarkı kartı: üzerine gelince kapakta oynat simgesi aşağıdan belirir (tık zaten çalar).
     in property <bool> play-hint: false;
     in property <bool> playing;
+    // Flowfy: sabitlenen kartın alt yazısı raptiyeyle başlar.
+    in property <bool> pinned;
     in property <bool> invalid-target;
     // Listedeki sıra: ilk 8 kart kademeli girer (<0 ya da ≥8: girişsiz).
     in property <int> order: -1;
@@ -105,7 +108,7 @@ export component Card inherits Rectangle {
         border-radius: root.round-cover ? self.width / 2 : root.duz ? Theme.r-card : Theme.r-cover-s;
         // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
         clip: !Theme.lite || root.round-cover;
-        background: Theme.text.with-alpha(0.051);
+        background: root.duz ? Theme.popup : Theme.text.with-alpha(0.051);
         transform-scale: Theme.lite ? 1.0 : self.lift && Animations.jelly ? 1.035 : 1.0;
         drop-shadow-blur: self.lift && !Theme.lite ? Theme.elevation(20px) : 0px;
         drop-shadow-offset-y: self.lift && !Theme.lite ? Theme.offset-y(8px) : 0px;
@@ -116,13 +119,13 @@ export component Card inherits Rectangle {
         if root.liked-tile && root.cover.width == 0: LikedTile {
             width: 100%;
             height: 100%;
-            icon-ratio: 0.34;
+            icon-ratio: root.duz ? 0.46 : 0.34;
         }
         if root.cover.width == 0 && root.placeholder-icon.width > 0 && !root.liked-tile: Image {
             source: root.placeholder-icon;
-            width: 40%;
-            height: 40%;
-            colorize: Theme.text-3;
+            width: root.duz ? 48% : 40%;
+            height: root.duz ? 48% : 40%;
+            colorize: root.duz ? Theme.text-2 : Theme.text-3;
         }
 
         Image {
@@ -142,7 +145,7 @@ export component Card inherits Rectangle {
         }
 
         if root.play-hint && !root.cover-only && root.duz: Cal {
-            property <bool> acik: !Phone.active && (root.hovered || kf.has-focus || root.playing);
+            property <bool> acik: !Phone.active && (root.hovered || kf.has-focus);
             x: parent.width - self.width - 8px;
             y: parent.height - self.height - (self.acik ? 8px : 0px);
             opacity: self.acik ? 1 : 0;
@@ -195,10 +198,18 @@ export component Card inherits Rectangle {
         overflow: elide;
     }
 
-    Text {
+    if root.duz && root.pinned && !root.cover-only: Image {
         x: root.pay;
+        y: alt.y + (alt.height - self.height) / 2;
+        width: 13px;
+        height: 13px;
+        source: @image-url("../icons/pin-fill.svg");
+        colorize: Theme.accent;
+    }
+    alt := Text {
+        x: root.pay + (root.duz && root.pinned ? 18px : 0px);
         y: art.y + art.height + (root.duz ? 8px + (Phone.active ? 18px : 24px) * Settings.text-scale : root.plain ? 29px : 26px);
-        width: root.width - 2 * root.pay;
+        width: root.width - self.x - root.pay;
         visible: !root.cover-only;
         text: root.subtitle;
         font-family: Theme.font-text;

@@ -160,7 +160,7 @@ component LibraryRowBody inherits Rectangle {
             border-radius: Theme.corner(4px);
         }
         if root.item.kind == "liked" && Theme.kind == 0: Image {
-            source: @image-url("../icons/heart-fill.svg"); width: 20px; height: 20px; colorize: Theme.text;
+            source: @image-url("../icons/heart-fill.svg"); width: Theme.siyah ? 16px : 20px; height: self.width; colorize: Theme.siyah ? Theme.accent : Theme.text;
         }
         if root.item.kind != "liked": Rectangle {
             border-radius: root.item.kind == "artist" ? self.width / 2 : Theme.corner(4px);
@@ -532,7 +532,10 @@ export component Sidebar inherits GlassPanel {
             clicked => { AppState.navigate(Page.statistics, ""); }
         }
 
-        Rectangle { height: root.compact ? Theme.sp-8 : Theme.sp-16; }
+        Rectangle {
+            height: root.compact ? Theme.sp-8 : Theme.sp-16;
+            if Theme.siyah: Rectangle { height: 1px; background: Theme.glass-border; }
+        }
 
         // Sabitlenenler ve listeler tek kaydırma alanında: alçak pencerede alt düğmeler itilmez.
         if !root.compact: HorizontalLayout {
@@ -634,6 +637,10 @@ export component Sidebar inherits GlassPanel {
             compact: root.compact;
             active: FeedbackState.open;
             clicked => { FeedbackState.request(); }
+        }
+        if Theme.siyah: Rectangle {
+            height: 9px;
+            Rectangle { height: 1px; background: Theme.glass-border; }
         }
         HorizontalLayout {
             NavItem {

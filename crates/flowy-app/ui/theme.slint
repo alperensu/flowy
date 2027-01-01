@@ -313,6 +313,10 @@ export global Theme {
     out property <ControlColors> controls: {
         normal: text, secondary: text-2, muted: text-3, active: accent-label, hover: hover, pressed: pressed
     };
+    // Simsiyah: önceki, sonraki ve küçük çalarda duraklat tam parlaktır; öteki temalarda değişmez.
+    out property <ControlColors> transport-controls: siyah ? {
+        normal: text, secondary: text, muted: text-3, active: accent-label, hover: hover, pressed: pressed
+    } : bar-controls;
     out property <ControlColors> bar-controls: kind == 0 ? controls : {
         normal: bar-text, secondary: bar-text-2, muted: bar-text-2, active: bar-active,
         hover: bar-text.with-alpha(0.06), pressed: bar-text.with-alpha(0.10)
@@ -372,8 +376,8 @@ export global Theme {
     out property <length> shadow-blur: kind == 2 ? 0px : kind == 3 ? 7px : kind == 4 ? 0px : kind == 5 ? 22px : 24px;
     out property <length> shadow-y: kind == 1 ? 10px : kind == 2 ? 0px : kind == 3 ? 3px : kind == 4 ? 0px : kind == 5 ? 10px : kind == 7 ? 16px : 8px;
     out property <length> track-h: kind == 3 ? 14px : kind == 4 ? 14px : kind == 5 ? 8px : 4px;
-    out property <length> thumb-w: kind == 1 ? 10px : kind == 3 ? 6px : kind == 4 ? 0px : kind == 5 ? 24px : kind == 7 ? 12px : 6px;
-    out property <length> thumb-h: kind == 1 ? 18px : kind == 3 ? 20px : kind == 4 ? 0px : kind == 5 ? 24px : kind == 7 ? 12px : 6px;
+    out property <length> thumb-w: kind == 1 ? 10px : kind == 3 ? 6px : kind == 4 ? 0px : kind == 5 ? 24px : kind == 7 || siyah ? 12px : 6px;
+    out property <length> thumb-h: kind == 1 ? 18px : kind == 3 ? 20px : kind == 4 ? 0px : kind == 5 ? 24px : kind == 7 || siyah ? 12px : 6px;
     property <length> flowfy-row: Phone.active || Settings.text-scale >= 1.2 ? 64px : Settings.compact ? 44px : 56px;
     out property <length> row-h: kind == 7 ? flowfy-row : kind == 3 ? hifi-row : kind == 4 ? afis-row : kind == 5 ? jole-row : klasik-row;
     out property <length> row-gap: kind == 5 ? 6px : 0px;
@@ -418,7 +422,7 @@ export global Theme {
     out property <color> bar-time: kind == 0 ? text-3 : bar-text-2;
     out property <color> bar-wave: kind == 0 ? text : bar-text-2;
     out property <color> bar-volume: kind == 0 ? bar-text-2 : bar-progress;
-    out property <color> chord-now: text;
+    out property <color> chord-now: siyah ? accent : text;
     out property <color> lyric-hi: kind == 1 ? #8f3d06 : screen-text;
     out property <color> screen-muted: siyah ? text-3 : kind == 0 ? text-3 : screen-text-2;
     out property <float> lyric-past-opacity: 1;
@@ -487,6 +491,9 @@ export global Theme {
     out property <color> primary-text: siyah ? on-accent : bg;
     // Açılır pencere yüzeyi (Simsiyah'ta sayfadan bir ton açık).
     out property <color> dialog: siyah ? popup : surface;
+    // Ayar satırı ve kartı: Simsiyah'ta dolgusuz, yalnız çizgi.
+    out property <color> group-fill: siyah ? transparent : text.with-alpha(0.031);
+    out property <color> group-line: siyah ? separator : text.with-alpha(0.051);
     // Simsiyah çizgileri: her kapağın çevresi ve şarkı satırlarının arası.
     out property <color> cover-line: #2c2c2c;
     out property <color> row-line: #1a1a1a;
@@ -520,10 +527,10 @@ export global Theme {
     out property <length> fs-40: kind == 0 ? 40px * Settings.text-scale : max(12px, 40px * Settings.text-scale);
 
     // Kapak renginden sayfa tonu: `v` istenen parlaklık (0..1). Beyaz yazı her tonda en az
-    // 4,5:1 kalsın diye parlaklık gerektiğinde kısılır; rengin tonu ve doygunluğu korunur.
+    // 4,5:1 kalsın diye parlaklık gerektiğinde kısılır; rengin tonu korunur, soluk kapakta doygunluk biraz artar.
     public pure function cover-tone(c: color, v: float) -> color {
         let h = c.to-hsv().hue;
-        let s = min(0.86, c.to-hsv().saturation * 1.1);
+        let s = min(0.86, c.to-hsv().saturation * 1.35);
         let full = hsv(h, s, 1);
         let lum = 0.2126 * pow(full.red / 255, 2.2) + 0.7152 * pow(full.green / 255, 2.2) + 0.0722 * pow(full.blue / 255, 2.2);
         return hsv(h, s, min(v, pow(0.178 / max(0.01, lum), 1 / 2.2)));
@@ -696,7 +703,7 @@ export global Phone {
     out property <length> rail-w: 72px;
     callback now-visibility(bool);
     // Alt gezinme + mini çalar yüksekliği (sayfa alanı bunu düşer).
-    out property <length> nav-h: Theme.kind == 7 ? 60px * max(1, min(1.15, Settings.text-scale)) : 64px;
+    out property <length> nav-h: Theme.kind == 7 ? 72px * max(1, min(1.15, Settings.text-scale)) : 64px;
     out property <length> mini-h: Theme.kind == 7 ? 56px : 64px;
     // Android'de anlamsız masaüstü ayarları gizlenir (devre dışı bırakılmaz): kategori ya da satır.
     // Telefon yalnız LAN istemcisidir: "bu bilgisayarı paylaş" tarafı (lan-share/network/publish/pair) gizli.

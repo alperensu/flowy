@@ -379,6 +379,12 @@ impl Sahne {
         ));
         d.set_selected(model(vec![false; 18]));
         self.ui.global::<Pages>().set_playing_key("ornek0".into());
+        self.kitaplik(false);
+    }
+
+    /// Kitaplık: `klasor_once` ise klasör taslaktaki gibi üçüncü sıradadır. Ana sayfanın
+    /// kısayolları kitaplığın ilk öğelerini gösterdiği için orada klasör sondadır.
+    fn kitaplik(&self, klasor_once: bool) {
         // Klasörün kendisi satır değildir: içindeki listelerden kurulur.
         let klasorde = (0..6).map(|i| SidebarItem {
             id: format!("local:{}", i + 50).into(),
@@ -391,29 +397,29 @@ impl Sahne {
             folder_name: "Yolculuk".into(),
             ..Default::default()
         });
-        self.ui.global::<AppState>().set_library(model(
-            KITAPLIK
-                .iter()
-                .enumerate()
-                .filter(|(_, k)| k.2 != "folder")
-                .map(|(i, &(ad, alt, tur, k))| SidebarItem {
-                    id: if tur == "artist" {
-                        format!("sanatci{i}")
-                    } else {
-                        format!("local:{i}")
-                    }
-                    .into(),
-                    menu_id: i.to_string().into(),
-                    kind: if tur == "local" { "playlist" } else { tur }.into(),
-                    title: ad.into(),
-                    subtitle: alt.into(),
-                    art: kapak(k),
-                    pinned: i < 1,
-                    ..Default::default()
-                })
-                .chain(klasorde)
-                .collect(),
-        ));
+        let mut satirlar: Vec<SidebarItem> = KITAPLIK
+            .iter()
+            .enumerate()
+            .filter(|(_, k)| k.2 != "folder")
+            .map(|(i, &(ad, alt, tur, k))| SidebarItem {
+                id: if tur == "artist" {
+                    format!("sanatci{i}")
+                } else {
+                    format!("local:{i}")
+                }
+                .into(),
+                menu_id: i.to_string().into(),
+                kind: if tur == "local" { "playlist" } else { tur }.into(),
+                title: ad.into(),
+                subtitle: alt.into(),
+                art: kapak(k),
+                pinned: i < 1,
+                ..Default::default()
+            })
+            .collect();
+        let yer = if klasor_once { 2 } else { satirlar.len() };
+        satirlar.splice(yer..yer, klasorde);
+        self.ui.global::<AppState>().set_library(model(satirlar));
         self.ui.global::<AppState>().set_library_pinned(1);
         self.ui.global::<AppState>().set_library_fixed(1);
         flowy_app::plakci::raf_tazele(&self.ui);
@@ -423,6 +429,7 @@ impl Sahne {
         let app = self.ui.global::<AppState>();
         app.set_route_id(if p == Page::Playlist { "local:1" } else { "" }.into());
         app.set_page(p);
+        self.kitaplik(p != Page::Home);
     }
 
     fn boyut(&self, w: u32, h: u32) {

@@ -34,6 +34,8 @@ component Sekme inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> active;
+    // Alttaki sırada simge ve ad biraz yukarıda durur.
+    in property <length> altlik;
     callback clicked;
     accessible-role: tab;
     accessible-label: root.text;
@@ -43,6 +45,7 @@ component Sekme inherits Rectangle {
     VerticalLayout {
         alignment: center;
         spacing: 3px;
+        padding-bottom: root.altlik;
         HorizontalLayout {
             alignment: center;
             Image { width: 24px; height: 24px; source: root.icon; colorize: root.renk; }
@@ -85,6 +88,7 @@ export component TelGezinme inherits Rectangle {
         width: root.rail ? root.width : root.width / 4;
         height: root.rail ? root.height / 4 : root.height;
         text: s.ad;
+        altlik: root.rail ? 0px : 10px;
         active: i == 0 ? AppState.page == Page.home : i == 1 ? AppState.page == Page.search : i == 2 && root.kitapta;
         icon: self.active ? s.dolu : s.bos;
         clicked => {
@@ -355,6 +359,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             width: 32px;
             Simge {
                 size: 44px;
+                height: 40px;
                 icon-size: 22px;
                 show-dot: false;
                 colors: Flowfy.ak;
@@ -368,6 +373,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             width: 32px;
             Simge {
                 size: 44px;
+                height: 40px;
                 icon-size: 25px;
                 show-dot: false;
                 colors: Flowfy.ak;
@@ -381,6 +387,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             alignment: center;
             Simge {
                 size: 44px;
+                height: 40px;
                 colors: Flowfy.ak;
                 icon-size: 28px;
                 show-dot: false;
@@ -512,6 +519,7 @@ export component TelKitaplikUst inherits VerticalLayout {
             alignment: center;
             Simge {
                 size: 44px;
+                height: 36px;
                 icon-size: 18px;
                 show-dot: false;
                 icon: Flowfy.kitap-gorunum < 2 ? @image-url("../../icons/layout-grid.svg") : @image-url("../../icons/list.svg");
@@ -596,6 +604,7 @@ export component TelKitapSatir inherits Rectangle {
             horizontal-stretch: 1;
             min-width: 0px;
             alignment: center;
+            spacing: 2px;
             Text { text: root.it.title; font-size: Flowfy.yazi(16px); color: root.caliyor ? Theme.accent : Theme.text; overflow: elide; }
             if !root.sikisik: HorizontalLayout {
                 spacing: 5px;

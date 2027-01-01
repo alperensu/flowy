@@ -289,7 +289,7 @@ export component AraOzet inherits AutoFlickable {
         padding-bottom: 16px;
         spacing: 12px;
         if root.sarkili || root.en-iyi-kart: ust := Rectangle {
-            height: root.yan ? max(sol.preferred-height, sag.preferred-height) : sol.preferred-height + (root.sarkili ? sag.preferred-height + 12px : 0px);
+            height: root.yan ? max(sol.preferred-height, sag.preferred-height) + 10px : sol.preferred-height + (root.sarkili ? sag.preferred-height + 12px : 0px);
             sol := VerticalLayout {
                 x: 24px;
                 y: 0;

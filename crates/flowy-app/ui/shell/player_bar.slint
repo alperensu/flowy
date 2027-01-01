@@ -275,7 +275,7 @@ export component PlayerBar inherits GlassPanel {
                 }
                 // Önceki/sonraki: basınca simge kendi yönüne kısa bir dürtme yapar.
                 prev-btn := IconButton {
-                    colors: Theme.bar-controls;
+                    colors: Theme.transport-controls;
                     property <int> kicks;
                     property <float> k: self.kicks;
                     animate k { duration: Motion.base; easing: Motion.ease; }
@@ -297,7 +297,7 @@ export component PlayerBar inherits GlassPanel {
                     clicked => { AppState.toggle-play(); }
                 }
                 next-btn := IconButton {
-                    colors: Theme.bar-controls;
+                    colors: Theme.transport-controls;
                     property <int> kicks;
                     property <float> k: self.kicks;
                     animate k { duration: Motion.base; easing: Motion.ease; }
@@ -538,7 +538,7 @@ export component PlayerBar inherits GlassPanel {
                 detent: Phone.enabled ? 0.5 : -1;
                 fill: Theme.bar-volume;
                 rail-color: Theme.bar-track;
-                always-knob: Theme.kind == 0;
+                always-knob: Theme.kind == 0 && !Theme.siyah;
                 knob-color: Theme.bar-text;
                 label: @tr("Ses");
                 wobble: true;

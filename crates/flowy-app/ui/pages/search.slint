@@ -224,7 +224,7 @@ component TopRow inherits Rectangle {
     in property <CardItem> item;
     height: 72px;
     border-radius: Theme.r-card;
-    background: ta.pressed ? Theme.pressed : Theme.hover;
+    background: ta.pressed ? Theme.pressed : Theme.siyah ? transparent : Theme.hover;
     accessible-role: button;
     accessible-label: @tr("En iyi sonuç") + ": " + root.item.title;
     accessible-action-default => { Pages.open-card(root.item); }
@@ -316,7 +316,7 @@ export component SearchPage inherits Rectangle {
                 height: root.ustte ? 0px : root.tel ? 48px : 44px;
                 border-radius: root.tel ? 4px : Theme.corner(22px);
                 border-width: root.tel ? 0px : Theme.border-w;
-                background: root.tel ? #ffffff : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+                background: root.tel ? #ffffff : Theme.siyah ? transparent : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
                 icon-size: root.tel ? 24px : 18px;
                 icon-x: root.tel ? 12px : 16px;
                 text-x: root.tel ? 46px : 44px;
@@ -437,6 +437,7 @@ export component SearchPage inherits Rectangle {
               property <length> sel-w: SearchState.tab == 5 ? 72px : SearchState.tab == 0 ? t0.width : SearchState.tab == 1 ? t1.width : SearchState.tab == 2 ? t2.width : SearchState.tab == 4 ? t4.width : t3.width;
               // Seçili sekmenin altındaki çizgi seçilen sekmeye kayar.
               Rectangle {
+                visible: !Theme.siyah;
                 x: tabs.sel-x + 14px;
                 y: 36px;
                 width: max(0px, tabs.sel-w - 28px);
@@ -544,7 +545,9 @@ export component SearchPage inherits Rectangle {
                             Rectangle {
                                 height: Theme.kind == 0 ? 196px : 206px;
                                 border-radius: Theme.r-card;
-                                background: Theme.hover;
+                                background: Theme.siyah ? transparent : Theme.hover;
+                                border-width: Theme.siyah ? 1px : 0px;
+                                border-color: Theme.separator;
                                 if root.top-card: VerticalLayout {
                                     padding: 12px;
                                     alignment: start;

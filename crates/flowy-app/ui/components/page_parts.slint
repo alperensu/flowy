@@ -594,6 +594,7 @@ export component ArtCard inherits Card {
     round-cover: root.item.round;
     liked-tile: root.item.kind == "liked";
     smart-id: root.item.kind == "smart" ? root.item.id : "";
+    pinned: root.item.pinned;
     play-hint: root.item.kind == "track" || (!Phone.active && (root.item.kind == "album" || root.item.kind == "local" || root.item.kind == "liked" || root.item.kind == "playlist" || root.item.kind == "automatic"));
     playing: AppState.now.playing && Pages.playing-card-kind == root.item.kind && (root.item.kind == "liked" || Pages.playing-card-id == root.item.id);
     if Phone.active && root.playing: Rectangle {
@@ -1316,7 +1317,7 @@ component TrackRowBody inherits Rectangle {
             min-width: root.genis ? max(0px, 6 * root.fr - (root.show-art ? 52px : 0px)) : 0px;
             preferred-width: self.min-width;
             alignment: center;
-            spacing: root.duz ? 0px : 2px;
+            spacing: 2px;
             HorizontalLayout {
                 spacing: Theme.sp-4;
                 Text {
@@ -1819,6 +1820,7 @@ component TrackRowBody inherits Rectangle {
         }
     }
     // Simsiyah: siyahta satır sınırı boşlukla yetmez, araya 1 px çizgi.
+    if Theme.siyah && root.index == 0: Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Theme.row-line; }
     if Theme.siyah: Rectangle {
         x: 0px;
         y: parent.height - 1px;
@@ -1960,9 +1962,9 @@ export component TextField inherits Rectangle {
 
     height: 44px;
     border-radius: Theme.corner(22px);
-    background: input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+    background: Theme.siyah ? transparent : input.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
     border-width: Theme.border-w;
-    border-color: input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
+    border-color: Theme.siyah ? (input.has-focus ? Theme.text : Theme.button-edge) : input.has-focus ? Theme.text.with-alpha(0.239) : Theme.glass-border;
     animate background, border-color { duration: Motion.fast; easing: Motion.ease; }
 
     // Simgeye ve kenar boşluğuna basmak da kutuyu açar.

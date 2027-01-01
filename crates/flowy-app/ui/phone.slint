@@ -230,7 +230,7 @@ export component PhoneMini inherits Rectangle {
             }
         }
         IconButton {
-            colors: Theme.bar-controls;
+            colors: Theme.transport-controls;
             size: 48px;
             icon-size: 26px;
             y: (parent.height - self.height) / 2;
@@ -266,7 +266,7 @@ component NpTitleFace inherits Rectangle {
         Text {
             text: root.title;
             font-size: Theme.kind == 0 ? Theme.fs-28 : Theme.fs-24;
-            font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+            font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
             color: Theme.text;
             overflow: elide;
         }
@@ -326,6 +326,7 @@ component NpControls inherits Rectangle {
             clicked => { AppState.toggle-shuffle(); }
         }
         IconButton {
+            colors: Theme.siyah ? Theme.transport-controls : Theme.controls;
             size: 56px * root.fit;
             icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
@@ -343,6 +344,7 @@ component NpControls inherits Rectangle {
             clicked => { AppState.toggle-play(); }
         }
         IconButton {
+            colors: Theme.siyah ? Theme.transport-controls : Theme.controls;
             size: 56px * root.fit;
             icon-size: 30px * root.fit;
             y: (parent.height - self.height) / 2;
@@ -743,6 +745,7 @@ export component PhoneNowPlaying inherits Rectangle {
             spacing: 0px;
             seek := Slider {
                 height: 36px;
+                always-knob: Theme.siyah;
                 value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
                 enabled: AppState.now.has-track && AppState.now.duration-ms > 0;
                 label: @tr("Şarkı konumu");
@@ -822,7 +825,7 @@ export component PhoneNowPlaying inherits Rectangle {
                     Text {
                         text: AppState.now.title;
                         font-size: Theme.fs-20;
-                        font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                        font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                         color: Theme.text;
                         overflow: elide;
                     }
@@ -847,6 +850,7 @@ export component PhoneNowPlaying inherits Rectangle {
             }
             Slider {
                 height: 32px;
+                always-knob: Theme.siyah;
                 value: AppState.now.duration-ms > 0 ? AppState.position-ms / AppState.now.duration-ms : 0;
                 enabled: AppState.now.has-track && AppState.now.duration-ms > 0;
                 label: @tr("Şarkı konumu");
@@ -890,7 +894,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 24px;
                 text: Theme.kind == 0 ? @tr("Sözler") : @tr("Şarkı sözleri önizlemesi");
                 font-size: Theme.fs-15;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
             }
             for i in 4: Text {
@@ -902,7 +906,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 property <int> first: parent.first;
                 property <[string]> src: parent.src;
                 font-size: Theme.fs-20;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text.with-alpha(i == 0 && NowState.lyrics-kind == 1 ? 1.0 : 0.72);
                 overflow: elide;
                 vertical-alignment: center;
@@ -954,7 +958,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: @tr("Sanatçı");
                 font-size: Theme.fs-17;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
             }
@@ -1009,7 +1013,7 @@ export component PhoneNowPlaying inherits Rectangle {
                 height: 28px;
                 text: AppState.now.artist != "" ? @tr("Keşfet") + ": " + AppState.now.artist : @tr("Keşfet");
                 font-size: Theme.fs-17;
-                font-weight: Theme.kind == 0 ? 700 : Theme.w-strong;
+                font-weight: Theme.siyah ? 600 : Theme.kind == 0 ? 700 : Theme.w-strong;
                 color: Theme.text;
                 vertical-alignment: center;
                 overflow: elide;

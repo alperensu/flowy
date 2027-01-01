@@ -60,7 +60,7 @@ export component TelListeBasligi inherits Rectangle {
             color: Theme.text;
             wrap: word-wrap;
             overflow: elide;
-            height: min(self.preferred-height, self.font-size * 2.6);
+            height: min(self.preferred-height, self.font-size * 2.6) + 4px;
         }
         if DetailState.automatic-status != "": Text {
             text: DetailState.automatic-status;
@@ -69,7 +69,7 @@ export component TelListeBasligi inherits Rectangle {
             wrap: word-wrap;
         }
         if root.kendi || DetailState.subtitle != "": HorizontalLayout {
-            padding-top: 6px;
+            padding-top: 7px;
             spacing: 6px;
             if root.kendi: VerticalLayout {
                 alignment: center;

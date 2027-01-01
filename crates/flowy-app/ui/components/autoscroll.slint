@@ -1,5 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Motion, Animations } from "../theme.slint";
+import { Theme, Motion, Animations, Phone } from "../theme.slint";
 
 // Orta tuş otomatik kaydırma (Windows/Chrome gibi). Mantık Rust'ta (`autoscroll.rs`): orta tuş,
 // fare, Esc, tekerlek ve odak olayları pencere düzeyinde izlenir; hız eğrisi, ölü bölge ve
@@ -116,7 +116,7 @@ component BlackScrollBar inherits Rectangle {
 component ListBase inherits ScrollView {
     // Çubuk hiç görünmesin.
     in property <bool> bar-off: false;
-    vertical-scrollbar-policy: root.bar-off || Theme.siyah ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    vertical-scrollbar-policy: root.bar-off || Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
     accessible-role: list;
     accessible-orientation: Orientation.vertical;
     if Theme.siyah && !root.bar-off: BlackScrollBar {
@@ -175,7 +175,7 @@ export component ListView inherits ListBase {
 }
 
 export component AutoScrollView inherits ScrollView {
-    vertical-scrollbar-policy: Theme.siyah ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    vertical-scrollbar-policy: Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
     if Theme.siyah: BlackScrollBar {
         z: 1;
         x: root.visible-width - self.width;

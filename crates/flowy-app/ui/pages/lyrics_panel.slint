@@ -338,7 +338,9 @@ export component LyricsPanel inherits Rectangle {
                 sub-color: root.yalin ? (self.on ? root.parlak : root.gelecek) : self.on && !root.picking ? Theme.screen-text : Theme.screen-text-2;
                 font-family: Theme.kind == 3 ? Theme.font-text : Theme.font-display;
                 // Etkin satır büyür ve vurgu rengine doğru parlar; geçmiş satırlar söner.
-                font-size: root.yalin ? root.boy * Settings.lyric-scale : Theme.kind == 3 && !root.large ? (self.on ? 29px : 23px) * Settings.text-scale * Settings.lyric-scale
+                font-size: root.yalin ? root.boy * Settings.lyric-scale
+                    : Theme.siyah && (!root.large || Phone.active) ? (self.on && !root.picking ? (Phone.active ? 27px : 30px) : Phone.active ? 21px : 24px) * Settings.text-scale * Settings.lyric-scale
+                    : Theme.kind == 3 && !root.large ? (self.on ? 29px : 23px) * Settings.text-scale * Settings.lyric-scale
                     : (root.large ? Theme.fs-40 : Theme.fs-28) * Settings.lyric-scale * (self.on && !root.picking ? 1.12 : 1);
                 animate font-size { duration: Motion.lyric; easing: Motion.spring; }
                 font-weight: root.yalin ? 700 : Theme.kind == 3 ? (self.on ? 700 : 500) : Theme.kind == 0 ? (self.on ? 700 : 600) : Theme.w-display;
@@ -452,7 +454,17 @@ export component LyricsPanel inherits Rectangle {
         width: root.width;
         height: 36px;
         spacing: Theme.sp-8;
-        if NowState.chords-enabled: Rectangle {
+        if Theme.siyah && NowState.chords-enabled: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: Theme.sp-24;
+            alignment: start;
+            for t[i] in [@tr("Sözler"), @tr("Enstrüman")]: QuietTab {
+                text: t;
+                selected: NowState.panel-tab == i;
+                clicked => { NowState.panel-tab = i; }
+            }
+        }
+        if NowState.chords-enabled && !Theme.siyah: Rectangle {
             horizontal-stretch: 1;
             tabs-pill := LiquidPill { clip: true; }
             HorizontalLayout {

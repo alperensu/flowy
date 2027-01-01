@@ -1,5 +1,4 @@
 import { CoverLine } from "../../components/cover_line.slint";
-import { CoverLine } from "../../components/cover_line.slint";
 import { Drag } from "../../components/drag.slint";
 import { Theme, Phone, Settings } from "../../theme.slint";
 import { AppState, CardItem, Pages, Page, Shelf } from "../../state.slint";
@@ -189,7 +188,7 @@ export component HomeFeature inherits Rectangle {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;
         text: root.first.title;
-        font-weight: 700;
+        font-weight: Theme.siyah ? 600 : 700;
         font-size: Theme.fs-40;
         wrap: no-wrap;
         accessible-role: none;
@@ -198,7 +197,7 @@ export component HomeFeature inherits Rectangle {
         visible: false;
         x: 0px; y: 0px; width: 0px; height: 0px;
         text: root.first.title;
-        font-weight: 700;
+        font-weight: Theme.siyah ? 600 : 700;
         font-size: root.title-size;
         wrap: no-wrap;
         accessible-role: none;
@@ -211,7 +210,7 @@ export component HomeFeature inherits Rectangle {
         spacing: 4px;
         Text {
             text: root.first.title;
-            font-weight: 700;
+            font-weight: Theme.siyah ? 600 : 700;
             font-size: root.title-size;
             color: Theme.text;
             wrap: word-wrap;
@@ -279,7 +278,7 @@ export component HomeFeature inherits Rectangle {
                     width: item.art.width > 0 ? 44px : 22px;
                     height: self.width;
                     image-fit: ImageFit.cover;
-                    colorize: item.art.width > 0 ? transparent : Theme.text;
+                    colorize: item.art.width > 0 ? transparent : Theme.siyah && item.kind == "liked" ? Theme.accent : Theme.text;
                 }
                 if Theme.siyah: CoverLine { border-radius: item.kind == "artist" ? 22px : Theme.r-cover-s; }
             }
@@ -298,6 +297,20 @@ export component HomeFeature inherits Rectangle {
             }
         }
         TouchArea { clicked => { parent.open(); } }
+        if Theme.siyah: Rectangle { y: parent.height + 3px; height: 1px; background: Theme.separator; }
+    }
+    // Simsiyah: öne çıkan, yanındaki liste ve kısayollar çizgiyle ayrılır.
+    if Theme.siyah && !root.phone && !root.stacked && root.count > 0: Rectangle {
+        x: root.width - root.row-w - 13px;
+        y: root.head;
+        width: 1px;
+        height: root.body-h;
+        background: Theme.separator;
+    }
+    if Theme.siyah && root.quick-count > 0: Rectangle {
+        y: root.head + root.body-h + 11px;
+        height: 1px;
+        background: Theme.separator;
     }
     for it[i] in root.shelf.items: FeatureRow {
         visible: !root.phone && i > 0 && i <= root.count;

@@ -171,7 +171,7 @@ export component KitaplikUst inherits VerticalLayout {
             }
             if !LibraryState.in-folder: sira := Rectangle {
                 property <string> ad: root.siralar[clamp(LibraryState.sort, 0, 4)];
-                width: sira-ad.preferred-width + 16px;
+                width: sira-ad.preferred-width + 5px;
                 accessible-role: button;
                 accessible-label: @tr("Sırala") + ": " + self.ad;
                 accessible-action-default => { self.ac(); }
@@ -179,7 +179,7 @@ export component KitaplikUst inherits VerticalLayout {
                     OptionSheet.show("lib-sort-genis", @tr("Sırala"), [root.siralar[0], root.siralar[1], root.siralar[2], root.siralar[3], root.siralar[4], @tr("Sırayı ters çevir")], LibraryState.sort);
                 }
                 sira-ad := Text {
-                    x: 8px;
+                    x: 5px;
                     height: 100%;
                     text: sira.ad;
                     font-size: Flowfy.yazi(14px);

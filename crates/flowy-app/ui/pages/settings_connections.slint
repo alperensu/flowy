@@ -428,9 +428,9 @@ export component ConnectionsSection inherits VerticalLayout {
     if SettingsState.shown("conn-mcp-config", 10) && ConnectionsState.mcp-on: Rectangle {
         height: mcp-snippet.preferred-height + 24px;
         border-radius: Theme.corner(10px);
-        background: Theme.text.with-alpha(0.031);
+        background: Theme.group-fill;
         border-width: Theme.border-w;
-        border-color: Theme.text.with-alpha(0.051);
+        border-color: Theme.group-line;
         TypingGuard {
             mcp-snippet := TextInput {
                 x: 16px;

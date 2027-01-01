@@ -67,10 +67,10 @@ export component BarButton inherits Rectangle {
     accessible-enabled: root.enabled;
     accessible-action-default => { root.clicked(); }
 
-    in property <color> idle-ink: Theme.kind == 7 ? Theme.text : Theme.text-2;
+    in property <color> idle-ink: Theme.kind == 7 || Theme.siyah ? Theme.text : Theme.text-2;
     in property <color> hover-ink: Theme.text;
     property <color> ink: root.kind == 2 && root.hot ? #ffffff : (root.hot ? root.hover-ink : root.idle-ink);
-    property <length> stroke: Theme.kind == 7 ? 1.5px : 1.1px;
+    property <length> stroke: Theme.kind == 7 || Theme.siyah ? 1.5px : 1.1px;
 
     // Küçült: yatay çizgi.
     if root.kind == 0: Path {

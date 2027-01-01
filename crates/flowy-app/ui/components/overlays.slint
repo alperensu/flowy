@@ -430,7 +430,7 @@ component PhoneMenuSheet inherits BottomSheet {
             padding-right: 8px;
             padding-bottom: 6px;
             for e[i] in root.in-sub ? MenuState.sub-entries : MenuState.entries: VerticalLayout {
-                if !root.in-sub && i > 0 && MenuState.entries[i - 1].group != e.group: Rectangle {
+                if !root.kapakli && !root.in-sub && i > 0 && MenuState.entries[i - 1].group != e.group: Rectangle {
                     height: 9px;
                     Rectangle {
                         x: 8px;
