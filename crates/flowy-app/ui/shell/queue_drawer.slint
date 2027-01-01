@@ -6,20 +6,25 @@ import { QueuePanel } from "../pages/queue_panel.slint";
 import { Drag, DropZone } from "../components/drag.slint";
 import { Chip, TrackTableRow } from "../components/page_parts.slint";
 import { ListView } from "../components/autoscroll.slint";
+import { SiraBasi } from "../themes/flowtube/sira.slint";
 
 // Kuyruk çekmecesi (QueueChanged ile beslenir): şimdi çalan, Sıradakiler, bağlamdan
 // sonrakiler; sürükle-bırak sıralama, kaldır, temizle. Listelerden sürüklenen şarkılar
 // çekmeceye bırakılınca sıranın sonuna eklenir.
 export component QueueDrawer inherits GlassPanel {
-    elevated: true;
-    background: !Phone.active ? (Theme.kind == 7 ? Theme.surface : Theme.popup) : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
+    // Flowtube: çalan sayfasının sağ sütununda, kutusuz ve başlıksız durur.
+    property <bool> tube: Theme.kind == 9 && !Phone.active;
+    elevated: !root.tube;
+    border-width: root.tube || Theme.flat-frame ? 0px : Theme.border-w;
+    background: root.tube ? Theme.bg : !Phone.active ? (Theme.kind == 7 ? Theme.surface : Theme.popup) : Theme.transparency ? @linear-gradient(180deg, Theme.text.with-alpha(0.090) 0%, Theme.text.with-alpha(0.043) 60%, Theme.text.with-alpha(0.031) 100%) : Theme.glass-fill;
     property <bool> recent;
 
     VerticalLayout {
-        padding: Theme.sp-16;
-        spacing: Theme.sp-12;
+        padding: root.tube ? 0px : Theme.sp-16;
+        spacing: root.tube ? 0px : Theme.sp-12;
 
-        HorizontalLayout {
+        if root.tube: SiraBasi { son <=> root.recent; }
+        if !root.tube: HorizontalLayout {
             Text {
                 text: @tr("Kuyruk");
                 font-family: Theme.font-heading;
@@ -37,7 +42,7 @@ export component QueueDrawer inherits GlassPanel {
             }
         }
 
-        if !Phone.active: HorizontalLayout {
+        if !Phone.active && !root.tube: HorizontalLayout {
             Chip { text: @tr("Sıra"); selected: !root.recent; clicked => { root.recent = false; } }
             Chip { text: @tr("Son çalınanlar"); selected: root.recent; clicked => { root.recent = true; AppState.load-queue-recent(); } }
         }

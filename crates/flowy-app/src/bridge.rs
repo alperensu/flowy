@@ -1250,6 +1250,7 @@ impl Shell {
                         artists: crate::pages::artist_links(&t.artists),
                         art: Image::default(),
                         art_url: crate::pages::row_art_url(t),
+                        duration: t.duration_ms.map(format_ms).unwrap_or_default(),
                     })
                     .collect();
                 let manual = manual.min(items.len());

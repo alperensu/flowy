@@ -8,6 +8,10 @@ import { IconButton, SmartBadge } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { TextField } from "../components/page_parts.slint";
 import { ArtistLinks } from "../components/artist_links.slint";
+import { Flowfy } from "../themes/flowfy/parcalar.slint";
+import { Flowtube } from "../themes/flowtube/parcalar.slint";
+import { SiraCalan } from "../themes/flowtube/sira.slint";
+import { Settings } from "../theme.slint";
 import { Drag, DragGap, DropZone, DropLine } from "../components/drag.slint";
 
 component SectionHead inherits Text {
@@ -38,7 +42,9 @@ component QueueRow inherits Rectangle {
     property <bool> swipe-active: false;
     property <bool> swiped: false;
 
-    height: Phone.active ? 60px : 52px;
+    // Flowtube: 57 px satır, 32 px kapak, altta ince çizgi, sağda süre.
+    property <bool> tube: Theme.kind == 9 && !Phone.active;
+    height: Phone.active ? 60px : root.tube ? 57px * max(1, Settings.text-scale) : 52px;
     accessible-role: list-item;
     accessible-label: root.item.title + ", " + root.item.artist;
     accessible-checkable: true;
@@ -138,8 +144,9 @@ component QueueRow inherits Rectangle {
         y: root.shifted ? DragGap.size : 0px;
         animate y { duration: Phone.active || (Drag.count <= 16 && abs(Drag.gap - Drag.index) <= 16) ? Motion.drag : 0ms; easing: Motion.spring; }
         height: root.height;
-        border-radius: Theme.corner(10px);
+        border-radius: root.tube ? 0px : Theme.corner(10px);
         opacity: root.dragging ? 0.4 : 1;
+        if root.tube: Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hover; }
         background: root.dragging ? Theme.popup
             : root.selected ? Theme.accent.transparentize(0.78) : row-ta.has-hover && !Drag.active ? Theme.hover : transparent;
         animate background, opacity { duration: Phone.active ? Motion.fast : Motion.instant; easing: Motion.ease; }
@@ -209,12 +216,12 @@ component QueueRow inherits Rectangle {
                 }
             }
             HorizontalLayout {
-                padding-left: Theme.sp-4;
-                padding-right: Theme.sp-4;
-                spacing: Theme.sp-8;
+                padding-left: root.tube ? 8px : Theme.sp-4;
+                padding-right: root.tube ? 0px : Theme.sp-4;
+                spacing: root.tube ? 4px : Theme.sp-8;
 
                 // Tutamaç (telefonda yerine yukarı/aşağı taşıma düğmeleri var)
-                Rectangle {
+                if !root.tube: Rectangle {
                     width: Phone.active ? 0px : 20px;
                     visible: !Phone.active;
                     Image {
@@ -237,10 +244,10 @@ component QueueRow inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 36px;
-                    height: 36px;
+                    width: root.tube ? 32px : 36px;
+                    height: self.width;
                     y: (parent.height - self.height) / 2;
-                    border-radius: Theme.corner(6px);
+                    border-radius: root.tube ? 3px : Theme.corner(6px);
                     clip: !Theme.lite;
                     background: Theme.text.with-alpha(0.051);
                     Image {
@@ -256,9 +263,11 @@ component QueueRow inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     spacing: 2px;
+                    padding-left: root.tube ? 12px : 0px;
                     Text {
                         text: root.item.title;
-                        font-size: Theme.fs-13;
+                        font-size: root.tube ? Flowfy.yazi(14px) : Theme.fs-13;
+                        font-weight: root.tube ? 500 : Theme.w-text;
                         color: Theme.text;
                         overflow: elide;
                     }
@@ -281,7 +290,7 @@ component QueueRow inherits Rectangle {
                         ArtistLinks {
                             artists: root.item.artists;
                             fallback: root.item.artist;
-                            font-size: Theme.fs-12;
+                            font-size: root.tube ? Flowfy.yazi(14px) : Theme.fs-12;
                         }
                     }
                 }
@@ -297,7 +306,7 @@ component QueueRow inherits Rectangle {
                         width: 72px;
                         height: parent.height;
                         border-radius: Theme.button-radius(self.height);
-                        background: Theme.queue-bg;
+                        background: root.tube ? #1c1c1c : Theme.queue-bg;
                     }
                     HorizontalLayout {
                         x: Phone.active ? 0px : -self.width - Theme.sp-4;
@@ -358,7 +367,27 @@ component QueueRow inherits Rectangle {
                         clicked => { root.moved(root.index, root.index + 1); }
                     }
                 }
-                if !Phone.active: SaveButton {
+                if root.tube: IconButton {
+                    property <bool> saved: root.index < Pages.queue-liked.length && Pages.queue-liked[root.index];
+                    y: (parent.height - self.height) / 2;
+                    size: 32px;
+                    icon-size: 18px;
+                    colors: Flowtube.ak;
+                    icon: self.saved ? @image-url("../icons/begen-dolu.svg") : @image-url("../icons/begen.svg");
+                    label: self.saved ? @tr("Kaydedildi, çalma listelerini aç") : @tr("Beğen");
+                    visible: self.saved || row-ta.has-hover || kf.has-focus;
+                    enabled: self.visible;
+                    tab-stop: false;
+                    clicked => {
+                        if self.saved { PlaylistPicker.open-row("queue", root.index, Pages.queue-keys[root.index], self.absolute-position.x, self.absolute-position.y); }
+                        else {
+                            AppState.save-toast-key = Pages.queue-keys[root.index];
+                            AppState.save-toast-art = root.item.art;
+                            Pages.row-like("queue", root.index, Pages.queue-keys[root.index]);
+                        }
+                    }
+                }
+                if !Phone.active && !root.tube: SaveButton {
                     size: 28px;
                     icon-size: 20px;
                     saved: root.index < Pages.queue-liked.length && Pages.queue-liked[root.index];
@@ -374,7 +403,14 @@ component QueueRow inherits Rectangle {
                     }
                 }
                 Rectangle {
-                    width: Phone.active ? 44px : 32px;
+                    width: Phone.active ? 44px : root.tube ? 48px : 32px;
+                    if root.tube && !row-ta.has-hover: Text {
+                        x: parent.width - self.width - 8px;
+                        text: root.item.duration;
+                        font-size: Flowfy.yazi(14px);
+                        color: Theme.text-2;
+                        vertical-alignment: center;
+                    }
                     IconButton {
                         size: Phone.active ? 44px : 32px;
                         icon: @image-url("../icons/x.svg");
@@ -426,7 +462,9 @@ export component QueuePanel inherits VerticalLayout {
         IconButton { icon: @image-url("../icons/x.svg"); label: @tr("Vazgeç"); clicked => { AppState.queue-clear-confirm = false; } }
         IconButton { icon: @image-url("../icons/check.svg"); label: @tr("Temizle"); clicked => { AppState.queue-clear-confirm = false; AppState.queue-clear-manual(); } }
     }
-    if AppState.now.has-track: VerticalLayout {
+    property <bool> tube: Theme.kind == 9 && !Phone.active;
+    if root.tube && AppState.now.has-track: SiraCalan { }
+    if AppState.now.has-track && !root.tube: VerticalLayout {
         spacing: 2px;
         SectionHead {
             text: @tr("Şimdi çalıyor");
@@ -485,7 +523,7 @@ export component QueuePanel inherits VerticalLayout {
             overflow: elide;
         }
         Rectangle { horizontal-stretch: 1; }
-        if AppState.queue.length > 0 || AppState.now.has-track: Rectangle {
+        if !root.tube && (AppState.queue.length > 0 || AppState.now.has-track): Rectangle {
             width: save-label.preferred-width + 20px;
             border-radius: Theme.corner(14px);
             height: 28px;
@@ -544,6 +582,7 @@ export component QueuePanel inherits VerticalLayout {
         text <=> root.filter-text;
         property <int> focus-tick: AppState.queue-filter-focus;
         changed focus-tick => { self.focus-input(); }
+        border-radius: root.tube ? 8px : Theme.corner(22px);
         placeholder: @tr("Kuyrukta ara");
         icon: @image-url("../icons/search.svg");
         clearable: true;

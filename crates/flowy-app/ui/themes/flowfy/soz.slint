@@ -93,106 +93,110 @@ export component YaziDugme inherits Rectangle {
     KeyFocus { enabled: root.enabled; radius: 4px; activate => { root.clicked(); } }
 }
 
-// Akor tablosu: siyah teller, beyaz parmaklar (196×236).
-component AkorTablosu inherits Rectangle {
+// Akor tablosu: teller ve parmaklar (196×236, `oran` ile ölçeklenir).
+export component AkorTablosu inherits Rectangle {
+    in property <color> cizgi: #000000;
+    in property <color> nokta: #ffffff;
+    in property <float> oran: 1;
     property <[int]> perde: NowState.chord-frets;
     property <int> tel: root.perde.length;
     property <int> bas: NowState.chord-base-fret;
     property <int> en: max(max(max(root.perde[0], root.perde[1]), max(root.perde[2], root.perde[3])), max(root.perde[4], root.perde[5]));
     property <int> satir: root.en - root.bas >= 4 ? 5 : 4;
-    property <length> aralik: 33.6px;
+    property <length> aralik: 33.6px * root.oran;
     property <length> en-w: root.aralik * max(1, root.tel - 1);
-    property <length> rh: 200px / root.satir;
-    width: root.en-w + 28px;
-    height: root.bas > 1 ? 260px : 236px;
+    property <length> rh: 200px * root.oran / root.satir;
+    width: root.en-w + 28px * root.oran;
+    height: root.bas > 1 ? 260px * root.oran : 236px * root.oran;
     for j in root.satir + 1: Rectangle {
-        x: 13px;
-        y: 24px + j * root.rh - self.height / 2;
+        x: 13px * root.oran;
+        y: 24px * root.oran + j * root.rh - self.height / 2;
         width: root.en-w + 2px;
-        height: j == 0 && root.bas == 1 ? 6px : 2px;
-        background: #000000;
+        height: j == 0 && root.bas == 1 ? 6px * root.oran : 2px;
+        background: root.cizgi;
     }
     for i in root.tel: Rectangle {
-        x: 13px + i * root.aralik;
-        y: 24px;
+        x: 13px * root.oran + i * root.aralik;
+        y: 24px * root.oran;
         width: 2px;
-        height: 200px;
-        background: #000000;
+        height: 200px * root.oran;
+        background: root.cizgi;
     }
     for f[i] in root.perde: Rectangle {
-        x: 14px + i * root.aralik - 13px;
+        x: 14px * root.oran + i * root.aralik - 13px * root.oran;
         y: 0px;
-        width: 26px;
-        height: 224px;
+        width: 26px * root.oran;
+        height: 224px * root.oran;
         if f > 0: Rectangle {
-            y: 24px + (f - root.bas + 0.5) * root.rh - 13px;
-            width: 26px;
-            height: 26px;
-            border-radius: 13px;
-            background: #ffffff;
+            y: 24px * root.oran + (f - root.bas + 0.5) * root.rh - 13px * root.oran;
+            width: 26px * root.oran;
+            height: 26px * root.oran;
+            border-radius: 13px * root.oran;
+            background: root.nokta;
         }
         if f == 0: Rectangle {
-            x: 7px;
-            y: 4px;
-            width: 12px;
-            height: 12px;
-            border-radius: 6px;
+            x: 7px * root.oran;
+            y: 4px * root.oran;
+            width: 12px * root.oran;
+            height: 12px * root.oran;
+            border-radius: 6px * root.oran;
             border-width: 2px;
-            border-color: #000000;
+            border-color: root.cizgi;
         }
         if f < 0: Path {
-            x: 7px;
-            y: 4px;
-            width: 12px;
-            height: 12px;
+            x: 7px * root.oran;
+            y: 4px * root.oran;
+            width: 12px * root.oran;
+            height: 12px * root.oran;
             viewbox-width: 12;
             viewbox-height: 12;
-            stroke: #000000;
+            stroke: root.cizgi;
             stroke-width: 2px;
             commands: "M1 1 L11 11 M11 1 L1 11";
         }
     }
     if root.bas > 1: Text {
-        y: 236px;
+        y: 236px * root.oran;
         width: root.width;
         text: @tr("{0}. perdeden", root.bas);
         font-size: Flowfy.yazi(14px);
-        color: #000000;
+        color: root.cizgi;
         horizontal-alignment: center;
     }
 }
 
-component PiyanoTablosu inherits Rectangle {
-    width: 196px;
-    height: 124px;
+export component PiyanoTablosu inherits Rectangle {
+    in property <float> oran: 1;
+    width: 196px * root.oran;
+    height: 124px * root.oran;
     for ses[i] in [0, 2, 4, 5, 7, 9, 11]: Rectangle {
-        x: i * 28px;
-        width: 27px;
-        height: 124px;
-        border-bottom-left-radius: 4px;
-        border-bottom-right-radius: 4px;
+        x: i * 28px * root.oran;
+        width: 27px * root.oran;
+        height: 124px * root.oran;
+        border-bottom-left-radius: 4px * root.oran;
+        border-bottom-right-radius: 4px * root.oran;
         background: #ffffff;
         if NowState.chord-keys[ses]: Rectangle {
-            y: 92px;
-            width: 18px;
-            height: 18px;
-            border-radius: 9px;
+            y: 92px * root.oran;
+            width: 18px * root.oran;
+            height: 18px * root.oran;
+            border-radius: 9px * root.oran;
             background: ses == NowState.chord-root-pc ? #000000 : #00000099;
         }
     }
     for ses[i] in [1, 3, 6, 8, 10]: Rectangle {
-        x: ([0, 1, 3, 4, 5][i] + 1) * 28px - 9px;
+        x: ([0, 1, 3, 4, 5][i] + 1) * 28px * root.oran - 9px * root.oran;
         y: 0px;
-        width: 17px;
-        height: 76px;
-        border-bottom-left-radius: 3px;
-        border-bottom-right-radius: 3px;
+        width: 17px * root.oran;
+        height: 76px * root.oran;
+        border-bottom-left-radius: 3px * root.oran;
+        border-bottom-right-radius: 3px * root.oran;
         background: #000000;
         if NowState.chord-keys[ses]: Rectangle {
-            y: 54px;
-            width: 13px;
-            height: 13px;
-            border-radius: 6.5px;
+            y: 54px * root.oran;
+            width: 13px * root.oran;
+            height: 13px * root.oran;
+            border-radius: 6.5px * root.oran;
             background: ses == NowState.chord-root-pc ? #ffffff : #ffffffb3;
         }
     }
@@ -212,7 +216,9 @@ export component KoyuCip inherits Cip {
 }
 
 // Akor hazır değilken: büyük beyaz başlık, açıklama ve düğme. Söz sayfasının zemininde durur.
-component AkorBildirimi inherits VerticalLayout {
+export component AkorBildirimi inherits VerticalLayout {
+    in property <length> boy: 32px;
+    in property <color> ipucu-renk: #000000;
     in property <string> text;
     in property <string> hint;
     in property <string> action;
@@ -223,7 +229,7 @@ component AkorBildirimi inherits VerticalLayout {
     Text {
         text: root.text;
         font-family: Theme.font-display;
-        font-size: Flowfy.yazi(32px);
+        font-size: Flowfy.yazi(root.boy);
         font-weight: 700;
         color: #ffffff;
         wrap: word-wrap;
@@ -247,8 +253,8 @@ component AkorBildirimi inherits VerticalLayout {
     }
     if root.hint != "": Text {
         text: root.hint;
-        font-size: Flowfy.yazi(16px);
-        color: #000000;
+        font-size: Flowfy.yazi(root.boy > 24px ? 16px : 14px);
+        color: root.ipucu-renk;
         wrap: word-wrap;
     }
     if root.action != "": HorizontalLayout {

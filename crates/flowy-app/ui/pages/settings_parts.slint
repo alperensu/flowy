@@ -14,8 +14,10 @@ export component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: Theme.corner(11px);
-    background: root.on ? Theme.control-fill : Theme.text.with-alpha(0.141);
-    border-width: Theme.kind == 0 ? 0px : 1px;
+    // Flowtube: ince ray, üstüne taşan top.
+    property <bool> ray: Theme.kind == 9;
+    background: root.ray ? transparent : root.on ? Theme.control-fill : Theme.text.with-alpha(0.141);
+    border-width: Theme.kind == 0 || root.ray ? 0px : 1px;
     border-color: Theme.text-2;
     animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     accessible-role: switch;
@@ -24,13 +26,20 @@ export component Toggle inherits Rectangle {
     accessible-checkable: true;
     accessible-checked: root.on;
     accessible-action-default => { if root.enabled { root.toggled(!root.on); } }
+    if root.ray: Rectangle {
+        x: 2px;
+        width: 36px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.on ? Theme.control-fill.with-alpha(0.4) : #ffffff4d;
+    }
     Rectangle {
-        x: root.on ? root.width - self.width - 3px : 3px;
+        x: root.ray ? (root.on ? 18px : 2px) : root.on ? root.width - self.width - 3px : 3px;
         animate x { duration: Motion.controls; easing: Motion.spring; }
-        width: 16px;
-        height: 16px;
-        border-radius: Theme.corner(8px);
-        background: root.on ? Theme.accent-foreground : Theme.text;
+        width: root.ray ? 20px : 16px;
+        height: self.width;
+        border-radius: root.ray ? 10px : Theme.corner(8px);
+        background: root.ray ? (root.on ? Theme.control-fill : #bdbdbd) : root.on ? Theme.accent-foreground : Theme.text;
         animate background { duration: Motion.quick(Motion.controls); easing: Motion.ease; }
     }
     TouchArea {

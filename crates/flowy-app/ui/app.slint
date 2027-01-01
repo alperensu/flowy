@@ -107,6 +107,7 @@ import { Flowtube } from "themes/flowtube/parcalar.slint";
 import { Ust as FlowtubeUst } from "themes/flowtube/ust.slint";
 import { Kenar } from "themes/flowtube/kenar.slint";
 import { FlowtubeAna } from "themes/flowtube/ana.slint";
+import { FlowtubeCalan } from "themes/flowtube/calan.slint";
 import { Cubuk as FlowtubeCubuk } from "themes/flowtube/cubuk.slint";
 import { Isik, IsikZemin } from "themes/flowtube/isik.slint";
 export { Hifi, Flowfy, Flowtube, Isik }
@@ -1123,6 +1124,10 @@ export component AppWindow inherits Window {
                     height: 100%;
                 }
                 if slot-now.visible && LayoutSlots.calan-govde == 7: FlowfySoz {
+                    width: 100%;
+                    height: 100%;
+                }
+                if slot-now.visible && LayoutSlots.calan-govde == 9: FlowtubeCalan {
                     width: 100%;
                     height: 100%;
                 }

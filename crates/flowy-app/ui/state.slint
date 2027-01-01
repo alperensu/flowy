@@ -78,6 +78,8 @@ export struct QueueItem {
     recommended: bool,
     // Birlikte dinlerken misafirin önerip ev sahibinin kuyruğuna eklenen parça.
     guest: bool,
+    // "4:05"; bilinmiyorsa boş.
+    duration: string,
 }
 
 // Şarkı satırı (tablolar, arama sonuçları, kuyruk). `art` tembel yüklenir: satır görünür
