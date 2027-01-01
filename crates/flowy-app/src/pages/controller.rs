@@ -3222,9 +3222,8 @@ impl PagesCtl {
             let opened = st.opened_searches();
             post_pages(move |p| {
                 if let Some(ui) = p.ui() {
-                    ui.global::<SearchState>().set_opened(vec_model(
-                        opened.into_iter().map(opened_card).collect(),
-                    ));
+                    ui.global::<SearchState>()
+                        .set_opened(vec_model(opened.into_iter().map(opened_card).collect()));
                     ui.global::<SearchState>().set_recent(vec_model(
                         recent
                             .into_iter()

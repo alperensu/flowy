@@ -15,7 +15,8 @@ fn item(id: &str) -> OpenedSearch {
 #[test]
 fn opened_items_are_newest_first_bounded_and_cleared_with_the_searches() {
     let s = Store::open_in_memory().unwrap();
-    let ids = |s: &Store| -> Vec<String> { s.opened_searches().into_iter().map(|o| o.id).collect() };
+    let ids =
+        |s: &Store| -> Vec<String> { s.opened_searches().into_iter().map(|o| o.id).collect() };
     for i in 0..12 {
         s.add_opened_search(item(&i.to_string())).unwrap();
     }
