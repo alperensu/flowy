@@ -807,11 +807,12 @@ export component TrackListPage inherits Rectangle {
             padding: 12px;
             spacing: 12px;
             ActionButton {
+                horizontal-stretch: 0;
                 icon: DetailState.source-active && AppState.now.playing ? @image-url("../icons/pause.svg") : @image-url("../icons/play.svg");
                 text: DetailState.source-active && AppState.now.playing ? @tr("Duraklat") : @tr("Çal");
                 clicked => { DetailState.play-all(); }
             }
-            Text { text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
+            Text { horizontal-stretch: 1; text: DetailState.title; font-size: Theme.fs-20; font-weight: Theme.w-strong; color: Theme.text; overflow: elide; vertical-alignment: center; }
         }
     }
     // Yapışan sütun başlığı: yapışan oynatma şeridi varsa onun altında.

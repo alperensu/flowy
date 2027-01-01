@@ -936,7 +936,8 @@ export component TableHeader inherits Rectangle {
     }
     HorizontalLayout {
         visible: !root.duz;
-        padding-left: Theme.sp-8;
+        // Klasik satırın iç boşluğu ve kapağı daha geniş; sütun adı şarkı adıyla aynı hizada başlar.
+        padding-left: Theme.kind == 0 ? Theme.sp-12 : Theme.sp-8;
         padding-right: Theme.sp-12;
         spacing: Theme.sp-12;
         ColumnHead {
@@ -946,7 +947,7 @@ export component TableHeader inherits Rectangle {
             field: 0;
             align: center;
         }
-        if root.show-art: Rectangle { width: 36px; }
+        if root.show-art: Rectangle { width: Theme.kind == 0 ? 40px : 36px; }
         Rectangle {
             horizontal-stretch: 4;
             min-width: 0px;
