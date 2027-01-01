@@ -411,6 +411,10 @@ component SideFolderRow inherits Rectangle {
     in property <bool> compact;
     in property <length> clip-top;
     in property <length> clip-bottom;
+    // Klavyeyle açıp kapatınca satırlar yeniden kurulur; odak bu klasöre geri döner.
+    in property <bool> refocus;
+    callback toggle(bool);
+    init => { if root.refocus { keys.focus(); } }
     property <length> thumb: Theme.kind == 0 ? (!root.compact && LibraryState.density == 0 ? 24px : 32px) : 40px;
     height: root.thumb + 12px;
     border-radius: Theme.corner(8px);
@@ -419,7 +423,7 @@ component SideFolderRow inherits Rectangle {
     accessible-label: root.name + ", " + @tr("{n} liste" | "{n} liste" % root.lists);
     accessible-expandable: true;
     accessible-expanded: root.open;
-    accessible-action-default => { Plakci.klasor-degistir(root.folder); }
+    accessible-action-default => { root.toggle(true); }
 
     Image {
         x: root.compact ? (root.width - self.width) / 2 : (Theme.kind == 0 ? 12px : 6px) + (root.thumb - self.width) / 2;
@@ -448,16 +452,16 @@ component SideFolderRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        clicked => { if !Drag.blocks-click { Plakci.klasor-degistir(root.folder); } }
+        clicked => { if !Drag.blocks-click { root.toggle(false); } }
     }
-    KeyFocus {
+    keys := KeyFocus {
         radius: 8px;
-        activate => { Plakci.klasor-degistir(root.folder); }
+        activate => { root.toggle(true); }
     }
     Timer {
         interval: 600ms;
         running: !root.open && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
-        triggered => { Plakci.klasor-degistir(root.folder); }
+        triggered => { root.toggle(false); }
     }
     if Drag.active: DropZone {
         width: 100%;
@@ -481,6 +485,10 @@ export component Sidebar inherits GlassPanel {
     // değişince Rust yeniler, buradakiler yalnız görünümün girdileri. Boş raf yeniden istenir:
     // tema değişimi rafı siler.
     property <string> veri: AppState.library.length + "|" + AppState.sidebar-query + "|" + Plakci.acik-klasor + "|" + (Plakci.raf.length == 0 ? "bos" : "dolu");
+    // Klavyeyle açılan/kapatılan klasör (0 = yok).
+    property <int> focus-folder;
+    property <string> query: AppState.sidebar-query;
+    changed query => { root.focus-folder = 0; }
     init => { Plakci.kur(1px, 1); }
     changed veri => { Plakci.kur(1px, 1); }
     property <int> pick-seq: OptionSheet.pick-seq;
@@ -687,6 +695,11 @@ export component Sidebar inherits GlassPanel {
                 compact: root.compact;
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
+                refocus: root.focus-folder == s.klasor;
+                toggle(keyboard) => {
+                    root.focus-folder = keyboard ? s.klasor : 0;
+                    Plakci.klasor-degistir(s.klasor);
+                }
               }
               if s.tur != 1 && item.id != "": LibraryRow {
                 item: item;

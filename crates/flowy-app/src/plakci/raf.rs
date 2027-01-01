@@ -299,20 +299,8 @@ pub fn wire(ui: &AppWindow) {
     let g = ui.global::<Plakci>();
     let weak = ui.as_weak();
     g.on_seritleri_temizle(move || {
-        let model = HAL.with_borrow_mut(|h| {
-            h.nesil += 1;
-            h.bekleyen.clear();
-            h.seritler.clear();
-            h.girdi = None;
-            h.model.take()
-        });
-        if let Some(model) = model {
-            serit_sil(&model, None);
-        }
         if let Some(ui) = weak.upgrade() {
-            let p = ui.global::<Plakci>();
-            p.set_raf(ModelRc::default());
-            p.set_raf_genislik(0.0);
+            birak(&ui);
         }
     });
     let weak = ui.as_weak();
@@ -321,7 +309,11 @@ pub fn wire(ui: &AppWindow) {
         let p = ui.global::<Plakci>();
         // Süzgeç ve sıralama yalnız raf temalarında seçilir; Klasik kenar çubuğu temadan kalan
         // seçimi uygulamaz (orada kaldıracak düğme yok).
-        let raf_temasi = matches!(ui.global::<crate::Theme>().get_kind(), 1..=3);
+        let raf_temasi = matches!(ui.global::<crate::Theme>().get_kind(), 1..=3 | 7);
+        // Kenar çubuğu sırt çizmez: raf temasından kalan görseller bırakılır.
+        if !raf_temasi {
+            birak(&ui);
+        }
         let girdi = Girdi {
             suzgec: if raf_temasi { p.get_suzgec() } else { 0 },
             sirala: if raf_temasi { p.get_sirala() } else { 0 },
@@ -360,6 +352,23 @@ pub fn wire(ui: &AppWindow) {
         }
     });
     g.on_harf_bul(|items, harf, simdi| harf_bul(&items, &harf, simdi));
+}
+
+/// Rafı ve çizilmiş sırt adlarını bırakır.
+fn birak(ui: &AppWindow) {
+    let model = HAL.with_borrow_mut(|h| {
+        h.nesil += 1;
+        h.bekleyen.clear();
+        h.seritler.clear();
+        h.girdi = None;
+        h.model.take()
+    });
+    if let Some(model) = model {
+        serit_sil(&model, None);
+    }
+    let p = ui.global::<Plakci>();
+    p.set_raf(ModelRc::default());
+    p.set_raf_genislik(0.0);
 }
 
 pub fn klasorleri_yaz(klasorler: Vec<flowy_store::Folder>) {
