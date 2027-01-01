@@ -1005,6 +1005,17 @@ export global AudioState {
     in-out property <bool> song-tune;
     in-out property <bool> song-tune-offered;
     callback set-song-tune(bool);
+    in-out property <string> song-trim-start-text: "0:00";
+    // Boş: bitiş kırpılmadı.
+    in-out property <string> song-trim-end-text;
+    in-out property <bool> song-trim-active;
+    in-out property <bool> song-trim-allowed: true;
+    // Şarkı menüsünden gelindi: panel kırpma bölümü açık başlar.
+    in-out property <bool> show-trim;
+    callback set-song-trim-start-now();
+    callback set-song-trim-end-now();
+    callback listen-to-song-trim();
+    callback reset-song-trim();
     // Efekt: 0 Kapalı, 1 Su altı, 2 Lo-fi, 3 Telefon, 4 Yankı, 5 Reverb, 6 Koro; gücü 0..1.
     in-out property <int> effect;
     in-out property <float> effect-amount: 0.5;

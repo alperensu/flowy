@@ -139,10 +139,10 @@ use crate::prefs::{CoverBackground, ImageCacheSize, Preset};
 use crate::selection::Selection;
 use crate::window::{Backdrop, BackdropResult};
 use crate::{
-    AppState, AppWindow, CardItem, DetailState, DialogState, FeedbackFit, FeedbackState,
-    HiddenArtistRow, HomeState, LibraryState, MenuEntry, MenuState, NowState, Page, PaletteItem,
-    PaletteState, SearchState, SeedChip, Settings, SettingsState, Shelf, StatChip, StoreJob,
-    TrackRow, keys, warn,
+    AppState, AppWindow, AudioState, CardItem, DetailState, DialogState, FeedbackFit,
+    FeedbackState, HiddenArtistRow, HomeState, LibraryState, MenuEntry, MenuState, NowState, Page,
+    PaletteItem, PaletteState, SearchState, SeedChip, Settings, SettingsState, Shelf, StatChip,
+    StoreJob, TrackRow, keys, warn,
 };
 
 /// Sayfa solma süresinin (router.slint `Motion.fast`) üstüne pay: kapaklar bundan sonra bırakılır.
@@ -5826,6 +5826,13 @@ impl PagesCtl {
                         );
                     }
                     Some(MenuEffect::ShareCard) => self.share_song(track),
+                    Some(MenuEffect::OpenSongTrim) => {
+                        if let Some(ui) = self.ui() {
+                            let st = ui.global::<AudioState>();
+                            st.set_show_trim(true);
+                            st.set_tune_open(true);
+                        }
+                    }
                     Some(MenuEffect::RemoveFromPlaylist) => {
                         if list == "detail"
                             && let Some(acct) = acct
@@ -6068,7 +6075,24 @@ impl PagesCtl {
         let dl = self.menu_dl_code(&track);
         let facts =
             personal::PersonalFacts::new(self.personal.get(&track_key(&track)), &self.tag_counts);
-        let (entries, subs) = menu_entries_with(&track, liked, false, dl, Some(&facts));
+        let (mut entries, mut subs) = menu_entries_with(&track, liked, false, dl, Some(&facts));
+        // Kırpma çalan şarkıya ayarlanır: giriş yalnız bu menüde (liste grubunun sonunda).
+        let at = entries
+            .iter()
+            .position(|e| e.group > 1)
+            .unwrap_or(entries.len());
+        entries.insert(
+            at,
+            MenuEntry {
+                label: t("Kırpma ayarları").into(),
+                action: MenuAction::SongTrim.index(),
+                enabled: true,
+                icon: "scissors".into(),
+                group: 1,
+                ..Default::default()
+            },
+        );
+        subs.insert(at, Vec::new());
         let tags: Vec<String> = facts
             .all_tags
             .iter()

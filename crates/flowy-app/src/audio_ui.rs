@@ -411,6 +411,10 @@ pub struct AudioView {
     pub tune_preset: i32,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
+    pub song_trim_start_ms: u64,
+    pub song_trim_end_ms: Option<u64>,
+    pub song_trim_active: bool,
+    pub song_trim_allowed: bool,
 }
 
 pub fn view_of(s: &AudioSettings) -> AudioView {
@@ -438,6 +442,10 @@ pub fn view_of(s: &AudioSettings) -> AudioView {
             .map_or(0, |i| i as i32 + 1),
         loop_a_ms: s.loop_a_ms,
         loop_b_ms: s.loop_b_ms,
+        song_trim_start_ms: s.song_trim.map_or(0, |t| t.start_ms),
+        song_trim_end_ms: s.song_trim.and_then(|t| t.end_ms),
+        song_trim_active: s.song_trim.is_some(),
+        song_trim_allowed: s.song_trim_allowed,
     }
 }
 
@@ -583,6 +591,14 @@ fn write_view(st: &AudioState<'_>, v: &AudioView, m: &AudioModel) {
     st.set_loop_b_ms(v.loop_b_ms.map_or(-1, |m| m.min(i32::MAX as u64) as i32));
     st.set_loop_text(loop_label(v.loop_a_ms, v.loop_b_ms).into());
     st.set_loop_active(v.loop_a_ms.is_some() && v.loop_b_ms.is_some());
+    st.set_song_trim_start_text(crate::bridge::format_ms(v.song_trim_start_ms));
+    st.set_song_trim_end_text(
+        v.song_trim_end_ms
+            .map(crate::bridge::format_ms)
+            .unwrap_or_default(),
+    );
+    st.set_song_trim_active(v.song_trim_active);
+    st.set_song_trim_allowed(v.song_trim_allowed);
     // Seçici adları yalnız değiştiyse yeniden kurulur (kaydırıcı sürüklerken boşuna yenilenmez).
     let same = st
         .get_presets()
@@ -732,6 +748,18 @@ pub fn install(ui: &AppWindow) {
     st.on_set_pitch(|v| with_shell(|sh| sh.send(AppCommand::SetPitch(v))));
     st.on_set_preserve_pitch(|on| with_shell(|sh| sh.send(AppCommand::SetPreservePitch(on))));
     st.on_set_song_tune(|on| with_shell(|sh| sh.send(AppCommand::SetSongTune(on))));
+    st.on_set_song_trim_start_now(|| {
+        with_shell(|sh| sh.send(AppCommand::SetSongTrimStartNow));
+    });
+    st.on_set_song_trim_end_now(|| {
+        with_shell(|sh| sh.send(AppCommand::SetSongTrimEndNow));
+    });
+    st.on_listen_to_song_trim(|| {
+        with_shell(|sh| sh.send(AppCommand::ListenToSongTrim));
+    });
+    st.on_reset_song_trim(|| {
+        with_shell(|sh| sh.send(AppCommand::ResetSongTrim));
+    });
     st.on_set_effect(|i| {
         with_shell(|sh| sh.send(AppCommand::SetEffect(EffectKind::from_index(i64::from(i)))));
     });

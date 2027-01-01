@@ -1,0 +1,105 @@
+//! Song-specific start and end trim. Values stay local and are validated by the player.
+
+use rusqlite::{OptionalExtension, params};
+
+use crate::Store;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SongTrim {
+    pub start_ms: u64,
+    /// `None`: the song's own end (only the start is trimmed).
+    pub end_ms: Option<u64>,
+}
+
+impl Store {
+    /// Broken rows (negative numbers, text) read as no trim.
+    pub fn song_trim(&self, provider: &str, id: &str) -> anyhow::Result<Option<SongTrim>> {
+        let row = self
+            .conn()
+            .query_row(
+                "SELECT start_ms, end_ms FROM track_trim WHERE provider = ?1 AND id = ?2",
+                params![provider, id],
+                |r| Ok((r.get::<_, i64>(0).ok(), r.get::<_, Option<i64>>(1).ok())),
+            )
+            .optional()?;
+        Ok(row.and_then(|(start, end)| {
+            let start_ms = u64::try_from(start?).ok()?;
+            let end_ms = match end? {
+                Some(end) => Some(u64::try_from(end).ok()?),
+                None => None,
+            };
+            Some(SongTrim { start_ms, end_ms })
+        }))
+    }
+
+    pub fn set_song_trim(&self, provider: &str, id: &str, trim: SongTrim) -> anyhow::Result<()> {
+        self.conn().execute(
+            "INSERT INTO track_trim (provider, id, start_ms, end_ms, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (provider, id) DO UPDATE SET
+                start_ms = excluded.start_ms, end_ms = excluded.end_ms,
+                updated_at = excluded.updated_at",
+            params![
+                provider,
+                id,
+                i64::try_from(trim.start_ms)?,
+                trim.end_ms.map(i64::try_from).transpose()?,
+                self.now()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_song_trim(&self, provider: &str, id: &str) -> anyhow::Result<()> {
+        self.conn().execute(
+            "DELETE FROM track_trim WHERE provider = ?1 AND id = ?2",
+            params![provider, id],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn song_trim_is_stored_replaced_and_forgotten_per_song() {
+        let store = Store::open_in_memory().unwrap();
+        let trim = SongTrim {
+            start_ms: 12_000,
+            end_ms: Some(80_000),
+        };
+        assert_eq!(store.song_trim("ytmusic", "a").unwrap(), None);
+        store.set_song_trim("ytmusic", "a", trim).unwrap();
+        assert_eq!(store.song_trim("ytmusic", "a").unwrap(), Some(trim));
+        let replacement = SongTrim {
+            start_ms: 20_000,
+            end_ms: None,
+        };
+        store.set_song_trim("ytmusic", "a", replacement).unwrap();
+        store.set_song_trim("local", "a", trim).unwrap();
+        assert_eq!(store.song_trim("ytmusic", "a").unwrap(), Some(replacement));
+        assert_eq!(store.song_trim("local", "a").unwrap(), Some(trim));
+        store.forget_song_trim("ytmusic", "a").unwrap();
+        assert_eq!(store.song_trim("ytmusic", "a").unwrap(), None);
+    }
+
+    #[test]
+    fn broken_stored_values_read_as_no_trim() {
+        let store = Store::open_in_memory().unwrap();
+        for (id, start, end) in [
+            ("neg", "-5", "NULL"),
+            ("end", "0", "-1"),
+            ("text", "'x'", "90"),
+        ] {
+            store
+                .conn()
+                .execute_batch(&format!(
+                    "INSERT INTO track_trim VALUES ('p', '{id}', {start}, {end}, 1)"
+                ))
+                .unwrap();
+            assert_eq!(store.song_trim("p", id).unwrap(), None, "{id}");
+        }
+    }
+}

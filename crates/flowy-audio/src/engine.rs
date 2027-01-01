@@ -126,6 +126,18 @@ pub enum PlayerCommand {
         id: u64,
         tune: Tune,
     },
+    /// Per-song trim of preload `id`: where it starts and, when cut, ends.
+    SetNextTrim {
+        id: u64,
+        start_ms: u64,
+        end_ms: Option<u64>,
+    },
+    /// Per-song end cut of the stream `load` (ignored once another stream is current). A
+    /// position past it plays on to the natural end; seeking back before it arms it again.
+    SetTrim {
+        load: u64,
+        end_ms: Option<u64>,
+    },
     /// A-B loop between `a_ms` and `b_ms` of the current track (`None` clears it). The decoder
     /// jumps back to A when it reaches B while the already queued audio keeps playing, so the
     /// loop is gapless. Ignored when B is not at least 500 ms after A. A track change or end clears it.
@@ -474,6 +486,10 @@ struct Engine {
     tune: Tune,
     /// `(preload id, tune)` from the last `SetNextTune`.
     next_tune: (u64, Tune),
+    /// End cut of the stream in the current slot, kept for a source still opening.
+    trim_end_ms: Option<u64>,
+    /// `(preload id, start, end)` from the last `SetNextTrim`.
+    next_trim: (u64, u64, Option<u64>),
     smart: bool,
     /// A loop wrap re-seeks the decoder; a short starve right after it is not "Buffering".
     loop_wrap_at: Option<Instant>,
@@ -580,6 +596,8 @@ impl Engine {
             effects,
             tune: Tune::default(),
             next_tune: (0, Tune::default()),
+            trim_end_ms: None,
+            next_trim: (0, 0, None),
             smart: false,
             loop_wrap_at: None,
             hint: (0, false),
@@ -620,6 +638,9 @@ impl Engine {
     /// not start a hand-over before B.
     fn set_loop(&mut self, range: Option<(u64, u64)>) {
         self.loop_ab = range;
+        if let Some(s) = self.mixer.current_mut() {
+            s.source_mut().set_loop_b_ms(range.map(|(_, b)| b));
+        }
         self.sync_crossfade();
     }
 
@@ -850,6 +871,8 @@ impl Engine {
         self.mixer.set_next(None);
         self.next_token = 0;
         self.next_id = 0;
+        self.trim_end_ms = None;
+        self.next_trim = (0, 0, None);
         self.primes[0] = None;
         self.pending_seek = None;
         self.flush_output();
@@ -914,6 +937,14 @@ impl Engine {
         });
     }
 
+    /// `(start, end)` cut of preload `id`.
+    fn next_trim_of(&self, id: u64) -> (u64, Option<u64>) {
+        match self.next_trim {
+            (of, start, end) if of == id => (start, end),
+            _ => (0, None),
+        }
+    }
+
     fn prepare_next(&mut self) {
         let Some(current) = self.mixer.current() else {
             return;
@@ -922,16 +953,17 @@ impl Engine {
         let transition_ms = u64::from(self.crossfade_ms) + 2000;
         if self.state == PlaybackState::Playing
             && self.primes[0].as_ref().is_some_and(|p| p.ready)
-            && current.source().duration_ms().is_none_or(|d| {
+            && current.source().end_ms().is_none_or(|d| {
                 let left = d.saturating_sub(current.source().position_ms());
                 left as f64 / current.speed() <= transition_ms as f64
             })
             && let Some(prime) = self.primes[0].take()
         {
+            let start_ms = self.next_trim_of(self.next_id).0;
             self.next_token = self.spawn_load(
                 prime.stream,
                 prime.key,
-                0,
+                start_ms,
                 Slot::Next,
                 prime.reader,
                 self.next_id,
@@ -945,6 +977,7 @@ impl Engine {
         self.mixer.set_next(None);
         self.next_token = 0;
         self.next_id = 0;
+        self.next_trim = (0, 0, None);
         self.primes = Default::default();
     }
 
@@ -1122,6 +1155,33 @@ impl Engine {
                 self.next_tune = (id, tune.sanitized());
                 self.tune_next();
                 self.apply_lookahead();
+            }
+            PlayerCommand::SetNextTrim {
+                id,
+                start_ms,
+                end_ms,
+            } => {
+                let start_before = self.next_trim_of(id).0;
+                self.next_trim = (id, start_ms, end_ms);
+                let fading = self.mixer.is_fading();
+                if id == self.next_id
+                    && let Some(s) = self.mixer.next_mut()
+                {
+                    s.source_mut().set_trim_end_ms(end_ms);
+                    // Never restart a song that is already being heard in a crossfade.
+                    if start_ms != start_before && !fading {
+                        s.source_mut().seek_ms(start_ms);
+                        s.reset();
+                    }
+                }
+            }
+            PlayerCommand::SetTrim { load, end_ms } => {
+                if load == self.stream_id {
+                    self.trim_end_ms = end_ms;
+                    if let Some(s) = self.mixer.current_mut() {
+                        s.source_mut().set_trim_end_ms(end_ms);
+                    }
+                }
             }
             PlayerCommand::SetLoop(range) => {
                 self.set_loop(range.filter(|(a, b)| *b >= a.saturating_add(MIN_LOOP_MS)));
@@ -1323,6 +1383,8 @@ impl Engine {
                     if self.load_start_ms != src.position_ms() {
                         src.seek_ms(self.load_start_ms);
                     }
+                    src.set_loop_b_ms(self.loop_ab.map(|(_, b)| b));
+                    src.set_trim_end_ms(self.trim_end_ms);
                     let mut src = Tuned::new(src, rate, ch, self.tune);
                     // After `reconfigure`, which resets the decode-ahead cap.
                     set_lookahead(&mut src, self.lookahead_ms());
@@ -1336,6 +1398,12 @@ impl Engine {
                     });
                     self.emit_position();
                 } else {
+                    // The start may have been set while the source was opening at 0.
+                    let (start_ms, end_ms) = self.next_trim_of(l.id);
+                    if start_ms > 0 && src.position_ms() != start_ms {
+                        src.seek_ms(start_ms);
+                    }
+                    src.set_trim_end_ms(end_ms);
                     let mut src = Tuned::new(src, rate, ch, self.wanted_next_tune());
                     set_lookahead(&mut src, self.lookahead_ms());
                     self.mixer.set_next(Some(src));
@@ -1582,6 +1650,8 @@ impl Engine {
         if took_over != 0 {
             self.stream_id = took_over;
             self.next_tune = (0, Tune::default());
+            let (of, _, end) = self.next_trim;
+            self.trim_end_ms = end.filter(|_| of == took_over);
             if let Some(cur) = self.mixer.current() {
                 self.tune = cur.tune();
             }
@@ -1731,7 +1801,12 @@ impl Engine {
             self.emit(event);
             self.last_position = Instant::now();
             if !self.near_end_sent
-                && let Some(d) = duration_ms
+                && let Some(d) = self
+                    .mixer
+                    .current()
+                    .and_then(|s| s.source().end_ms())
+                    .map(|end| duration_ms.map_or(end, |d| d.min(end)))
+                    .or(duration_ms)
                 && near_end(
                     d.saturating_sub(ms),
                     self.mixer.current().map_or(1.0, Tuned::speed),
@@ -2411,5 +2486,173 @@ mod tests {
                 .any(|ev| matches!(ev, PlayerEvent::PositionAfterSeek { id: 77, .. })),
             "{evs:?}"
         );
+    }
+
+    use crate::mixer::FrameSource;
+
+    fn local_source(dir: &std::path::Path, id: &str, secs: f32) -> TrackSource {
+        std::fs::write(dir.join(id), tiny_wav(secs)).unwrap();
+        TrackSource::open_local(
+            Arc::new(OneDir(dir.to_path_buf())),
+            id,
+            (48_000, 2),
+            0,
+            SourceOptions {
+                normalize: false,
+                skip_silence: false,
+            },
+        )
+        .expect("open wav")
+    }
+
+    /// Reads to the end of the pass; returns the frames read.
+    fn drain(s: &mut TrackSource) -> u64 {
+        let mut buf = [0.0f32; 960];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut samples = 0;
+        while !s.finished() {
+            let n = s.read(&mut buf);
+            samples += n;
+            if n == 0 {
+                assert!(Instant::now() < deadline, "decoder stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        samples as u64 / 2
+    }
+
+    #[test]
+    fn a_trimmed_end_ends_the_song_unless_the_listener_went_past_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = local_source(dir.path(), "a", 3.0);
+        s.set_trim_end_ms(Some(1_000));
+        assert_eq!(s.end_ms(), Some(1_000));
+        assert_eq!(s.remaining_frames(), Some(48_000));
+        assert_eq!(
+            s.eof_frames(),
+            Some(48_000),
+            "the end is known for the fade"
+        );
+        assert_eq!(drain(&mut s), 48_000);
+
+        // Sought into the cut part: heard to the natural end.
+        s.seek_ms(2_000);
+        assert_eq!(s.end_ms(), Some(3_000));
+        assert!(drain(&mut s) > 40_000);
+
+        // Back inside: the cut applies again.
+        s.seek_ms(500);
+        assert_eq!(drain(&mut s), 24_000);
+
+        // An A-B loop reaching beyond the cut wins over it.
+        s.seek_ms(0);
+        s.set_loop_b_ms(Some(2_000));
+        assert_eq!(s.end_ms(), Some(3_000));
+        s.set_loop_b_ms(None);
+        assert_eq!(s.end_ms(), Some(1_000));
+
+        // An end at or past the duration cuts nothing.
+        s.set_trim_end_ms(Some(9_000));
+        assert_eq!(s.end_ms(), Some(3_000));
+    }
+
+    /// Mixes until the current song has ended; returns the frames it took and whether a
+    /// crossfade started (and after how many frames).
+    fn mix_one(e: &mut Engine) -> (u64, Option<u64>) {
+        // 1 ms pieces: little of the successor is counted with the ending song.
+        let mut buf = vec![0.0f32; 96];
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let (mut frames, mut fade_at) = (0u64, None);
+        loop {
+            let res = e.mixer.mix(&mut buf);
+            if e.mixer.take_crossfade_started() {
+                fade_at = Some(frames);
+            }
+            frames += res.samples as u64 / 2;
+            if res.ended > 0 {
+                return (frames, fade_at);
+            }
+            assert!(!res.next_unprimed);
+            assert!(Instant::now() < deadline, "mix stalled");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn the_engine_trims_both_songs_of_a_gapless_and_a_crossfaded_handover() {
+        let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(3.0)).unwrap();
+        std::fs::write(dir.path().join("two"), tiny_wav(3.0)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
+        for crossfade_ms in [0, 500] {
+            let (_cmd_tx, cmd_rx) = unbounded();
+            let (ev_tx, _ev_rx) = unbounded();
+            let mut e =
+                Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+            e.headless = true;
+            e.handle(PlayerCommand::SetCrossfadeMs(crossfade_ms));
+            e.handle(PlayerCommand::Load {
+                stream: local("one"),
+                start_ms: 1_000,
+                autoplay: true,
+                id: 9,
+            });
+            // Another stream's trim is ignored.
+            e.handle(PlayerCommand::SetTrim {
+                load: 8,
+                end_ms: Some(1_100),
+            });
+            e.handle(PlayerCommand::SetTrim {
+                load: 9,
+                end_ms: Some(2_000),
+            });
+            wait_loaded(&mut e);
+            e.handle(PlayerCommand::Preload {
+                stream: local("two"),
+                id: 1,
+            });
+            e.handle(PlayerCommand::SetNextTrim {
+                id: 1,
+                start_ms: 1_500,
+                end_ms: Some(2_500),
+            });
+            let (token, reader) = e
+                .prime_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("a local file is primed at once");
+            let prime = e.primes[0].as_mut().expect("priming");
+            assert_eq!(prime.token, token);
+            prime.ready = true;
+            prime.reader = reader;
+            // Opened although the song's own end is still far: the trimmed one is near.
+            e.prepare_next();
+            wait_loaded(&mut e);
+            let next = e.mixer.next_mut().expect("next opened").source();
+            assert_eq!(next.position_ms(), 1_500);
+            assert_eq!(next.end_ms(), Some(2_500));
+            while !e.mixer.next_mut().expect("next").primed() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+
+            let (frames, fade_at) = mix_one(&mut e);
+            assert!(
+                (47_900..=48_100).contains(&frames),
+                "{crossfade_ms}: {frames}"
+            );
+            assert_eq!(fade_at.is_some(), crossfade_ms > 0);
+            if let Some(at) = fade_at {
+                assert!((23_900..=24_100).contains(&at), "{at}");
+            }
+            // The successor plays from its trimmed start to its trimmed end. In a crossfade
+            // its first 500 ms were already mixed.
+            let (frames, _) = mix_one(&mut e);
+            let want = 48_000 - u64::from(crossfade_ms) * 48;
+            assert!(
+                (want - 100..=want + 100).contains(&frames),
+                "{crossfade_ms}: {frames}"
+            );
+        }
     }
 }

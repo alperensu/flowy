@@ -244,6 +244,13 @@ pub enum AppCommand {
     SetLoopA,
     SetLoopB,
     ClearLoop,
+    /// Sets the current song's trim boundary to the listener's real position.
+    SetSongTrimStartNow,
+    SetSongTrimEndNow,
+    /// Starts this song again at its saved trim start.
+    ListenToSongTrim,
+    /// Removes this song's trim.
+    ResetSongTrim,
     /// Per-output-device equalizer curves (default off). Persisted.
     SetEqPerDevice(bool),
     /// Saves the current curve as a named preset (an existing name is overwritten); selects it.
@@ -598,6 +605,9 @@ pub struct AudioSettings {
     pub remember_tune: bool,
     pub loop_a_ms: Option<u64>,
     pub loop_b_ms: Option<u64>,
+    /// The current song's trim (none in a shared session).
+    pub song_trim: Option<flowy_store::SongTrim>,
+    pub song_trim_allowed: bool,
 }
 
 impl Default for AudioSettings {
@@ -618,6 +628,8 @@ impl Default for AudioSettings {
             remember_tune: false,
             loop_a_ms: None,
             loop_b_ms: None,
+            song_trim: None,
+            song_trim_allowed: true,
         }
     }
 }

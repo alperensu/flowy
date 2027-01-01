@@ -971,8 +971,16 @@ msgstr ""
 msgid "Başka kayıtlar aranıyor…"
 msgstr ""
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Başlangıcı şimdiye ayarla"
+msgstr ""
+
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Başlangıç: {}"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/library.slint
@@ -1395,6 +1403,22 @@ msgstr ""
 
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitiş: {}"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitiş: şarkının sonu"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitişi şimdiye ayarla"
 msgstr ""
 
 #: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/phone_list.slint
@@ -4585,6 +4609,22 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kırmızı"
+msgstr ""
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Kırpma ayarları"
+msgstr ""
+
+#: crates/flowy-core/src/controller.rs
+msgid "Kırpmada en az 10 saniye müzik kalmalı"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Kırpmayı dinle"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Kırpmayı sıfırla"
 msgstr ""
 
 #: crates/flowy-app/src/pages/import.rs
@@ -9397,6 +9437,18 @@ msgstr ""
 msgid "Şarkı konumu"
 msgstr ""
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Şarkı kırpma"
+msgstr ""
+
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkı kırpması kaydedilemedi"
+msgstr ""
+
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkı kırpması sıfırlanamadı"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Şarkı puanlarını göster"
 msgstr ""
@@ -9513,6 +9565,10 @@ msgstr ""
 msgid "Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz."
 msgstr ""
 
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkının süresi bilinmediği için kırpma ayarlanamıyor"
+msgstr ""
+
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/cards_ctl.rs
 msgid "Şarkıyı paylaş"
 msgstr ""
@@ -9571,6 +9627,10 @@ msgstr ""
 
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/themes/hifi/telefon.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Şimdi çalıyor"
+msgstr ""
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Şimdiye ayarla"
 msgstr ""
 
 #: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/themes/hifi/calan.slint crates/flowy-app/src/mini_player.rs

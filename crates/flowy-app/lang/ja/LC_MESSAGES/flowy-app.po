@@ -967,9 +967,17 @@ msgstr "他の録音を取得できませんでした"
 msgid "Başka kayıtlar aranıyor…"
 msgstr "他の録音を検索中…"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Başlangıcı şimdiye ayarla"
+msgstr "開始位置を現在の位置にする"
+
 #: crates/flowy-app/src/linux/startup.rs
 msgid "Başlangıç ayarı değiştirilemedi"
 msgstr "自動起動の設定を変更できませんでした"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Başlangıç: {}"
+msgstr "開始: {}"
 
 #: crates/flowy-app/ui/pages/library.slint
 msgid "Başlat"
@@ -1387,6 +1395,22 @@ msgstr "一緒に聴いている間は再生速度や音程を変更できませ
 #: crates/flowy-app/src/listen_together.rs
 msgid "Birlikte dinlerken çalmayı oturum sahibi yönetir"
 msgstr "一緒に聴いている間は、ホストが再生を操作します"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Birlikte dinlerken şarkılar kırpılmadan çalar."
+msgstr "一緒に聴いている間は、曲はトリミングせずに再生されます。"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitiş: {}"
+msgstr "終了: {}"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitiş: şarkının sonu"
+msgstr "終了: 曲の最後"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Bitişi şimdiye ayarla"
+msgstr "終了位置を現在の位置にする"
 
 #: crates/flowy-app/ui/components/add_sheet.slint crates/flowy-app/ui/pages/import.slint crates/flowy-app/ui/pages/phone_list.slint
 msgid "Bitti"
@@ -4572,6 +4596,22 @@ msgstr "最小化"
 #: crates/flowy-app/ui/pages/settings.slint
 msgid "Kırmızı"
 msgstr "レッド"
+
+#: crates/flowy-app/src/pages/controller.rs
+msgid "Kırpma ayarları"
+msgstr "トリミング設定"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Kırpmada en az 10 saniye müzik kalmalı"
+msgstr "10秒以上の音楽が残る必要があります"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Kırpmayı dinle"
+msgstr "トリミングを聴く"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Kırpmayı sıfırla"
+msgstr "トリミングをリセット"
 
 #: crates/flowy-app/src/pages/import.rs
 msgid "Kısa bağlantı yerine tam open.spotify.com bağlantısını yapıştır"
@@ -9316,6 +9356,18 @@ msgstr "曲を追加するには、曲を右クリックしてください。"
 msgid "Şarkı konumu"
 msgstr "再生位置"
 
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Şarkı kırpma"
+msgstr "曲のトリミング"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkı kırpması kaydedilemedi"
+msgstr "トリミングを保存できませんでした"
+
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkı kırpması sıfırlanamadı"
+msgstr "トリミングをリセットできませんでした"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Şarkı puanlarını göster"
 msgstr "曲の評価を表示"
@@ -9432,6 +9484,10 @@ msgstr "曲を取得"
 msgid "Şarkıların başındaki ve sonundaki sessiz bölümler çalınmaz."
 msgstr "曲の冒頭と末尾の無音部分をスキップします。"
 
+#: crates/flowy-core/src/controller.rs
+msgid "Şarkının süresi bilinmediği için kırpma ayarlanamıyor"
+msgstr "曲の長さが不明なためトリミングできません"
+
 #: crates/flowy-app/ui/pages/statistics.slint crates/flowy-app/src/pages/controller/cards_ctl.rs
 msgid "Şarkıyı paylaş"
 msgstr "曲をシェア"
@@ -9491,6 +9547,10 @@ msgstr "再生中パネルを閉じる"
 #: crates/flowy-app/ui/pages/queue_panel.slint crates/flowy-app/ui/phone.slint crates/flowy-app/ui/shell/now_panel.slint crates/flowy-app/ui/themes/hifi/telefon.slint crates/flowy-app/ui/themes/plakci/telefon.slint crates/flowy-app/ui/themes/sinema/telefon.slint
 msgid "Şimdi çalıyor"
 msgstr "再生中"
+
+#: crates/flowy-app/ui/shell/tune_panel.slint
+msgid "Şimdiye ayarla"
+msgstr "現在の位置"
 
 #: crates/flowy-app/ui/pages/now_playing.slint crates/flowy-app/ui/themes/hifi/calan.slint crates/flowy-app/src/mini_player.rs
 msgid "Şu an bir şey çalmıyor"
