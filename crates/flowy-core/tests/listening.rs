@@ -671,3 +671,28 @@ fn a_private_session_counts_no_source() {
     r.settle();
     assert_eq!(plays(&r.store, "artist"), 0);
 }
+
+/// Bir albümden 40 sn dinleyip sonraki şarkıya geçer; kaynağın sayısını döner.
+fn source_plays_after_a_listen(r: &Rig) -> u32 {
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Album("MPREb_x".into()),
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.state(PlaybackState::Playing);
+    r.advance(40_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    r.settle();
+    r.store.played_sources().unwrap()[0].plays
+}
+
+#[test]
+fn a_counted_listen_counts_for_its_source_unless_statistics_are_off() {
+    assert_eq!(source_plays_after_a_listen(&rig()), 1);
+    let off = rig();
+    off.store.set(STATS_ENABLED_KEY, &false).unwrap();
+    assert_eq!(source_plays_after_a_listen(&off), 0);
+}

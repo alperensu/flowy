@@ -585,10 +585,6 @@ pub enum CoreEvent {
     },
     /// Playback started from this album, artist or list and it is now the latest played one.
     SourcePlayed(QueueSource),
-    /// Playback started from this album, artist or list and it is now the latest played one.
-    SourcePlayed(QueueSource),
-    /// Playback started from this album, artist or list and it is now the latest played one.
-    SourcePlayed(QueueSource),
     /// Progress or result of `AppCommand::AnalyzeChords` for the track `key`.
     Chords {
         key: String,

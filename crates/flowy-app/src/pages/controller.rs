@@ -696,10 +696,20 @@ pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
     }
 }
 
-/// Başka iş parçacığından sayfa durumuna iş gönderir.
 /// Sürükleme sürerken bekleyen sıra yenilemesinin yeniden deneme aralığı.
 const ORDER_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// `then`i `busy` yanlış olunca çalıştırır (arayüz iş parçacığı): sürükleme sürerken satırlar
+/// imlecin altından kaymaz.
+fn when_still(busy: impl Fn() -> bool + 'static, then: impl FnOnce() + 'static) {
+    if busy() {
+        slint::Timer::single_shot(ORDER_RETRY, move || when_still(busy, then));
+    } else {
+        then();
+    }
+}
+
+/// Başka iş parçacığından sayfa durumuna iş gönderir.
 pub fn post_pages(f: impl FnOnce(&mut PagesCtl) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_pages(f));
 }
@@ -3815,16 +3825,25 @@ impl PagesCtl {
             .is_none_or(|ui| ui.global::<crate::Drag>().get_active())
     }
 
-    /// Yeni sırayı uygular. Okuma sürerken sürükleme başladıysa bitmesini bekler: satırlar
-    /// imlecin altından kaymaz.
+    fn once_still(&self, then: impl FnOnce(&mut PagesCtl) + 'static) {
+        let Some(ui) = self.ui() else { return };
+        let weak = ui.as_weak();
+        when_still(
+            move || {
+                weak.upgrade()
+                    .is_some_and(|ui| ui.global::<crate::Drag>().get_active())
+            },
+            move || with_pages(then),
+        );
+    }
+
+    /// Yeni sırayı uygular. Okuma sürerken sürükleme başladıysa bitmesini bekler.
     pub(super) fn apply_list_order(&mut self, order: flowy_store::SourceOrder, library: bool) {
         if self.ui().is_none() {
             return;
         }
         if self.dragging() {
-            slint::Timer::single_shot(ORDER_RETRY, move || {
-                with_pages(|p| p.apply_list_order(order, library));
-            });
+            self.once_still(move |p| p.apply_list_order(order, library));
             return;
         }
         self.store(move |st| {
@@ -3838,9 +3857,7 @@ impl PagesCtl {
             return;
         }
         if self.dragging() {
-            slint::Timer::single_shot(ORDER_RETRY, move || {
-                with_pages(|p| p.show_list_order(library));
-            });
+            self.once_still(move |p| p.show_list_order(library));
             return;
         }
         if library && self.route.0 == Page::Library {
@@ -10166,5 +10183,31 @@ mod pick_action_tests {
             assert_ne!(pick_local_action(i), pick_account_action(0));
         }
         const { assert!(PICK_NEW < PICK_BASE && PICK_NEW_ACCOUNT < PICK_BASE) };
+    }
+}
+
+#[cfg(test)]
+mod list_order_wait_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use i_slint_backend_testing::{init_no_event_loop, mock_elapsed_time};
+
+    use super::{ORDER_RETRY, when_still};
+
+    #[test]
+    fn a_new_order_waits_until_the_drag_ends() {
+        init_no_event_loop();
+        let dragging = Rc::new(Cell::new(true));
+        let applied = Rc::new(Cell::new(0));
+        let (busy, done) = (dragging.clone(), applied.clone());
+        when_still(move || busy.get(), move || done.set(done.get() + 1));
+        mock_elapsed_time(ORDER_RETRY);
+        mock_elapsed_time(ORDER_RETRY);
+        assert_eq!(applied.get(), 0);
+        dragging.set(false);
+        mock_elapsed_time(ORDER_RETRY);
+        mock_elapsed_time(ORDER_RETRY);
+        assert_eq!(applied.get(), 1);
     }
 }

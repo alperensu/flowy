@@ -4353,19 +4353,33 @@ fn meta(source: QueueSource) -> AppCommand {
 #[test]
 fn an_accepted_context_is_recorded_as_played_whoever_started_it() {
     let r = rig();
+    let recorded = |source: QueueSource| {
+        r.wait_event(
+            "çalınan kaynak",
+            |e| matches!(e, CoreEvent::SourcePlayed(s) if *s == source),
+        );
+    };
+    let play = |source: QueueSource| {
+        r.handle.send(AppCommand::PlayContext {
+            tracks: vec![common::track("a")],
+            start: 0,
+            source,
+        });
+    };
     r.handle.send(meta(album()));
-    listen_from(&r, &["a"], album());
+    play(album());
+    recorded(album());
     let row = r.store.played_sources().unwrap().remove(0);
     assert_eq!(
         (row.kind.as_str(), row.key.as_str(), row.title.as_str()),
         ("album", "MPREb_x", "Albüm Adı")
     );
-    r.store.refresh_source_stats().unwrap();
-    assert_eq!(r.store.played_sources().unwrap()[0].plays, 1);
     // Ad bilgisi olmadan başlatan (araç ekranı, ajan) da kaydedilir; başka kaynağın adı
     // ona yazılmaz.
     r.handle.send(meta(album()));
-    listen_from(&r, &["b"], QueueSource::Artist("UC1".into()));
+    let artist = QueueSource::Artist("UC1".into());
+    play(artist.clone());
+    recorded(artist);
     let rows = r.store.played_sources().unwrap();
     assert!(rows.iter().any(|p| p.key == "UC1" && p.title.is_empty()));
 }
@@ -4387,14 +4401,6 @@ fn nothing_is_recorded_for_a_choice_that_did_not_start() {
     r.handle.send(AppCommand::SetPrivateSession(true));
     listen_from(&r, &["b"], album());
     assert!(r.store.played_sources().unwrap().is_empty());
-}
-
-#[test]
-fn nothing_is_counted_while_statistics_are_off() {
-    let r = rig();
-    r.store.set(flowy_store::STATS_ENABLED_KEY, &false).unwrap();
-    listen_from(&r, &["a"], album());
-    assert_eq!(r.store.played_sources().unwrap()[0].plays, 0);
 }
 
 #[test]

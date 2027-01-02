@@ -784,19 +784,26 @@ fn only_the_sources_own_entries_count_for_it_however_they_are_moved() {
     q.add_at(3, vec![track("x")]);
     assert_eq!(q.from_source_flags().1, [true, true, false, false, true]);
     // Albümün şarkısı elle eklenen bölüme taşınsa da albümündür.
-    q.move_upcoming(1, 0);
-    assert_eq!(q.from_source_flags().1[..2], [true, true]);
+    q.add_last(track("m2"));
+    q.move_upcoming(2, 0);
+    assert_eq!(ids(&q.upcoming())[..3], ["t2", "m2", "t1"]);
+    assert_eq!(q.from_source_flags().1[..3], [true, false, true]);
     while q.current().unwrap().id != "m1" {
         q.next().expect("sırada");
     }
     assert!(!q.current_from_source());
+    // Geri dönünce işaretler korunur.
     q.prev().expect("geri");
+    assert_eq!(q.current().unwrap().id, "t1");
     assert!(q.current_from_source());
-    let at = ids(&q.upcoming())
-        .iter()
-        .position(|i| i == "m1")
-        .expect("geri alınca sırada");
-    assert!(!q.from_source_flags().1[at]);
+    assert_eq!(q.upcoming()[0].id, "m1");
+    assert!(!q.from_source_flags().1[0]);
+    q.add_last(track("m3"));
+    q.next().expect("elle eklenen");
+    assert!(!q.current_from_source());
+    q.prev().expect("geri");
+    assert_eq!(q.upcoming()[0].id, "m3");
+    assert!(!q.from_source_flags().1[0]);
 }
 
 #[test]
