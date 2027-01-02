@@ -12,7 +12,7 @@ import { Flowtube, Cip, AyarDaire } from "parcalar.slint";
 
 // Kütüphanenin iki düzeninde ortak adlar ve sayfalar.
 global Kitap {
-    out property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra")];
+    out property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra"), @tr("En çok dinlenenler")];
     // Listeler, albümler, sanatçılar, indirilenler, etiketler, cihazlarımdan.
     out property <[string]> suzgecler: [@tr("Listeler"), @tr("Albümler"), @tr("Sanatçılar"), @tr("İndirilenler"), @tr("Etiketler"), @tr("Cihazlarımdan")];
     out property <[int]> numaralar: [1, 3, 2, 4, 5, 6];
@@ -20,7 +20,7 @@ global Kitap {
         if LibraryState.sort == 4 {
             OptionSheet.show("lib-sort", @tr("Sırala"), self.siralar, LibraryState.sort);
         } else {
-            OptionSheet.show("lib-sort-genis", @tr("Sırala"), [self.siralar[0], self.siralar[1], self.siralar[2], self.siralar[3], self.siralar[4], LibraryState.descending ? @tr("Sırayı ters çevir") + " ↓" : @tr("Sırayı ters çevir") + " ↑"], LibraryState.sort);
+            OptionSheet.show("lib-sort-genis", @tr("Sırala"), [self.siralar[0], self.siralar[1], self.siralar[2], self.siralar[3], self.siralar[4], self.siralar[5], LibraryState.descending ? @tr("Sırayı ters çevir") + " ↓" : @tr("Sırayı ters çevir") + " ↑"], LibraryState.sort);
         }
     }
     public function gorunum(secili: int) {
@@ -37,7 +37,7 @@ global Kitap {
 
 // Sıralamanın adı; dokununca seçenekler açılır.
 component Sirala inherits Rectangle {
-    property <string> ad: Kitap.siralar[clamp(LibraryState.sort, 0, 4)];
+    property <string> ad: Kitap.siralar[clamp(LibraryState.sort, 0, 5)];
     width: ic.preferred-width;
     horizontal-stretch: 0;
     accessible-role: button;

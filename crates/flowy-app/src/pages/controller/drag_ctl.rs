@@ -60,6 +60,10 @@ pub(super) enum Add {
     Play {
         shuffle: bool,
         source: QueueSource,
+        /// `begin_play` sırası: şarkılar gelene kadar başka bir şey seçildiyse çalınmaz.
+        ticket: u64,
+        /// Kaynağın adı ve kapağı (`record_played`).
+        meta: Option<crate::pages::library::PinMeta>,
     },
     /// Bağlam menüsü: koleksiyonu indir / indirmeyi kaldır / sürdür.
     Download(DlTarget),
@@ -756,7 +760,12 @@ impl PagesCtl {
         }
         let n = tracks.len();
         match add {
-            Add::Play { shuffle, source } => {
+            Add::Play {
+                shuffle,
+                source,
+                ticket,
+                meta,
+            } => {
                 // "Bu sanatçıyı çalma": engelli sanatçıların şarkıları başlangıçta da yer almaz.
                 self.store(move |st| {
                     let hidden = crate::pages::sidebar_artists::hidden_set(st);
@@ -768,7 +777,11 @@ impl PagesCtl {
                             .filter(|t| !flowy_core::artist_hidden(t, &hidden))
                             .collect()
                     };
-                    post_pages(move |p| p.play_collection(tracks, shuffle, source));
+                    post_pages(move |p| {
+                        if p.still_wanted(ticket) {
+                            p.play_collection(tracks, shuffle, source, meta.as_ref());
+                        }
+                    });
                 });
             }
             Add::Download(target) => {
@@ -945,13 +958,29 @@ impl PagesCtl {
         });
     }
 
+    pub(super) fn begin_play(&self) -> u64 {
+        self.handle.as_ref().map_or(0, |h| h.begin_play_request())
+    }
+
+    fn still_wanted(&self, ticket: u64) -> bool {
+        self.handle
+            .as_ref()
+            .is_none_or(|h| h.play_requests() == ticket)
+    }
+
     /// Koleksiyonu çalar: "Karıştır" rastgele şarkıdan başlar, "Oynat" baştan.
     /// Aktarma penceresinden gelen listeyi (paylaşım dosyası) kaydetmeden çalar.
     pub fn play_imported(&mut self, tracks: Vec<Track>) {
-        self.play_collection(tracks, false, QueueSource::Search);
+        self.play_collection(tracks, false, QueueSource::Search, None);
     }
 
-    fn play_collection(&mut self, tracks: Vec<Track>, shuffle: bool, source: QueueSource) {
+    fn play_collection(
+        &mut self,
+        tracks: Vec<Track>,
+        shuffle: bool,
+        source: QueueSource,
+        meta: Option<&crate::pages::library::PinMeta>,
+    ) {
         let n = tracks.len();
         if n == 0 {
             toast("Çalınacak şarkı yok");
@@ -968,6 +997,8 @@ impl PagesCtl {
         } else {
             0
         };
+        // Ad ve kapak, bağlamın hemen önünden gider.
+        self.record_played(&source, meta);
         for cmd in super::play_context_commands(tracks, start, source, shuffle.then_some(true)) {
             self.send(cmd);
         }
@@ -1405,6 +1436,10 @@ mod sidebar_order_tests {
             .unwrap();
         // Başlığı olmayan kayıt (adı bilinmiyor) satır olmaz.
         s.touch_played_source("album", "bos", "", "", "").unwrap();
+        // Sıra yenilenene kadar eski satırlar yerinde kalır, yeni satırlar sona girer.
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(titles(&lists)[..3], unplayed[..]);
+        s.refresh_source_stats().unwrap();
         let (_, lists) = load_sidebar(&s);
         assert_eq!(titles(&lists), ["B", "Albüm Adı", "Uzak liste", "C", "A"]);
         let album = &lists[1];
@@ -1432,10 +1467,89 @@ mod sidebar_order_tests {
             s.touch_played_source("playlist", &format!("PL{i}"), &format!("L{i}"), "", "")
                 .unwrap();
         }
+        s.refresh_source_stats().unwrap();
         let (_, lists) = load_sidebar(&s);
         let remote_rows = lists.iter().filter(|e| e.kind == "rplaylist").count();
         assert_eq!(remote_rows, 30);
         assert_eq!(lists[0].title, "L39");
+    }
+
+    #[test]
+    fn new_plays_neither_reorder_nor_evict_rows_until_the_order_is_refreshed() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicI64, Ordering};
+        let now = Arc::new(AtomicI64::new(1));
+        let clock = now.clone();
+        let s = Store::open_in_memory()
+            .unwrap()
+            .with_clock(Arc::new(move || clock.fetch_add(1, Ordering::SeqCst)));
+        let play = |key: String| {
+            s.touch_played_source("playlist", &key, &key, "", "")
+                .unwrap();
+        };
+        for i in 0..30 {
+            play(format!("PL{i}"));
+        }
+        s.refresh_source_stats().unwrap();
+        let before = titles(&load_sidebar(&s).1);
+        assert_eq!(before.len(), 30);
+        for i in 30..35 {
+            play(format!("PL{i}"));
+        }
+        let after = titles(&load_sidebar(&s).1);
+        assert_eq!(after[..30], before[..]);
+        assert_eq!(after.len(), 35);
+        s.refresh_source_stats().unwrap();
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(lists.len(), 30);
+        assert_eq!(lists[0].title, "PL34");
+    }
+
+    #[test]
+    fn the_most_played_five_are_ranked_across_kinds_and_survive_the_remote_limit() {
+        let s = Store::open_in_memory().unwrap();
+        let list = s.create_playlist("Yerel", None).unwrap().to_string();
+        let play = |kind: &str, key: &str, title: &str, times: usize| {
+            s.touch_played_source(kind, key, title, "", "").unwrap();
+            for _ in 0..times {
+                s.count_source_play(kind, key).unwrap();
+            }
+        };
+        play("playlist", "PLeski", "Uzak", 5);
+        play("album", "MPREb_1", "Albüm", 4);
+        play("artist", "UC1", "Sanatçı", 6);
+        play("local", &list, "", 3);
+        play("album", "MPREb_2", "Az", 2);
+        play("album", "MPREb_3", "Daha az", 1);
+        for i in 0..40 {
+            play("playlist", &format!("PL{i}"), &format!("L{i}"), 0);
+        }
+        s.refresh_source_stats().unwrap();
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(
+            titles(&lists)[..7],
+            ["Sanatçı", "Uzak", "Albüm", "Yerel", "Az", "L39", "L38"]
+        );
+        // Takip edilmeyen ama profilinden çalınmış sanatçı kaldırılabilir bir satırdır.
+        assert!(lists[0].auto && lists[0].kind == "artist");
+        assert_eq!(lists.iter().filter(|e| e.title == "Sanatçı").count(), 1);
+    }
+
+    #[test]
+    fn a_played_artist_who_was_hidden_or_removed_does_not_come_back() {
+        let s = Store::open_in_memory().unwrap();
+        for (key, name) in [("UC1", "Gizli"), ("UC2", "Kaldırılan"), ("UC3", "Kalan")] {
+            s.touch_played_source("artist", key, name, "", "").unwrap();
+            s.count_source_play("artist", key).unwrap();
+        }
+        s.hide_artist(Some("UC1"), "Gizli").unwrap();
+        crate::pages::sidebar_artists::remove_auto(&s, "UC2").unwrap();
+        let (_, lists) = load_sidebar(&s);
+        assert_eq!(titles(&lists), ["Kalan"]);
+        // Ayar kapalıyken çalınan sanatçı da gösterilmez.
+        s.set(crate::pages::sidebar_artists::SHOW_KEY, &false)
+            .unwrap();
+        assert!(load_sidebar(&s).1.is_empty());
     }
 }
 

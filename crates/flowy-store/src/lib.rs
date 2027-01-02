@@ -10,6 +10,7 @@ mod chords;
 mod downloads;
 mod headphone_index;
 mod history;
+pub use history::OpenedSearch;
 mod home;
 mod images;
 mod lan;
@@ -88,7 +89,7 @@ pub use lan_outbox::{
 };
 pub use library::{
     Folder, LibrarySort, LocalPlaylist, MAX_FOLDER_DEPTH, MAX_PLAYED_SOURCES, PinKind,
-    PlayedSource, PlaylistEntry, folder_depth, folder_path,
+    PlayedSource, PlaylistEntry, SourceOrder, SourceStats, folder_depth, folder_path,
 };
 pub use library_ops::{
     Anchor, AuditEntry, BACKUPS_MAX_BYTES, BACKUPS_PER_CLIENT, BACKUPS_TOTAL, DELETED_BACKUP_SECS,
@@ -164,6 +165,9 @@ pub struct Store {
     was_initialized: bool,
     /// This is a phone: the likes of its computers count as the user's likes (`phone_likes`).
     phone: bool,
+    /// Dinlenme sayıları ve son çalınmalar, listeler son sıralandığı andaki haliyle
+    /// (bkz. `library.rs` `source_stats`).
+    source_order: Arc<Mutex<Option<(i64, SourceStats)>>>,
 }
 
 fn system_clock() -> Clock {
@@ -223,6 +227,7 @@ impl Store {
             persistent,
             was_initialized,
             phone: cfg!(target_os = "android"),
+            source_order: Arc::new(Mutex::new(None)),
         })
     }
 
@@ -236,9 +241,11 @@ impl Store {
         }
         let conn = Connection::open(&path).ok()?;
         conn.pragma_update(None, "journal_mode", "WAL").ok()?;
-        Self::init(conn, true)
-            .ok()
-            .map(|s| s.with_clock(self.clock.clone()).with_phone(self.phone))
+        Self::init(conn, true).ok().map(|mut s| {
+            // Sıralamanın dayandığı sayılar iki tutamaçta aynıdır.
+            s.source_order = self.source_order.clone();
+            s.with_clock(self.clock.clone()).with_phone(self.phone)
+        })
     }
 
     /// Replaces the clock (used for TTLs and timestamps).

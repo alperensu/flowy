@@ -698,6 +698,19 @@ pub fn with_pages(f: impl FnOnce(&mut PagesCtl)) {
     }
 }
 
+/// Sürükleme sürerken bekleyen sıra yenilemesinin yeniden deneme aralığı.
+const ORDER_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// `then`i `busy` yanlış olunca çalıştırır (arayüz iş parçacığı): sürükleme sürerken satırlar
+/// imlecin altından kaymaz.
+fn when_still(busy: impl Fn() -> bool + 'static, then: impl FnOnce() + 'static) {
+    if busy() {
+        slint::Timer::single_shot(ORDER_RETRY, move || when_still(busy, then));
+    } else {
+        then();
+    }
+}
+
 /// Başka iş parçacığından sayfa durumuna iş gönderir.
 pub fn post_pages(f: impl FnOnce(&mut PagesCtl) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || with_pages(f));
@@ -1102,6 +1115,31 @@ fn open_waiting_setup(ui: &AppWindow) {
                 ui.global::<crate::SetupState>().invoke_ready();
             }
         });
+    }
+}
+
+/// Aramadan açılan öğenin kartı; kapağı satır görününce istenir.
+/// Aynı adresli kartın yüklenmiş görseli yeni modele taşınır.
+fn keep_art(new: &mut [CardItem], old: &slint::ModelRc<CardItem>) {
+    for card in new {
+        if let Some(o) = old
+            .iter()
+            .find(|o| o.art_url == card.art_url && o.art.size().width > 0)
+        {
+            card.art = o.art;
+        }
+    }
+}
+
+fn opened_card(o: flowy_store::OpenedSearch) -> CardItem {
+    CardItem {
+        round: o.kind == "artist",
+        kind: o.kind.into(),
+        id: o.id.into(),
+        title: super::ui_text(&o.title),
+        subtitle: super::ui_text(&o.subtitle),
+        art_url: o.art_url.into(),
+        ..Default::default()
     }
 }
 
@@ -2008,6 +2046,7 @@ impl PagesCtl {
             cards(s.get_artists());
             cards(s.get_albums());
             cards(s.get_playlists());
+            cards(s.get_opened());
             shelves(ui.global::<DetailState>().get_shelves());
             shelves(ui.global::<HomeState>().get_shelves());
             cards(ui.global::<LibraryState>().get_items());
@@ -2086,6 +2125,7 @@ impl PagesCtl {
                 strip_cards(&s.get_artists());
                 strip_cards(&s.get_albums());
                 strip_cards(&s.get_playlists());
+                strip_cards(&s.get_opened());
             }
             Page::Library => {
                 strip_cards(&ui.global::<LibraryState>().get_items());
@@ -2205,7 +2245,10 @@ impl PagesCtl {
                 }
                 self.load_recent_searches();
             }
-            Page::Library => self.load_library(route.1.as_str()),
+            Page::Library => {
+                self.refresh_list_order(false);
+                self.load_library(route.1.as_str());
+            }
             Page::Album | Page::Artist | Page::Playlist => {
                 if !same || self.detail_waiting || ui.global::<DetailState>().get_status() == 2 {
                     // Bu yükleme karşılar; ağ yine yoksa `load_detail_net` yeniden işaretler.
@@ -3222,8 +3265,13 @@ impl PagesCtl {
     fn load_recent_searches(&self) {
         self.store(|st| {
             let recent = st.recent_searches().unwrap_or_default();
+            let opened = st.opened_searches();
             post_pages(move |p| {
                 if let Some(ui) = p.ui() {
+                    let search = ui.global::<SearchState>();
+                    let mut cards: Vec<CardItem> = opened.into_iter().map(opened_card).collect();
+                    keep_art(&mut cards, &search.get_opened());
+                    search.set_opened(vec_model(cards));
                     ui.global::<SearchState>().set_recent(vec_model(
                         recent
                             .into_iter()
@@ -3474,6 +3522,17 @@ impl PagesCtl {
         if mode != 0 && !matches!(target, PaletteTarget::Play(_)) {
             return;
         }
+        // Kapanınca satırlar boşalır: açılanın adı ve kapağı önceden alınır.
+        let shown = self
+            .ui()
+            .zip(usize::try_from(i).ok())
+            .and_then(|(ui, i)| ui.global::<PaletteState>().get_items().row_data(i))
+            .map(|row| CardItem {
+                title: row.title,
+                subtitle: row.subtitle,
+                art_url: row.art_url,
+                ..Default::default()
+            });
         self.palette_close();
         let query = std::mem::take(&mut self.palette_query);
         match target {
@@ -3483,6 +3542,16 @@ impl PagesCtl {
             }
             PaletteTarget::Open(page, id) => {
                 self.remember_opened(&query, page, &id);
+                if let Some(mut card) = shown {
+                    card.id = id.as_str().into();
+                    card.kind = match page {
+                        Page::Artist => "artist",
+                        Page::Album => "album",
+                        _ => "playlist",
+                    }
+                    .into();
+                    self.note_opened_search(&query, &card);
+                }
                 self.navigate(page, &id)
             }
             // Sayfa durumu şu an ödünç alınmış: pencere bir sonraki turda açılır.
@@ -3571,6 +3640,7 @@ impl PagesCtl {
         }
         let filter = LibraryFilter::from_index(l.get_filter());
         let sort = sort_from_index(l.get_sort());
+        let most_played = l.get_sort() == super::library::SORT_MOST_PLAYED;
         let desktop_sort = if ui.global::<crate::Phone>().get_active() {
             -1
         } else {
@@ -3612,6 +3682,17 @@ impl PagesCtl {
             };
             let played = if desktop_sort == 0 {
                 st.played_sources().unwrap_or_default()
+            } else {
+                Vec::new()
+            };
+            let stats = if most_played {
+                st.source_stats().unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            // "Tümü" + "En çok dinlenenler": kenar çubuğunun aday kümesi sayfada da görünür.
+            let mixed = if most_played && matches!(filter, LibraryFilter::All) && folder.is_none() {
+                super::library::mixed_cards(st, &stats)
             } else {
                 Vec::new()
             };
@@ -3681,6 +3762,7 @@ impl PagesCtl {
                 if folder.is_none() && matches!(filter, LibraryFilter::All | LibraryFilter::Lists) {
                     cards.extend(p.automatic_cards(&pins));
                 }
+                super::library::append_mixed(&mut cards, mixed);
                 l.set_in_folder(folder.is_some());
                 l.set_folder_id(folder.map(|f| f.to_string()).unwrap_or_default().into());
                 if !ui.global::<crate::Phone>().get_active() {
@@ -3699,10 +3781,13 @@ impl PagesCtl {
                     } else if desktop_sort == 3 {
                         cards.sort_by_key(|c| c.subtitle.to_lowercase());
                     }
-                    if desktop_sort != 4 && l.get_descending() {
-                        cards.reverse();
-                    }
                 }
+                if most_played {
+                    cards = super::library::most_played_cards(
+                        cards, &playlists, &folders, &pins, &stats,
+                    );
+                }
+                super::library::reverse_if_descending(&mut cards, l.get_sort(), l.get_descending());
 
                 l.set_folder_name(super::ui_text(&folder_name.unwrap_or_default()));
                 p.lib_folder_parent = folder_parent;
@@ -3737,6 +3822,76 @@ impl PagesCtl {
                 PlaylistRoute::parse(&self.route.1),
                 Some(PlaylistRoute::Smart(_))
             )
+    }
+
+    /// Listelerin sırasını güncel dinlenme sayılarıyla yeniler. Sıra yalnız burada (kitaplığa
+    /// giriş; pencere ya da uygulama öne gelince) ve açılışta değişir, bakılırken kaymaz.
+    /// Sürüklerken dokunulmaz. `library`: açık kitaplık sayfası da yeniden okunur.
+    pub fn refresh_list_order(&mut self, library: bool) {
+        if self.dragging() {
+            return;
+        }
+        self.store(move |st| match st.pending_source_stats() {
+            Ok(Some(order)) => post_pages(move |p| p.apply_list_order(order, library)),
+            Ok(None) => {}
+            Err(e) => warn(format!("dinlenme sayıları okunamadı: {e:#}")),
+        });
+    }
+
+    fn dragging(&self) -> bool {
+        self.ui()
+            .is_none_or(|ui| ui.global::<crate::Drag>().get_active())
+    }
+
+    fn once_still(&self, then: impl FnOnce(&mut PagesCtl) + 'static) {
+        let Some(ui) = self.ui() else { return };
+        let weak = ui.as_weak();
+        when_still(
+            move || {
+                weak.upgrade()
+                    .is_some_and(|ui| ui.global::<crate::Drag>().get_active())
+            },
+            move || with_pages(then),
+        );
+    }
+
+    /// Yeni sırayı uygular. Okuma sürerken sürükleme başladıysa bitmesini bekler.
+    pub(super) fn apply_list_order(&mut self, order: flowy_store::SourceOrder, library: bool) {
+        if self.ui().is_none() {
+            return;
+        }
+        if self.dragging() {
+            self.once_still(move |p| p.apply_list_order(order, library));
+            return;
+        }
+        self.store(move |st| {
+            st.adopt_source_stats(order);
+            post_pages(move |p| p.show_list_order(library));
+        });
+    }
+
+    fn show_list_order(&mut self, library: bool) {
+        if self.ui().is_none() {
+            return;
+        }
+        if self.dragging() {
+            self.once_still(move |p| p.show_list_order(library));
+            return;
+        }
+        if library && self.route.0 == Page::Library {
+            let id = self.route.1.clone();
+            self.load_library(&id);
+        }
+        self.store(|st| {
+            let (pinned, lists, folders) = crate::bridge::load_sidebar_with_folders(st);
+            post_pages(move |p| {
+                if p.dragging() {
+                    p.show_list_order(false);
+                } else {
+                    crate::bridge::with_shell(|sh| sh.set_sidebar(pinned, lists, folders));
+                }
+            });
+        });
     }
 
     pub(super) fn reload_library_and_sidebar(&mut self) {
@@ -5017,7 +5172,8 @@ impl PagesCtl {
             "detail" => self.detail_source.clone().unwrap_or(QueueSource::Single),
             _ => QueueSource::Search,
         };
-        if list == "detail" {
+        // Sanatçı profilinden (şarkıları ya da beğenilenleri) başlatılan çalma sanatçınındır.
+        if list == "detail" || list == LIKED_LIST {
             let meta = self.detail_meta.clone();
             self.record_played(&source, meta.as_ref());
         }
@@ -5031,46 +5187,41 @@ impl PagesCtl {
         }
     }
 
-    /// Oynatma bir albümden, çalma listesinden ya da sanatçıdan başladı: kenar çubuğunun yakın
-    /// tarihli sırası için kaydedilir (Beğenilenler, geçmiş, arama, radyo ve tek şarkı değil;
-    /// gizli oturumda da değil). Satırın yeri değişecekse (yeni ya da zaten en üstte değil)
-    /// kenar çubuğu yenilenir.
+    /// Albüm, sanatçı ya da listeden çalma isteniyor: adı ve kapağı çekirdeğe verilir. Satırı ve
+    /// zamanını çekirdek, o bağlamı çalınabilir bulup kabul edince yazar (gizli oturumda yazmaz);
+    /// vazgeçilen ya da boş çıkan seçim iz bırakmaz.
     pub(super) fn record_played(&mut self, source: &QueueSource, meta: Option<&PinMeta>) {
-        let (kind, key) = match source {
-            QueueSource::Album(id) => ("album", id.clone()),
-            QueueSource::Artist(id) => ("artist", id.clone()),
-            QueueSource::Playlist(id) => match PlaylistRoute::parse(id) {
-                Some(PlaylistRoute::Local(n)) => ("local", n.to_string()),
-                Some(PlaylistRoute::Remote(id)) => ("playlist", id),
-                _ => return,
-            },
-            _ => return,
-        };
-        let Some(ui) = self.ui() else { return };
-        if key.is_empty() || ui.global::<SettingsState>().get_private_session() {
+        let Some((kind, _)) = source.played_key() else {
             return;
-        }
-        let app = ui.global::<AppState>();
-        let rows: Vec<(String, String)> = app
-            .get_library()
-            .iter()
-            .map(|r| (r.kind.to_string(), r.menu_id.to_string()))
-            .collect();
-        let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
-        let refresh = played_changes_sidebar(&rows, pinned, kind, &key);
-        let (title, subtitle, art) = meta
+        };
+        let (title, subtitle, art_url) = meta
             .map(|m| (m.title.clone(), m.subtitle.clone(), m.art_url.clone()))
             .unwrap_or_default();
-        let (kind, subtitle) = (kind.to_string(), played_subtitle(kind, &subtitle));
-        self.store(move |st| {
-            if let Err(e) = st.touch_played_source(&kind, &key, &title, &subtitle, &art) {
-                warn(format!("çalınan kaynak yazılamadı: {e:#}"));
-                return;
-            }
-            if refresh {
-                post_pages(|p| p.reload_library_and_sidebar());
-            }
+        self.send(AppCommand::PlayedMeta {
+            source: source.clone(),
+            title,
+            subtitle: played_subtitle(kind, &subtitle),
+            art_url,
         });
+    }
+
+    /// Çekirdek bu kaynaktan çalmayı kabul etti. Satırın yeri değişecekse (yeni ya da zaten en
+    /// son çalınan değil) kenar çubuğu ve açık kitaplık yenilenir.
+    pub fn on_source_played(&mut self, source: &QueueSource) {
+        let Some((kind, key)) = source.played_key() else {
+            return;
+        };
+        let Some(ui) = self.ui() else { return };
+        let app = ui.global::<AppState>();
+        let rows: Vec<(String, String, i32)> = app
+            .get_library()
+            .iter()
+            .map(|r| (r.kind.to_string(), r.menu_id.to_string(), r.recent))
+            .collect();
+        let pinned = usize::try_from(app.get_library_pinned()).unwrap_or(0);
+        if played_changes_sidebar(&rows, pinned, kind, &key) {
+            self.reload_library_and_sidebar();
+        }
     }
 
     fn toggle_pin(&mut self) {
@@ -8410,7 +8561,9 @@ fn wire(ui: &AppWindow) {
                 }
             } else if let Some((page, id)) = card_route(&card.kind, &card.id) {
                 if matches!(card.kind.as_str(), "artist" | "album" | "playlist") {
-                    p.remember_opened(&p.shown_search_query(), page, &id);
+                    let query = p.shown_search_query();
+                    p.remember_opened(&query, page, &id);
+                    p.note_opened_search(&query, &card);
                 }
                 p.navigate(page, &id);
             }
@@ -8443,6 +8596,17 @@ fn wire(ui: &AppWindow) {
         with_pages(|p| {
             p.store(move |st| {
                 if let Err(e) = st.remove_search(&q) {
+                    warn(format!("arama geçmişi silinemedi: {e:#}"));
+                }
+                post_pages(|p| p.load_recent_searches());
+            });
+        })
+    });
+
+    s.on_remove_opened(|kind, id| {
+        with_pages(|p| {
+            p.store(move |st| {
+                if let Err(e) = st.remove_opened_search(&kind, &id) {
                     warn(format!("arama geçmişi silinemedi: {e:#}"));
                 }
                 post_pages(|p| p.load_recent_searches());
@@ -9288,6 +9452,8 @@ fn wire(ui: &AppWindow) {
                     post_pages(|p| {
                         p.home_loaded = None;
                         p.invalidate_home_taste();
+                        // Çalınan albüm, sanatçı ve liste satırları da geçmişle gitti.
+                        p.reload_library_and_sidebar();
                     });
                 }
                 Err(e) => {
@@ -9868,19 +10034,28 @@ fn played_subtitle(kind: &str, subtitle: &str) -> String {
         .to_string()
 }
 
-/// Bu çalma kenar çubuğunu değiştirir mi? Satır sabitlenmişse (üstte ayrı blok) ya da karışık
-/// listenin zaten ilk satırıysa hayır. Başka yerdeyse evet; listede yoksa yalnız albüm ve uzak
-/// liste için evet (yeni satır olur; takip edilmeyen sanatçı ve silinmiş liste satır olmaz).
-fn played_changes_sidebar(rows: &[(String, String)], pinned: usize, kind: &str, key: &str) -> bool {
+/// Bu çalma kenar çubuğunu değiştirir mi? Satır sabitlenmişse (üstte ayrı blok) ya da zaten en
+/// son çalınansa hayır. Başka satırsa evet ("Son çalınanlar" sırası değişir); listede yoksa
+/// albüm, uzak liste ve sanatçı için evet (yeni satır olur; silinmiş liste satır olmaz).
+fn played_changes_sidebar(
+    rows: &[(String, String, i32)],
+    pinned: usize,
+    kind: &str,
+    key: &str,
+) -> bool {
     // Kenar çubuğu satır türü: yerel liste "playlist", uzak liste "rplaylist".
     let row_kind = match kind {
         "local" => "playlist",
         "playlist" => "rplaylist",
         other => other,
     };
-    match rows.iter().position(|(k, id)| k == row_kind && id == key) {
-        Some(i) => i > pinned,
-        None => matches!(kind, "album" | "playlist"),
+    let newest = rows.iter().map(|r| r.2).max().unwrap_or(0);
+    match rows
+        .iter()
+        .position(|(k, id, _)| k == row_kind && id == key)
+    {
+        Some(i) => i >= pinned && (rows[i].2 == 0 || rows[i].2 < newest),
+        None => matches!(kind, "album" | "playlist" | "artist"),
     }
 }
 
@@ -9941,10 +10116,10 @@ mod play_context_tests {
 mod played_source_tests {
     use super::*;
 
-    fn rows(items: &[(&str, &str)]) -> Vec<(String, String)> {
+    fn rows(items: &[(&str, &str, i32)]) -> Vec<(String, String, i32)> {
         items
             .iter()
-            .map(|(k, id)| (k.to_string(), id.to_string()))
+            .map(|(k, id, at)| (k.to_string(), id.to_string(), *at))
             .collect()
     }
 
@@ -9960,25 +10135,26 @@ mod played_source_tests {
     }
 
     #[test]
-    fn sidebar_refreshes_only_when_the_row_would_move() {
-        // 0 Beğenilenler, 1 sabitlenmiş albüm | karışık: 2 liste, 3 sanatçı, 4 uzak liste.
+    fn sidebar_refreshes_when_the_played_order_changes() {
+        // 0 Beğenilenler, 1 sabitlenmiş albüm | karışık: 2 en çok dinlenen liste, 3 sanatçı,
+        // 4 en son çalınan uzak liste (üçüncü alan: son çalınma sırası).
         let model = rows(&[
-            ("liked", ""),
-            ("album", "pinned"),
-            ("playlist", "7"),
-            ("artist", "UC1"),
-            ("rplaylist", "PL1"),
+            ("liked", "", 0),
+            ("album", "pinned", 1),
+            ("playlist", "7", 3),
+            ("artist", "UC1", 2),
+            ("rplaylist", "PL1", 4),
         ]);
-        // Zaten ilk karışık satır ya da sabitlenmiş: yenileme yok.
-        assert!(!played_changes_sidebar(&model, 2, "local", "7"));
+        // Zaten en son çalınan ya da sabitlenmiş: yenileme yok.
+        assert!(!played_changes_sidebar(&model, 2, "playlist", "PL1"));
         assert!(!played_changes_sidebar(&model, 2, "album", "pinned"));
-        // Başka yerdeki satır öne geçer.
+        // Başka satır en son çalınan olur.
         assert!(played_changes_sidebar(&model, 2, "artist", "UC1"));
-        assert!(played_changes_sidebar(&model, 2, "playlist", "PL1"));
-        // Yeni albüm / uzak liste satır olur; takip edilmeyen sanatçı ve silinmiş liste olmaz.
+        assert!(played_changes_sidebar(&model, 2, "local", "7"));
+        // Yeni albüm, uzak liste ve sanatçı satır olur; silinmiş liste olmaz.
         assert!(played_changes_sidebar(&model, 2, "album", "yeni"));
         assert!(played_changes_sidebar(&model, 2, "playlist", "PL2"));
-        assert!(!played_changes_sidebar(&model, 2, "artist", "UC9"));
+        assert!(played_changes_sidebar(&model, 2, "artist", "UC9"));
         assert!(!played_changes_sidebar(&model, 2, "local", "99"));
     }
 }
@@ -10046,5 +10222,31 @@ mod pick_action_tests {
             assert_ne!(pick_local_action(i), pick_account_action(0));
         }
         const { assert!(PICK_NEW < PICK_BASE && PICK_NEW_ACCOUNT < PICK_BASE) };
+    }
+}
+
+#[cfg(test)]
+mod list_order_wait_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use i_slint_backend_testing::{init_no_event_loop, mock_elapsed_time};
+
+    use super::{ORDER_RETRY, when_still};
+
+    #[test]
+    fn a_new_order_waits_until_the_drag_ends() {
+        init_no_event_loop();
+        let dragging = Rc::new(Cell::new(true));
+        let applied = Rc::new(Cell::new(0));
+        let (busy, done) = (dragging.clone(), applied.clone());
+        when_still(move || busy.get(), move || done.set(done.get() + 1));
+        mock_elapsed_time(ORDER_RETRY);
+        mock_elapsed_time(ORDER_RETRY);
+        assert_eq!(applied.get(), 0);
+        dragging.set(false);
+        mock_elapsed_time(ORDER_RETRY);
+        mock_elapsed_time(ORDER_RETRY);
+        assert_eq!(applied.get(), 1);
     }
 }

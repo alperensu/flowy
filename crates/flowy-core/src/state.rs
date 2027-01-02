@@ -16,6 +16,8 @@ pub struct QueueSnapshot {
     pub tracks: Vec<Track>,
     pub source: QueueSource,
     pub position_ms: u64,
+    /// Row for row with `tracks`: it came with `source` (not queued by hand).
+    pub from_source: Vec<bool>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -364,6 +366,16 @@ pub enum AppCommand {
         start: usize,
         source: QueueSource,
         position_ms: u64,
+        /// See [`QueueSnapshot::from_source`]; empty (an older save) counts for no source.
+        from_source: Vec<bool>,
+    },
+    /// Title and cover of a source about to be played: kept with it when the next
+    /// `PlayContext` of that very source is accepted (a choice that never plays leaves nothing).
+    PlayedMeta {
+        source: QueueSource,
+        title: String,
+        subtitle: String,
+        art_url: String,
     },
     /// Plays one track as a short preview (playlist import). The first preview saves the
     /// queue, the current track and the position; previews never reach the history or the
@@ -576,6 +588,8 @@ pub enum CoreEvent {
         track_id: Option<String>,
         prepared_at: Instant,
     },
+    /// Playback started from this album, artist or list and it is now the latest played one.
+    SourcePlayed(QueueSource),
     /// Progress or result of `AppCommand::AnalyzeChords` for the track `key`.
     Chords {
         key: String,

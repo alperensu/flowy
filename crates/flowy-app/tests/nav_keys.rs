@@ -60,3 +60,70 @@ fn alt_arrows_navigate_and_respect_flags() {
     key(&ui, Key::LeftArrow, false);
     assert_eq!((back.get(), forward.get()), (1, 1));
 }
+
+/// Klavyeyle açılan klasör satırı yeniden kurulunca odağı geri alır; istek tek kullanımlıktır,
+/// odak başka yere geçtikten sonra gelen yenileme onu geri çekmez.
+#[test]
+fn a_folder_toggled_by_keyboard_keeps_focus_once() {
+    use flowy_app::{Plakci, SidebarItem};
+    use i_slint_backend_testing::{ElementHandle, ElementQuery};
+
+    i_slint_backend_testing::init_no_event_loop();
+    let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
+    ui.show().expect("göster");
+    ui.window().set_size(slint::PhysicalSize::new(1280, 800));
+    let row = |i: i32, folder: i32| SidebarItem {
+        kind: "playlist".into(),
+        id: format!("local:{i}").into(),
+        title: format!("Liste {i}").into(),
+        menu_id: i.to_string().into(),
+        folder,
+        folder_name: if folder == 0 { "" } else { "Yaz" }.into(),
+        section: 1,
+        ..Default::default()
+    };
+    let write = |rows: Vec<SidebarItem>| {
+        ui.global::<AppState>()
+            .set_library(slint::ModelRc::new(slint::VecModel::from(rows)));
+        flowy_app::plakci::raf_tazele(&ui);
+    };
+    write(vec![row(1, 1), row(2, 0)]);
+    let folder = || -> ElementHandle {
+        ElementQuery::from_root(&ui)
+            .match_descendants()
+            .match_type_name("SideFolderRow")
+            .find_first()
+            .expect("klasör satırı")
+    };
+    let settle = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            let _ = folder();
+        }
+    };
+    let enter = || {
+        key(&ui, Key::Return, true);
+        key(&ui, Key::Return, false);
+    };
+    let open = || ui.global::<Plakci>().get_acik_klasor();
+    settle();
+
+    folder().invoke_accessible_default_action();
+    settle();
+    assert_eq!(open(), 1);
+    // Odak yeniden kurulan satırda: Enter klasörü kapatır.
+    enter();
+    settle();
+    assert_eq!(open(), 0);
+
+    // Odak başka denetime geçer; sonraki yenileme klasöre geri çekmez.
+    key(&ui, Key::Tab, true);
+    key(&ui, Key::Tab, false);
+    settle();
+    write(vec![row(1, 1), row(3, 1), row(2, 0)]);
+    settle();
+    enter();
+    settle();
+    assert_eq!(open(), 0);
+}

@@ -7,7 +7,7 @@ import { Flowfy, Simge, Cip } from "parcalar.slint";
 
 // Kütüphane sayfasının üst bölümü: başlık ve eylemler (72 px), süzgeçler ve sıralama (40 px).
 export component KitaplikUst inherits VerticalLayout {
-    property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra")];
+    property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra"), @tr("En çok dinlenenler")];
     property <bool> kartli: LibraryState.in-folder || (LibraryState.filter != 4 && LibraryState.filter != 5);
     property <bool> dar: root.width < 720px;
     // Süzgeç çipleri ile sağdaki araçlar yan yana sığmazsa araçlar alt satıra iner.
@@ -170,13 +170,13 @@ export component KitaplikUst inherits VerticalLayout {
                 }
             }
             if !LibraryState.in-folder: sira := Rectangle {
-                property <string> ad: root.siralar[clamp(LibraryState.sort, 0, 4)];
+                property <string> ad: root.siralar[clamp(LibraryState.sort, 0, 5)];
                 width: sira-ad.preferred-width + 5px;
                 accessible-role: button;
                 accessible-label: @tr("Sırala") + ": " + self.ad;
                 accessible-action-default => { self.ac(); }
                 function ac() {
-                    OptionSheet.show("lib-sort-genis", @tr("Sırala"), [root.siralar[0], root.siralar[1], root.siralar[2], root.siralar[3], root.siralar[4], @tr("Sırayı ters çevir")], LibraryState.sort);
+                    OptionSheet.show("lib-sort-genis", @tr("Sırala"), [root.siralar[0], root.siralar[1], root.siralar[2], root.siralar[3], root.siralar[4], root.siralar[5], @tr("Sırayı ters çevir")], LibraryState.sort);
                 }
                 sira-ad := Text {
                     x: 5px;

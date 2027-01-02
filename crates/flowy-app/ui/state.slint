@@ -61,6 +61,11 @@ export struct SidebarItem {
     section: int,
     // Otomatik sanatçı (son ve sık dinlenen).
     auto: bool,
+    // Dinlenme sayısı ve son çalınma sırası (büyük olan yeni, 0: hiç), listeler son sıralandığı
+    // andaki haliyle; `recent` son çalınma sırasının şimdiki hali.
+    plays: int,
+    seen: int,
+    recent: int,
     // Şarkı sayısı (0: bilinmiyor), klasörü (0: yok) ve adı, bu cihaza inmiş şarkısı var mı.
     count: int,
     folder: int,
@@ -471,6 +476,8 @@ export global SearchState {
     in-out property <string> text;
     in-out property <[string]> suggestions;
     in-out property <[string]> recent;
+    // Aramadan açılan sanatçı, albüm ve listeler; yazılan aramaların üstünde durur.
+    in-out property <[CardItem]> opened;
     // 0 sorgu yok, 1 yükleniyor, 2 sonuç, 3 sonuç yok, 4 hata
     in-out property <int> status: 0;
     in-out property <string> result-query;
@@ -507,6 +514,7 @@ export global SearchState {
     }
     callback clear-recent();
     callback remove-recent(string);
+    callback remove-opened(string, string);
 }
 
 export global PaletteState {
@@ -545,7 +553,9 @@ export global LibraryState {
     // 0 hepsi, 1 listeler, 2 sanatçılar, 3 albümler
     in-out property <int> filter: 0;
     // 0 son, 1 alfabetik, 2 oluşturulma
-    in-out property <int> sort: 0;
+    // 0 son çalınanlar, 1 alfabetik, 2 oluşturulma, 3 oluşturan, 4 özel sıra, 5 en çok
+    // dinlenenler (varsayılan).
+    in-out property <int> sort: 5;
     in-out property <[CardItem]> items;
     in-out property <int> status: 0;
     in-out property <string> folder-name;

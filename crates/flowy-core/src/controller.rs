@@ -197,9 +197,40 @@ pub struct ControllerHandle {
     playback_gen: Arc<AtomicU64>,
     private_epoch: Arc<AtomicU64>,
     offline_since: watch::Receiver<Option<Instant>>,
+    play_requests: Arc<AtomicU64>,
+}
+
+/// Commands by which somebody chooses or steers what plays now (queue additions are not).
+fn steers_playback(cmd: &AppCommand) -> bool {
+    match cmd {
+        AppCommand::Guarded { cmd, .. } => steers_playback(cmd),
+        AppCommand::PlayContext { .. }
+        | AppCommand::PlayTrack(_)
+        | AppCommand::PlayTrackAt { .. }
+        | AppCommand::PlaySharedContext { .. }
+        | AppCommand::PlayHandoff { .. }
+        | AppCommand::StartRadio(_)
+        | AppCommand::Next
+        | AppCommand::Prev
+        | AppCommand::TogglePlay
+        | AppCommand::Play
+        | AppCommand::Pause
+        | AppCommand::Preview(_) => true,
+        _ => false,
+    }
 }
 
 impl ControllerHandle {
+    /// A play choice whose tracks still have to be fetched: takes a ticket now; the result may
+    /// be played only while [`Self::play_requests`] still returns it.
+    pub fn begin_play_request(&self) -> u64 {
+        self.play_requests.fetch_add(1, AtomicOrdering::SeqCst) + 1
+    }
+
+    pub fn play_requests(&self) -> u64 {
+        self.play_requests.load(AtomicOrdering::SeqCst)
+    }
+
     /// Whether playback recently detected that the network is unavailable.
     pub fn known_offline(&self) -> bool {
         self.offline_since
@@ -227,6 +258,15 @@ impl ControllerHandle {
     }
 
     pub fn try_send(&self, cmd: AppCommand) -> bool {
+        if steers_playback(&cmd) {
+            self.play_requests.fetch_add(1, AtomicOrdering::SeqCst);
+        }
+        self.tx.send(cmd).is_ok()
+    }
+
+    /// A command the player sends on its own (pause while muted): nobody chose anything, so a
+    /// play choice still being fetched stays wanted.
+    pub fn try_send_automatic(&self, cmd: AppCommand) -> bool {
         self.tx.send(cmd).is_ok()
     }
 }
@@ -423,6 +463,8 @@ pub struct Controller {
     engine_tuned: bool,
     /// Preload id the engine was given a speed and pitch for.
     next_tuned: u64,
+    /// From `AppCommand::PlayedMeta`: source, title, subtitle, cover.
+    pending_meta: Option<(QueueSource, String, String, String)>,
     /// From `AppCommand::PlayRecency`, used up by the next `PlayContext`.
     pending_recency: HashMap<String, f32>,
     blocked_tracks: std::collections::HashSet<String>,
@@ -903,6 +945,7 @@ impl Controller {
             engine_tuned: false,
             next_tuned: 0,
             pending_recency: HashMap::new(),
+            pending_meta: None,
             blocked_tracks,
             rec_pool: VecDeque::new(),
             rec_seen: HashSet::new(),
@@ -987,6 +1030,7 @@ impl Controller {
                 playback_gen,
                 private_epoch,
                 offline_since: offline_status,
+                play_requests: Arc::default(),
             },
             ev_rx,
         )
@@ -1533,6 +1577,7 @@ impl Controller {
 
     fn play_context(&mut self, tracks: Vec<Track>, start: usize, source: QueueSource) {
         let recency = std::mem::take(&mut self.pending_recency);
+        let meta = self.pending_meta.take();
         if start >= tracks.len() {
             return;
         }
@@ -1567,9 +1612,37 @@ impl Controller {
         // A new play context starts with a clean slate: a file that was missing before may be
         // back, and the new list must not inherit the old list's failures.
         self.failed_local.clear();
+        self.note_source_played(&source, meta);
         self.set_context_shuffled(tracks, start, source, recency);
         self.skips = 0;
         self.enter_current(true);
+    }
+
+    /// A context was accepted: its album, artist or list is the latest played one, whoever
+    /// started it (the app, the car, the agent). Nothing is kept in a private session.
+    fn note_source_played(
+        &mut self,
+        source: &QueueSource,
+        meta: Option<(QueueSource, String, String, String)>,
+    ) {
+        let Some((kind, key)) = source.played_key() else {
+            return;
+        };
+        if self.private_session {
+            return;
+        }
+        let (title, subtitle, art) = match meta {
+            Some((of, title, subtitle, art)) if of == *source => (title, subtitle, art),
+            _ => Default::default(),
+        };
+        if let Err(e) = self
+            .store
+            .touch_played_source(kind, &key, &title, &subtitle, &art)
+        {
+            eprintln!("[uyarı] flowy-core: çalınan kaynak yazılamadı: {e:#}");
+            return;
+        }
+        self.emit(CoreEvent::SourcePlayed(source.clone()));
     }
 
     /// Replaces the queue context. A saved shuffle mode is on from launch without a
@@ -1646,6 +1719,12 @@ impl Controller {
                 source,
             } => self.play_context(tracks, start, source),
             AppCommand::PlayRecency(recency) => self.pending_recency = recency,
+            AppCommand::PlayedMeta {
+                source,
+                title,
+                subtitle,
+                art_url,
+            } => self.pending_meta = Some((source, title, subtitle, art_url)),
             AppCommand::PlayTrack(t)
             | AppCommand::AddNext(t)
             | AppCommand::AddLast(t)
@@ -1676,6 +1755,8 @@ impl Controller {
                     self.prepare_play_context();
                     self.shared_playback = true;
                     self.queue.set_shared_context(tracks, start, source, seed);
+                    // Another listener's choice: counts for no source here.
+                    self.queue.restore_from_source(&[]);
                     self.queue.set_smart(false);
                     self.smart_reset();
                     self.enter_current_at(true, playing, ms);
@@ -1946,7 +2027,8 @@ impl Controller {
                 start,
                 source,
                 position_ms,
-            } => self.restore_queue(tracks, start, source, position_ms),
+                from_source,
+            } => self.restore_queue(tracks, start, source, position_ms, from_source),
             AppCommand::SnapshotQueue(reply) => {
                 let _ = reply.send(self.snapshot_queue());
             }
@@ -2630,6 +2712,7 @@ impl Controller {
         start: usize,
         source: QueueSource,
         position_ms: u64,
+        from_source: Vec<bool>,
     ) {
         if start >= tracks.len() || self.queue.current().is_some() || self.preview.is_some() {
             return;
@@ -2638,6 +2721,17 @@ impl Controller {
             0
         } else {
             position_ms
+        };
+        // The marks stay row for row with the tracks that are left.
+        let from_source: Vec<bool> = if from_source.len() == tracks.len() {
+            tracks
+                .iter()
+                .zip(from_source)
+                .filter(|(t, _)| !self.is_blocked(t))
+                .map(|(_, own)| own)
+                .collect()
+        } else {
+            Vec::new()
         };
         let Some((tracks, start)) = self.playable_context(tracks, start) else {
             return;
@@ -2648,6 +2742,7 @@ impl Controller {
         self.queue.set_shuffle_flag(false);
         self.failed_local.clear();
         self.queue.set_context(tracks, start, source);
+        self.queue.restore_from_source(&from_source);
         self.queue.set_shuffle_flag(shuffle);
         self.smart_context_changed();
         let Some(track) = self.queue.current().cloned() else {
@@ -4381,6 +4476,7 @@ impl Controller {
         self.queue.set_shuffle_flag(false);
         self.queue
             .set_shared_context(tracks, start, QueueSource::Single, None);
+        self.queue.restore_from_source(&[]);
         self.queue.set_repeat(repeat);
         self.queue.set_smart(false);
         self.smart_reset();
@@ -4429,6 +4525,11 @@ impl Controller {
             audible: false,
             taste_off: self.cur_taste_off,
             length_ms: None,
+            source: self
+                .queue
+                .current_from_source()
+                .then(|| self.queue.source().and_then(QueueSource::played_key))
+                .flatten(),
         });
         let shown = (self.ax.tune, self.ax.song.remembered);
         self.begin_song_tune(Some(&track));
@@ -5188,16 +5289,16 @@ impl Controller {
             current.duration_ms = self.duration_ms.filter(|d| *d > 0);
         }
         let mut tracks = vec![current];
+        let (current_own, upcoming_own) = queue.from_source_flags();
+        let mut from_source = vec![current_own];
         // Smart-shuffle recommendations are not saved: they are not part of the playlist.
         let flags = queue.upcoming_recommended();
-        tracks.extend(
-            queue
-                .upcoming()
-                .into_iter()
-                .zip(flags)
-                .filter(|(_, rec)| !rec)
-                .map(|(t, _)| t),
-        );
+        for ((t, rec), own) in queue.upcoming().into_iter().zip(flags).zip(upcoming_own) {
+            if !rec {
+                tracks.push(t);
+                from_source.push(own);
+            }
+        }
         // Gizli çalınmış parçanın konumu saklanmaz; yeniden açılışta baştan normal çalma olur.
         let position_ms = if self.private_session || private_play {
             0
@@ -5208,6 +5309,7 @@ impl Controller {
             tracks,
             source: queue.source().cloned().unwrap_or(QueueSource::Single),
             position_ms,
+            from_source,
         })
     }
 
@@ -6035,6 +6137,13 @@ impl Controller {
             })
             .flatten();
         // Synchronous like the other store writes; this runs on the core thread, not the UI's.
+        if counted
+            && self.store.stats_enabled()
+            && let Some((kind, key)) = &s.source
+            && let Err(e) = self.store.count_source_play(kind, key)
+        {
+            eprintln!("[uyarı] flowy-core: dinlenme sayılamadı: {e:#}");
+        }
         if matches!(self.store.record_listen_with(ev, s.taste_off), Ok(true))
             && let Some((artist_id, track_id)) = target
         {
@@ -6516,6 +6625,21 @@ fn known_offline_from(offline_since: &watch::Receiver<Option<Instant>>) -> bool 
     offline_since
         .borrow()
         .is_some_and(|at| at.elapsed() < OFFLINE_RECHECK)
+}
+
+#[cfg(test)]
+mod play_request_tests {
+    use super::{AppCommand, steers_playback};
+
+    #[test]
+    fn a_new_choice_outdates_a_pending_one_but_queue_additions_do_not() {
+        assert!(steers_playback(&AppCommand::Next));
+        assert!(steers_playback(&AppCommand::Pause));
+        assert!(!steers_playback(&AppCommand::AddLastMany(Vec::new())));
+        assert!(!steers_playback(&AppCommand::AddNextMany(Vec::new())));
+        assert!(!steers_playback(&AppCommand::SetShuffle(true)));
+        assert!(!steers_playback(&AppCommand::SetVolume(0.5)));
+    }
 }
 
 #[cfg(test)]

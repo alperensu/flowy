@@ -345,6 +345,7 @@ fn a_restored_position_inside_a_segment_is_not_skipped() {
         start: 0,
         source: QueueSource::Search,
         position_ms: 40_000,
+        from_source: Vec::new(),
     });
     r.sink
         .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));

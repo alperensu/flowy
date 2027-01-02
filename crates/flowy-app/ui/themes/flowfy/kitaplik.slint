@@ -7,6 +7,7 @@ import { LikedTile } from "../../components/cards.slint";
 import { SmartCoverOverlay } from "../../components/smart_cover.slint";
 import { Drag, DropZone, DropLine } from "../../components/drag.slint";
 import { ImportState } from "../../pages/import.slint";
+import { CoverPlay } from "../../components/cover_play.slint";
 import { Plakci, Sirt } from "../plakci/durum.slint";
 import { RafKur } from "../plakci/raf.slint";
 import { Flowfy, Panel, Simge, Cip } from "parcalar.slint";
@@ -258,11 +259,11 @@ export component Kitaplik inherits Panel {
             x: parent.width - self.width - 8px;
             width: sirala-ic.preferred-width;
             height: 32px;
-            property <string> ad: Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik");
+            property <string> ad: Plakci.sirala-adi(Plakci.sirala);
             property <color> renk: sirala-ta.has-hover ? Theme.text : Theme.text-2;
             accessible-role: button;
             accessible-label: @tr("Sırala") + ": " + self.ad;
-            accessible-action-default => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+            accessible-action-default => { Plakci.sirala-sonraki(); }
             sirala-ic := HorizontalLayout {
                 padding-left: 8px;
                 padding-right: 8px;
@@ -278,8 +279,8 @@ export component Kitaplik inherits Panel {
                     Image { width: 16px; height: 16px; source: @image-url("../../icons/list.svg"); colorize: sirala.renk; }
                 }
             }
-            sirala-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; } }
-            KeyFocus { radius: 4px; activate => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; } }
+            sirala-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { Plakci.sirala-sonraki(); } }
+            KeyFocus { radius: 4px; activate => { Plakci.sirala-sonraki(); } }
         }
     }
 
@@ -414,6 +415,13 @@ export component Kitaplik inherits Panel {
                         satir.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
                     }
                 }
+            }
+            if !root.dar && !satir.klasor: CoverPlay {
+                x: govde.x + kapak.x + (kapak.width - self.width) / 2;
+                y: (satir.height - self.height) / 2;
+                item: satir.it;
+                row-hover: ta.has-hover;
+                playing: satir.caliyor && AppState.now.playing;
             }
             Timer {
                 interval: 600ms;

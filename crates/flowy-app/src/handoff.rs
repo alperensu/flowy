@@ -809,6 +809,7 @@ mod tests {
             tracks,
             source: QueueSource::Single,
             position_ms: 61_500,
+            from_source: Vec::new(),
         }
     }
 

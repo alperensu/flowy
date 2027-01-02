@@ -1,3 +1,4 @@
+import { CoverPlay } from "../../components/cover_play.slint";
 import { Theme, Motion, Phone, Settings } from "../../theme.slint";
 import { AppState, LibraryState, MenuState, Pages, SidebarItem, Places } from "../../state.slint";
 import { ListView } from "../../components/autoscroll.slint";
@@ -344,9 +345,9 @@ export component Raf inherits Rectangle {
             siralama := PlakCip {
                 cerceve: false;
                 icon: @image-url("../../icons/arrow-down-up.svg");
-                text: baslik.dar ? "" : Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik");
-                accessible-label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
-                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+                text: baslik.dar ? "" : Plakci.sirala-adi(Plakci.sirala);
+                accessible-label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
+                clicked => { Plakci.sirala-sonraki(); }
             }
         }
         VerticalLayout {
@@ -600,10 +601,10 @@ export component YatikRaf inherits Rectangle {
             DuvarDugme {
                 size: 32px;
                 icon: @image-url("../../icons/arrow-down-up.svg");
-                active: Plakci.sirala == 1;
-                label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+                active: Plakci.sirala != 2;
+                label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
                 tip: self.label;
-                clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+                clicked => { Plakci.sirala-sonraki(); }
             }
             DuvarDugme {
                 size: 32px;
@@ -744,6 +745,14 @@ export component YatikRaf inherits Rectangle {
                     interval: 600ms;
                     running: s.tur == 1 && !s.acik && Drag.inside(satir.absolute-position.x, satir.absolute-position.y, satir.width, satir.height);
                     triggered => { Plakci.klasor-degistir(s.klasor); }
+                }
+                // Sinema: satırı kapağı tanıtır, çal düğmesi kapağın ortasında.
+                if Theme.kind == 2 && s.tur != 1: CoverPlay {
+                    x: govde.x + 12px;
+                    y: 12px;
+                    item: satir.it;
+                    row-hover: ta.has-hover;
+                    playing: satir.caliyor && AppState.now.playing;
                 }
                 if Drag.active && satir.kabul: DropZone {
                     width: 100%;

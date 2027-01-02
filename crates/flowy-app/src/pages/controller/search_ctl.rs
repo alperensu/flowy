@@ -472,6 +472,28 @@ impl PagesCtl {
         });
     }
 
+    /// Aramadan açılan sanatçı, albüm ve liste kapağıyla son aramalarda durur.
+    pub(super) fn note_opened_search(&self, query: &str, card: &CardItem) {
+        if query.is_empty()
+            || !self.remembers_choices()
+            || !matches!(card.kind.as_str(), "artist" | "album" | "playlist")
+        {
+            return;
+        }
+        let item = flowy_store::OpenedSearch {
+            kind: card.kind.to_string(),
+            id: card.id.to_string(),
+            title: card.title.to_string(),
+            subtitle: card.subtitle.to_string(),
+            art_url: card.art_url.to_string(),
+        };
+        self.store(move |st| {
+            if let Err(e) = st.add_opened_search(item) {
+                warn(format!("arama geçmişi yazılamadı: {e:#}"));
+            }
+        });
+    }
+
     /// Arama sonuçları ekrandaysa sorgu (yoksa boş).
     pub(super) fn shown_search_query(&self) -> String {
         match self.ui() {

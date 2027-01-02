@@ -36,7 +36,11 @@ impl LibraryFilter {
     }
 }
 
-/// Sıralama: 0 Son, 1 Alfabetik, 2 Oluşturulma.
+/// Kitaplık sayfasının "En çok dinlenenler" sıralaması (`LibraryState.sort`, varsayılan).
+pub const SORT_MOST_PLAYED: i32 = 5;
+
+/// Sıralama: 0 Son, 1 Alfabetik, 2 Oluşturulma; "En çok dinlenenler" listeleri de son
+/// değişene göre okunur (hiç çalınmamışlar o sırayla kalır).
 pub fn sort_from_index(i: i32) -> LibrarySort {
     match i {
         1 => LibrarySort::Alphabetical,
@@ -740,6 +744,178 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
 }
 
+/// Kenar çubuğundaki takip edilen sanatçılar ile çalınmış albüm, uzak liste ve sanatçılar, kart
+/// bilgisi olarak: (tür, kimlik, ad, alt yazı, kapak). Depo iş parçacığında okunur.
+pub fn mixed_cards(
+    store: &flowy_store::Store,
+    stats: &flowy_store::SourceStats,
+) -> Vec<[String; 5]> {
+    let pins = store.pinned().unwrap_or_default();
+    let keys = |kind: PinKind| -> HashSet<String> {
+        pins.iter()
+            .filter(|(k, _)| *k == kind)
+            .map(|(_, id)| id.clone())
+            .collect()
+    };
+    let played = store.played_sources().unwrap_or_default();
+    let (artists, remote) = crate::bridge::followed_and_played(
+        store,
+        &keys(PinKind::Artist),
+        &keys(PinKind::Album),
+        &played,
+        stats,
+    );
+    artists
+        .into_iter()
+        .chain(remote)
+        .map(|e| {
+            let kind = if e.kind == "rplaylist" {
+                "playlist".to_string()
+            } else {
+                e.kind
+            };
+            [kind, e.id, e.title, e.subtitle, e.art_url]
+        })
+        .collect()
+}
+
+/// [`mixed_cards`] satırlarını sayfada henüz olmayan kartlar olarak ekler.
+pub fn append_mixed(cards: &mut Vec<CardItem>, mixed: Vec<[String; 5]>) {
+    for [kind, id, title, subtitle, art] in mixed {
+        if cards
+            .iter()
+            .any(|c| c.kind.as_str() == kind && c.id.as_str() == id)
+        {
+            continue;
+        }
+        let round = kind == "artist";
+        cards.push(card(&kind, id, title, subtitle, round, art));
+    }
+}
+
+/// Ters sıra, masaüstünde de telefonda da; elle sıra (4) ters çevrilmez.
+pub fn reverse_if_descending(cards: &mut [CardItem], sort: i32, descending: bool) {
+    if sort != 4 && descending {
+        cards.reverse();
+    }
+}
+
+/// "En çok dinlenenler" sırasının baş tarafındaki öğe sayısı.
+pub const TOP_PLAYED: usize = 5;
+
+/// "En çok dinlenenler": önce en çok dinlenen [`TOP_PLAYED`] öğe (eşitlikte son çalınan önde),
+/// sonra kalanların hepsi en son çalınandan eskiye, hiç çalınmamışlar verilen sırayla en sonda.
+/// `stat`: (dinlenme sayısı, son çalınma; 0 hiç). Kenar çubuğu, raflar ve kitaplık bunu kullanır.
+pub fn most_played<T>(items: Vec<T>, stat: impl Fn(&T) -> (u32, i64)) -> Vec<T> {
+    let stats: Vec<(u32, i64)> = items.iter().map(stat).collect();
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(stats[i].1));
+    let mut top: Vec<usize> = order.iter().copied().filter(|&i| stats[i].0 > 0).collect();
+    top.sort_by_key(|&i| std::cmp::Reverse(stats[i].0));
+    top.truncate(TOP_PLAYED);
+    order.retain(|i| !top.contains(i));
+    let mut slots: Vec<Option<T>> = items.into_iter().map(Some).collect();
+    top.into_iter()
+        .chain(order)
+        .filter_map(|i| slots[i].take())
+        .collect()
+}
+
+/// Kitaplık sayfasında "En çok dinlenenler": Beğenilenler, yerel müzik ve akıllı listeler
+/// yerinde, altında sabitlenenler (sabitleme sırasıyla), sonra kalanlar [`most_played`] ile.
+/// Sıra listeler üzerinden kurulur; klasör, sıradaki ilk listesinin yerinde durur. `playlists`
+/// son değişene göre gelir.
+pub fn most_played_cards(
+    cards: Vec<CardItem>,
+    playlists: &[LocalPlaylist],
+    folders: &[Folder],
+    pins: &[(PinKind, String)],
+    stats: &flowy_store::SourceStats,
+) -> Vec<CardItem> {
+    let stat = |kind: &str, key: &str| {
+        stats
+            .get(&(kind.to_string(), key.to_string()))
+            .copied()
+            .unwrap_or_default()
+    };
+    let head = |c: &CardItem| matches!(c.kind.as_str(), "liked" | "locallib" | "smart");
+    let pin_place = |c: &CardItem| {
+        let kind = match c.kind.as_str() {
+            "local" => PinKind::Playlist,
+            "artist" => PinKind::Artist,
+            "album" => PinKind::Album,
+            "automatic" => PinKind::Automatic,
+            _ => return usize::MAX,
+        };
+        pins.iter()
+            .position(|(k, id)| *k == kind && id == c.id.as_str())
+            .unwrap_or(usize::MAX)
+    };
+    let find = |kind: &str, id: &str| {
+        cards
+            .iter()
+            .position(|c| c.kind.as_str() == kind && c.id.as_str() == id)
+    };
+    // (kartın yeri, sayı, son çalınma): yerel listeler (görünümde kendi kartı olmayan, içinde
+    // durduğu en yakın klasör kartıyla), sonra
+    // diğer kartlar, en sonda içinde liste olmayan klasörler.
+    let mut leaves: Vec<(usize, u32, i64)> = Vec::new();
+    for p in playlists {
+        let id = p.id.to_string();
+        let card = find("local", &id).or_else(|| {
+            let mut folder = p.folder;
+            // Yakından uzağa (kısır döngüye karşı sınırlı).
+            for _ in 0..folders.len() {
+                let f = folder?;
+                if let Some(i) = find("folder", &f.to_string()) {
+                    return Some(i);
+                }
+                folder = folders.iter().find(|x| x.id == f).and_then(|x| x.parent);
+            }
+            None
+        });
+        // Sabitlenmiş liste zaten yukarıda: içinde durduğu klasörü öne taşıyıp yer harcamaz.
+        let pinned = pins
+            .iter()
+            .any(|(k, i)| *k == PinKind::Playlist && *i == id);
+        if let Some(card) = card.filter(|_| !pinned) {
+            let (plays, at) = stat("local", &id);
+            leaves.push((card, plays, at));
+        }
+    }
+    for (i, c) in cards.iter().enumerate() {
+        if !matches!(c.kind.as_str(), "local" | "folder") && !head(c) {
+            let (plays, at) = stat(c.kind.as_str(), c.id.as_str());
+            leaves.push((i, plays, at));
+        }
+    }
+    for (i, c) in cards.iter().enumerate() {
+        if c.kind.as_str() == "folder" && !leaves.iter().any(|l| l.0 == i) {
+            leaves.push((i, 0, 0));
+        }
+    }
+    let mut order: Vec<usize> = (0..cards.len()).filter(|&i| head(&cards[i])).collect();
+    let mut pinned: Vec<usize> = (0..cards.len())
+        .filter(|&i| !head(&cards[i]) && cards[i].pinned)
+        .collect();
+    pinned.sort_by_key(|&i| pin_place(&cards[i]));
+    order.extend(pinned);
+    leaves.retain(|l| !cards[l.0].pinned);
+    for (card, ..) in most_played(leaves, |l| (l.1, l.2)) {
+        if !order.contains(&card) {
+            order.push(card);
+        }
+    }
+    // Hiçbir kart kaybolmaz: sırada yeri olmayan (ör. klasördeki sabitlenmiş liste) sona girer.
+    for i in 0..cards.len() {
+        if !order.contains(&i) {
+            order.push(i);
+        }
+    }
+    let mut slots: Vec<Option<CardItem>> = cards.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|i| slots[i].take()).collect()
+}
+
 /// "Beğenilenlerden liste yap" için ad: "Beğenilenler (11.12.2026)".
 pub fn liked_playlist_name(day: u32, month: u32, year: i32) -> String {
     format!("Beğenilenler ({day:02}.{month:02}.{year})")
@@ -1339,5 +1515,160 @@ mod tests {
         // PC beğenisi kalkınca (küme yenilenince) kalp önceki değere bakmadan boşalır.
         hearts_set(&HashSet::new(), Arc::new(HashSet::new()));
         assert!(!hearted("ytmusic:onlypc00001"));
+    }
+    #[test]
+    fn most_played_takes_five_then_goes_by_recency_and_leaves_unplayed_last() {
+        // (ad, dinlenme sayısı, son çalınma)
+        let rows = vec![
+            ("hiç-1", 0, 0),
+            ("az", 1, 1),
+            ("sayısız-yeni", 0, 90),
+            ("a", 9, 2),
+            ("b", 7, 3),
+            ("eşit-eski", 5, 4),
+            ("eşit-yeni", 5, 8),
+            ("c", 6, 5),
+            ("d", 2, 6),
+            ("hiç-2", 0, 0),
+        ];
+        let names: Vec<&str> = most_played(rows, |r| (r.1, r.2))
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "a",
+                "b",
+                "c",
+                "eşit-yeni",
+                "eşit-eski",
+                "sayısız-yeni",
+                "d",
+                "az",
+                "hiç-1",
+                "hiç-2"
+            ]
+        );
+        // Sayı birikene kadar sıra "son dinlenen"dir; sayısı 0 olan ilk beşe girmez.
+        let rows = vec![("eski", 0, 1), ("yeni", 0, 2), ("sayılı", 1, 0)];
+        let names: Vec<&str> = most_played(rows, |r| (r.1, r.2))
+            .into_iter()
+            .map(|r| r.0)
+            .collect();
+        assert_eq!(names, ["sayılı", "yeni", "eski"]);
+    }
+    #[test]
+    fn reversing_applies_to_every_order_but_the_manual_one() {
+        let names = |sort, descending| {
+            let mut cards: Vec<CardItem> = ["a", "b"]
+                .iter()
+                .map(|n| {
+                    card(
+                        "local",
+                        (*n).into(),
+                        String::new(),
+                        String::new(),
+                        false,
+                        String::new(),
+                    )
+                })
+                .collect();
+            reverse_if_descending(&mut cards, sort, descending);
+            cards.iter().map(|c| c.id.to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(SORT_MOST_PLAYED, true), ["b", "a"]);
+        assert_eq!(names(SORT_MOST_PLAYED, false), ["a", "b"]);
+        assert_eq!(names(4, true), ["a", "b"]);
+    }
+
+    #[test]
+    fn the_all_view_gets_the_sidebars_candidates_once() {
+        use flowy_store::PinKind;
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        s.touch_played_source("album", "al", "Albüm", "Biri", "http://a")
+            .unwrap();
+        s.touch_played_source("playlist", "PL1", "Uzak", "", "")
+            .unwrap();
+        s.touch_played_source("artist", "UC1", "Sanatçı", "", "")
+            .unwrap();
+        s.touch_played_source("album", "sabit", "Sabitli", "", "")
+            .unwrap();
+        s.set_pinned(PinKind::Album, "sabit", true).unwrap();
+        let mixed = mixed_cards(&s, &s.source_stats().unwrap());
+        let mut cards = vec![card(
+            "album",
+            "al".into(),
+            "Albüm".into(),
+            String::new(),
+            false,
+            String::new(),
+        )];
+        append_mixed(&mut cards, mixed);
+        let mut got: Vec<String> = cards
+            .iter()
+            .map(|c| format!("{}:{}", c.kind, c.id))
+            .collect();
+        got.sort();
+        assert_eq!(got, ["album:al", "artist:UC1", "playlist:PL1"]);
+        assert!(cards.iter().find(|c| c.kind == "artist").unwrap().round);
+    }
+
+    #[test]
+    fn a_pinned_list_does_not_drag_its_folder_forward() {
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        let folder = s.create_folder("Klasör", None).unwrap();
+        let pinned = s.create_playlist("Sabit", Some(folder)).unwrap();
+        s.create_playlist("İçerdeki", Some(folder)).unwrap();
+        let other = s.create_playlist("Diğer", None).unwrap();
+        s.set_pinned(PinKind::Playlist, &pinned.to_string(), true)
+            .unwrap();
+        let playlists = s.playlists_sorted(LibrarySort::Recent).unwrap();
+        let folders = s.folders().unwrap();
+        let cards = vec![
+            folder_card(&folders[0], 2, 0),
+            local_card(playlists.iter().find(|p| p.id == other).unwrap(), false, ""),
+        ];
+        let stats: flowy_store::SourceStats = [
+            (("local".to_string(), pinned.to_string()), (9, 20)),
+            (("local".to_string(), other.to_string()), (1, 10)),
+        ]
+        .into_iter()
+        .collect();
+        let pins = s.pinned().unwrap();
+        let out = most_played_cards(cards, &playlists, &folders, &pins, &stats);
+        assert_eq!(out[0].kind.as_str(), "local");
+        assert_eq!(out[1].kind.as_str(), "folder");
+    }
+
+    #[test]
+    fn a_folder_stands_at_its_first_list_and_keeps_its_lists_inside() {
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        let top = s.create_folder("Üst", None).unwrap();
+        let sub = s.create_folder("Alt", Some(top)).unwrap();
+        let add = |name: &str, folder: Option<i64>| s.create_playlist(name, folder).unwrap();
+        let (root, inner, deep) = (
+            add("Kök", None),
+            add("İç", Some(top)),
+            add("Derin", Some(sub)),
+        );
+        let playlists = s.playlists_sorted(LibrarySort::Recent).unwrap();
+        let folders = s.folders().unwrap();
+        let list = |id: i64| local_card(playlists.iter().find(|p| p.id == id).unwrap(), false, "");
+        let folder = |id: i64| folder_card(folders.iter().find(|f| f.id == id).unwrap(), 1, 0);
+        let mut stats = flowy_store::SourceStats::new();
+        stats.insert(("local".into(), deep.to_string()), (9, 1));
+        stats.insert(("local".into(), root.to_string()), (1, 2));
+        let names = |cards: Vec<CardItem>| -> Vec<String> {
+            most_played_cards(cards, &playlists, &folders, &[], &stats)
+                .into_iter()
+                .map(|c| c.title.to_string())
+                .collect()
+        };
+        // En üstte: klasör, içindeki en çok dinlenen listenin yerinde.
+        assert_eq!(names(vec![folder(top), list(root)]), ["Üst", "Kök"]);
+        // Klasörün içinde: hiçbir liste kaybolmaz, alt klasör kendi listesinin yerinde.
+        assert_eq!(names(vec![folder(sub), list(inner)]), ["Alt", "İç"]);
+        assert_eq!(names(vec![list(deep)]), ["Derin"]);
     }
 }
