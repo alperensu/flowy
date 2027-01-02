@@ -15,8 +15,8 @@ use flowy_app::{
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use sahne::*;
-use slint::platform::Key;
-use slint::{Color, ComponentHandle, Image, SharedString};
+use slint::platform::{Key, WindowEvent};
+use slint::{Color, ComponentHandle, Image, LogicalPosition, SharedString};
 
 #[test]
 fn flowtube_shots() {
@@ -26,6 +26,7 @@ fn flowtube_shots() {
         .set_album("Belki Alışman Lazım".into());
     s.ui.global::<HomeState>().set_shelves(raflar());
     sira(&s);
+    s.ui.global::<SearchState>().set_opened(s.kartlar(3));
     // Bir bölüm kırılsa da ötekiler koşar ve kareleri çıkar; sonunda hepsi bildirilir.
     let mut kirik = Vec::new();
     for (ad, bolum) in [
@@ -563,16 +564,22 @@ fn telefon(s: &Sahne) {
         }
         phone.set_now_open(true);
         s.cek(&format!("tel-calan-{w}"), w, h);
-        for ad in [
-            "Hız ve ton",
-            "Sözler",
-            "Akorlar",
-            "Benzer",
-            "Kuyruk",
-            "Cihazlar",
-        ] {
+        for ad in ["Hız ve ton", "Sözler", "Akorlar", "Kuyruk", "Cihazlar"] {
             assert!(s.var(ad), "{w}: çalan sayfasında yok: {ad}");
         }
+        // Dar ekranda "Benzer" hapı sağda kalır, yana kaydırılınca görünür (ağaçta yalnız görünen vardır).
+        let (x, y) = yer(s, "Sözler");
+        let kaydir = |delta_x: f32| {
+            s.ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: LogicalPosition::new(x, y),
+                delta_x,
+                delta_y: 0.0,
+            });
+            s.otur();
+        };
+        kaydir(-400.0);
+        assert!(s.var("Benzer"), "{w}: Benzer yok");
+        kaydir(400.0);
         ses.set_tune_open(true);
         s.cek(&format!("tel-hiz-{w}"), w, h);
         ses.set_tune_open(false);
