@@ -170,7 +170,7 @@ fn a_playing_speed_counts_only_for_the_stream_it_names() {
     r.state(PlaybackState::Playing);
     let load = r.sink.last_load_id();
     let told = |id, milli| PlayerEvent::PlayingSpeed { id, milli };
-    r.engine(told(load + 100, 2_000), 1_000);
+    r.engine(told(load.wrapping_sub(100), 2_000), 1_000);
     r.advance(10_000);
     r.engine(told(load, 1_500), 2_000);
     r.advance(10_000);
