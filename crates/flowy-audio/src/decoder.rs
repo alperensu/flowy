@@ -373,7 +373,20 @@ impl TrackDecoder {
         &mut self,
         out: &mut Vec<f32>,
     ) -> Result<Option<(u32, usize)>, DecodeError> {
+        self.next_samples_unless(out, &AtomicBool::new(false))
+    }
+
+    /// [`Self::next_samples`] that also gives up (`Ok(None)`) between packets once `cancel`
+    /// is set, so a run of skipped packets cannot keep a dropped analysis busy.
+    pub(crate) fn next_samples_unless(
+        &mut self,
+        out: &mut Vec<f32>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<(u32, usize)>, DecodeError> {
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             let packet = match self.format.next_packet() {
                 Ok(Some(p)) => p,
                 Ok(None) => {

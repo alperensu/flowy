@@ -165,6 +165,18 @@ impl TimeStretch {
         self.ratio = t.pitch_ratio();
     }
 
+    #[cfg(test)]
+    pub(crate) fn speed(&self) -> f64 {
+        self.speed
+    }
+
+    /// 0,05 adımı dışında bir hız (vuruş eşleme); sonraki `set_tune` adımlı hıza döner.
+    pub fn set_exact_speed(&mut self, speed: f64) {
+        if speed.is_finite() {
+            self.speed = speed.clamp(f64::from(SPEED_MIN), f64::from(SPEED_MAX));
+        }
+    }
+
     /// Her şeyi boşaltır (arama, kanal değişimi): yeni akış gibi başlar.
     pub fn reset(&mut self) {
         self.in_len = 0;

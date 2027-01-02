@@ -6955,6 +6955,10 @@ msgstr "Reproduzir a seguir"
 msgid "Sıradaki şarkı olarak eklendi"
 msgstr "Adicionada para tocar a seguir"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sıradaki şarkı vuruşa denk başlar; gerekirse geçişte en çok %4 hızlanır ya da yavaşlar, tonu değişmez. Temposu net ölçülebilen önbellekteki ve indirilmiş şarkılarda çalışır; diğerlerinde normal geçiş yapılır."
+msgstr "A próxima música começa na batida; se preciso, acelera ou desacelera no máximo 4% durante a transição, sem mudar o tom. Funciona com músicas em cache ou baixadas com andamento bem definido; nas outras, usa a transição normal."
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sıradaki şarkıları önceden getir"
 msgstr "Pré-carregar as próximas músicas"
@@ -7496,6 +7500,10 @@ msgstr "ID do vídeo copiado"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/appearance.slint crates/flowy-app/src/prefs.rs
 msgid "Vurgu rengi"
 msgstr "Cor de destaque"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Vuruşa uyumlu geçiş"
+msgstr "Transição no ritmo"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Wi-Fi'da kalite"

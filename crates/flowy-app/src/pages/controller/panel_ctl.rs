@@ -515,6 +515,8 @@ impl PagesCtl {
     /// oynatıcısında (açıksa, ayardan bağımsız). İkisi de yoksa süren hesap iptal edilir. Pil
     /// dostu hazır ayarında ve oyun modunda hesaplanmaz.
     pub(super) fn request_peaks(&mut self) {
+        // Runs on every song change: the system's battery saver is looked at again.
+        self.refresh_beat_quiet();
         let Some(ui) = self.ui() else { return };
         ui.global::<NowState>()
             .set_wave_peaks(vec_model(Vec::new()));

@@ -49,6 +49,7 @@ pub mod motion;
 pub mod pages;
 pub mod places;
 pub mod plakci;
+mod power;
 pub mod prefs;
 pub mod pulse;
 pub mod queue_tools;

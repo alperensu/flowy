@@ -271,6 +271,11 @@ pub enum AppCommand {
     SetCrossfeed(flowy_audio::CrossfeedLevel),
     /// Smart transitions (default on, only effective with a crossfade). Persisted.
     SetSmartTransitions(bool),
+    /// Beat-matched transitions (default off, only effective with a crossfade). Persisted.
+    SetBeatMatch(bool),
+    /// Beats are not measured now (game mode, battery saver, the power-saving preset). On
+    /// until the app has said otherwise.
+    SetBeatQuiet(bool),
     /// The persisted audio settings were replaced behind the core's back (settings import):
     /// read them again, apply them to the engine and tell the UI.
     ReloadAudioSettings,
@@ -605,6 +610,7 @@ pub struct AudioSettings {
     pub eq_user_presets: Vec<flowy_audio::UserEqPreset>,
     pub crossfeed: flowy_audio::CrossfeedLevel,
     pub smart_transitions: bool,
+    pub beat_match: bool,
     pub tune: flowy_audio::Tune,
     /// The playing song has its own remembered speed and pitch.
     pub song_tune: bool,
@@ -629,6 +635,7 @@ impl Default for AudioSettings {
             eq_user_presets: Vec::new(),
             crossfeed: flowy_audio::CrossfeedLevel::Off,
             smart_transitions: false,
+            beat_match: false,
             tune: flowy_audio::Tune::default(),
             song_tune: false,
             effect: flowy_audio::Effect::default(),

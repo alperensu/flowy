@@ -94,6 +94,11 @@ pub struct Mixer<S: FrameSource> {
     smart: bool,
     /// The next track follows the current one on the same album: hand over gaplessly.
     next_gapless: bool,
+    /// Crossfade length (frames) that puts the next track's beat on the current one's; it
+    /// replaces the set length (and smart shortening) for this hand-over.
+    beat: Option<u64>,
+    /// The moment for `beat` had passed: the set length is used.
+    beat_missed: bool,
     /// Crossfade length (frames) planned for the current track's end, once decided.
     plan: Option<u64>,
     plan_decided: bool,
@@ -114,6 +119,8 @@ impl<S: FrameSource> Mixer<S> {
             scratch_b: Vec::new(),
             smart: false,
             next_gapless: false,
+            beat: None,
+            beat_missed: false,
             plan: None,
             plan_decided: false,
             env: Vec::new(),
@@ -139,7 +146,18 @@ impl<S: FrameSource> Mixer<S> {
         self.plan
     }
 
+    /// Beat-matched crossfade length for the coming hand-over (`None`: the set one).
+    pub fn set_beat_fade(&mut self, frames: Option<u64>) {
+        self.beat = frames;
+    }
+
+    /// True once when the beat-matched start could not be kept.
+    pub fn take_beat_missed(&mut self) -> bool {
+        std::mem::take(&mut self.beat_missed)
+    }
+
     fn reset_plan(&mut self) {
+        self.beat = None;
         self.plan = None;
         self.plan_decided = false;
     }
@@ -165,6 +183,7 @@ impl<S: FrameSource> Mixer<S> {
     pub fn set_next(&mut self, s: Option<S>) {
         self.next = s;
         self.fade = None;
+        self.beat = None;
     }
 
     pub fn current(&self) -> Option<&S> {
@@ -242,7 +261,27 @@ impl<S: FrameSource> Mixer<S> {
             // Effective crossfade length for this hand-over: none for the same album, shortened
             // to the outgoing track's natural fade-out when smart transitions found one.
             let mut cf_eff = if self.next_gapless { 0 } else { cf_frames };
-            if self.smart && cf_eff > 0 && self.fade.is_none() && self.next.is_some() {
+            if cf_eff > 0
+                && self.fade.is_none()
+                && let Some(beat) = self.beat
+            {
+                // Starting late would put the beats side by side: then no beat matching.
+                let slack = u64::from(self.rate / 20);
+                if self.next.as_ref().is_some_and(|n| n.primed())
+                    && cur.remaining_frames().is_some_and(|rem| rem + slack < beat)
+                {
+                    self.beat = None;
+                    self.beat_missed = true;
+                } else {
+                    cf_eff = beat;
+                }
+            }
+            if self.smart
+                && cf_eff > 0
+                && self.beat.is_none()
+                && self.fade.is_none()
+                && self.next.is_some()
+            {
                 if !self.plan_decided
                     && let Some(rem) = cur.remaining_frames()
                     && rem <= cf_frames + self.rate as u64

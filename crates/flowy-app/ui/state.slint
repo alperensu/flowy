@@ -1023,6 +1023,7 @@ export global AudioState {
     // 0 Kapalı, 1 Hafif, 2 Orta, 3 Güçlü.
     in-out property <int> crossfeed;
     in-out property <bool> smart-transitions: true;
+    in-out property <bool> beat-match;
     // Çalma hızı (0,5-2), ton kayması (-6..+6 yarım ton) ve "ton korunsun".
     in-out property <float> speed: 1;
     in-out property <string> speed-text: "1×";
@@ -1068,6 +1069,7 @@ export global AudioState {
     callback set-eq-per-device(bool);
     callback set-crossfeed(int);
     callback set-smart-transitions(bool);
+    callback set-beat-match(bool);
     callback set-speed(float);
     callback set-pitch(float);
     callback set-preserve-pitch(bool);

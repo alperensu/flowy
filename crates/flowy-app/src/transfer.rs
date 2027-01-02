@@ -166,6 +166,7 @@ const ENTRIES: &[(&str, Rule)] = &[
     (flowy_store::keys::AUDIO_EQ_PRESETS, Rule::EqPresets),
     (flowy_store::keys::AUDIO_CROSSFEED, Rule::Int(0, 3)),
     (flowy_store::keys::AUDIO_SMART_TRANSITIONS, Rule::Bool),
+    (flowy_store::keys::AUDIO_BEAT_MATCH, Rule::Bool),
     (flowy_store::keys::AUDIO_REMEMBER_TUNE, Rule::Bool),
     (flowy_store::keys::SLEEP_FADE_SECS, Rule::Int(10, 30)),
     (crate::update::AUTO_KEY, Rule::Bool),

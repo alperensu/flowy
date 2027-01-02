@@ -23,8 +23,8 @@ pub fn decode_mono(
         if cancel.load(Ordering::Relaxed) {
             return Ok(false);
         }
-        let Some((r, ch)) = dec.next_samples(&mut buf)? else {
-            return Ok(true);
+        let Some((r, ch)) = dec.next_samples_unless(&mut buf, cancel)? else {
+            return Ok(!cancel.load(Ordering::Relaxed));
         };
         mono.clear();
         let inv = 1.0 / ch as f32;

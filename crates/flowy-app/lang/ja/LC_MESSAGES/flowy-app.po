@@ -6936,6 +6936,10 @@ msgstr "次に再生"
 msgid "Sıradaki şarkı olarak eklendi"
 msgstr "次に再生に追加しました"
 
+#: crates/flowy-app/ui/pages/settings.slint
+msgid "Sıradaki şarkı vuruşa denk başlar; gerekirse geçişte en çok %4 hızlanır ya da yavaşlar, tonu değişmez. Temposu net ölçülebilen önbellekteki ve indirilmiş şarkılarda çalışır; diğerlerinde normal geçiş yapılır."
+msgstr "次の曲は拍に合わせて始まります。必要な場合は切り替え中だけ最大4%速さを調整し、音の高さは変わりません。テンポがはっきり測れるキャッシュ済み・ダウンロード済みの曲で働き、それ以外は通常の切り替えになります。"
+
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Sıradaki şarkıları önceden getir"
 msgstr "次の曲を先読みする"
@@ -7474,6 +7478,10 @@ msgstr "動画IDをコピーしました"
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/ui/setup/appearance.slint crates/flowy-app/src/prefs.rs
 msgid "Vurgu rengi"
 msgstr "アクセントカラー"
+
+#: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
+msgid "Vuruşa uyumlu geçiş"
+msgstr "ビートを合わせた切り替え"
 
 #: crates/flowy-app/ui/pages/settings.slint crates/flowy-app/src/prefs.rs
 msgid "Wi-Fi'da kalite"

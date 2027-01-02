@@ -444,6 +444,8 @@ pub struct PagesCtl {
     art_timer_armed: bool,
     /// Oyun modu: söz satırı vurgusu güncellenmez (konum tutulur, çıkışta uygulanır).
     game_quiet: bool,
+    /// What the core was last told about measuring beats.
+    beat_quiet: std::cell::Cell<Option<bool>>,
     /// Satır listeleri: liste kimliği → şarkılar ("search", "detail").
     lists: HashMap<&'static str, Vec<Track>>,
     /// Açık ortak hesap listesinin satırlarıyla aynı okumadan gelen giriş kimlikleri.
@@ -1174,6 +1176,7 @@ impl PagesCtl {
             art_batch: Vec::new(),
             art_timer_armed: false,
             game_quiet: false,
+            beat_quiet: std::cell::Cell::new(None),
             lists: HashMap::new(),
             account_rows: None,
             add: Default::default(),
@@ -1337,8 +1340,20 @@ impl PagesCtl {
         }
     }
 
+    /// Tells the core whether beats may be measured now: not in game mode, on battery saver or
+    /// with the power-saving preset. Independent of the beat-matching setting, so a setting
+    /// read from a file never finds a stale answer.
+    pub(crate) fn refresh_beat_quiet(&self) {
+        let quiet =
+            crate::game::engaged() || self.chords_battery_saver() || crate::power::battery_saver();
+        if self.beat_quiet.replace(Some(quiet)) != Some(quiet) {
+            self.send_quiet(AppCommand::SetBeatQuiet(quiet));
+        }
+    }
+
     /// Ön yüklemeyi etkin değerle (oyunda en çok "yalnız adres") yeniden gönderir.
     pub fn game_preload(&self) {
+        self.refresh_beat_quiet();
         let Some(ui) = self.ui() else { return };
         self.send_quiet(AppCommand::SetPreload(
             perf_from_ui(&ui).effective_preload_mode(crate::game::engaged()),
@@ -1586,6 +1601,9 @@ impl PagesCtl {
             ));
         }
         self.handle = Some(h);
+        // The core measures no beat until it has been told how things stand.
+        self.beat_quiet.set(None);
+        self.refresh_beat_quiet();
     }
 
     fn cancel_song_link(&mut self) {
@@ -7890,6 +7908,7 @@ impl PagesCtl {
         if self.batch.borrow().is_some() {
             return;
         }
+        self.refresh_beat_quiet();
         let perf = perf_from_ui(ui);
         let light = ui.global::<Settings>().get_light_mode();
         ui.global::<SettingsState>()

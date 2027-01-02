@@ -4,6 +4,7 @@
 
 mod alternatives;
 mod audio_extras;
+mod beats;
 mod chords;
 mod controller;
 mod disk;

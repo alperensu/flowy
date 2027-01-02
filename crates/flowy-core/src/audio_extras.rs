@@ -114,6 +114,7 @@ pub struct AudioExtras {
     pub presets: UserPresets,
     pub crossfeed: CrossfeedLevel,
     pub smart_transitions: bool,
+    pub beat_match: bool,
     /// Çalan şarkının hızı ve tonu.
     pub tune: Tune,
     pub song: SongTuneState,
@@ -132,6 +133,7 @@ impl Default for AudioExtras {
             presets: UserPresets::default(),
             crossfeed: CrossfeedLevel::Off,
             smart_transitions: false,
+            beat_match: false,
             tune: Tune::default(),
             song: SongTuneState::default(),
             effect: Effect::default(),

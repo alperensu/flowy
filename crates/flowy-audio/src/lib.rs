@@ -1,6 +1,7 @@
 //! Flowy audio engine: HTTP Range streaming, AAC decoding, crossfade mixing, equalizer and
 //! cpal output.
 
+pub mod beat;
 pub mod cache;
 pub mod crossfeed;
 pub mod decoder;
@@ -24,6 +25,7 @@ pub mod stretch;
 pub mod transition;
 pub mod tuned;
 
+pub use beat::{BeatGrid, SongBeats};
 pub use cache::{AudioCache, CacheEntry, CacheKey, CacheListener, format_of};
 pub use crossfeed::CrossfeedLevel;
 pub use effects::{EFFECT_AMOUNT_DEFAULT, Effect, EffectKind};

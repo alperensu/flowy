@@ -24,6 +24,7 @@ pub mod keys {
     pub const AUDIO_CROSSFEED: &str = "audio.crossfeed";
     /// `bool`, default off: no crossfade within an album, crossfade follows a natural fade-out.
     pub const AUDIO_SMART_TRANSITIONS: &str = "audio.smart_transitions";
+    pub const AUDIO_BEAT_MATCH: &str = "audio.beat_match";
     /// `bool`, default off: playback speed and pitch survive a restart ("Hızı hatırla").
     pub const AUDIO_REMEMBER_TUNE: &str = "audio.remember_tune";
     /// `flowy_audio::Tune`: the remembered speed / pitch (only read when remembering).

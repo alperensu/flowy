@@ -1802,6 +1802,18 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
+                    // Crossfade'in bir kipi: yalnız geçiş süresi açıkken sunulur.
+                    if SettingsState.shown("beat-match", 2) && SettingsState.crossfade > 0: Row {
+                        sid: "beat-match";
+                        eyebrow: root.eyebrow(2);
+                        label: @tr("Vuruşa uyumlu geçiş");
+                        hint: @tr("Sıradaki şarkı vuruşa denk başlar; gerekirse geçişte en çok %4 hızlanır ya da yavaşlar, tonu değişmez. Temposu net ölçülebilen önbellekteki ve indirilmiş şarkılarda çalışır; diğerlerinde normal geçiş yapılır.");
+                        Toggle {
+                            label: @tr("Vuruşa uyumlu geçiş");
+                            on: AudioState.beat-match;
+                            toggled(v) => { AudioState.set-beat-match(v); }
+                        }
+                    }
                     if SettingsState.shown("normalize", 2): Row {
                         sid: "normalize";
                         eyebrow: root.eyebrow(2);

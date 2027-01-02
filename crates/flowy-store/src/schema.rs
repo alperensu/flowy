@@ -570,6 +570,18 @@ const ENSURED_TABLES: &[&str] = &[
         at INTEGER NOT NULL,
         PRIMARY KEY (q, kind, provider, id)
     ) WITHOUT ROWID;",
+    // Beat grids per track (see beats.rs), safe to drop.
+    "CREATE TABLE IF NOT EXISTS track_beats (
+        provider TEXT NOT NULL,
+        track_id TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        head_period REAL,
+        head_anchor REAL,
+        tail_period REAL,
+        tail_anchor REAL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, track_id)
+    ) WITHOUT ROWID;",
     // Waveform peaks per track (see peaks.rs): a fixed-size byte vector, safe to drop.
     "CREATE TABLE IF NOT EXISTS track_peaks (
         provider TEXT NOT NULL,
