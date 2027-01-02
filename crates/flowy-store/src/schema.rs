@@ -408,6 +408,7 @@ const ENSURED_INDEXES: &[&str] = &[
         art_url TEXT,
         played_at INTEGER NOT NULL,
         plays INTEGER NOT NULL DEFAULT 0,
+        played_real INTEGER,
         PRIMARY KEY (kind, key)
     ) WITHOUT ROWID;",
     // Ortak hesap: one id per playlist and per entry, one active device per phone identity, one
@@ -1197,6 +1198,22 @@ mod tests {
 
     /// D10a: an up-to-date database is not looked through again when it is opened. (A row whose
     /// id was taken away by hand would get one if it were.)
+    #[test]
+    fn a_new_database_has_every_ensured_column_on_its_first_open() {
+        let store = crate::Store::open_in_memory().unwrap();
+        let conn = store.conn.lock().unwrap();
+        for (table, column, _) in ENSURED_COLUMNS {
+            let found: bool = conn
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                    [table, column],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert!(found, "{table}.{column}");
+        }
+    }
+
     #[test]
     fn opening_an_up_to_date_database_does_not_backfill_again() {
         let mut conn = Connection::open_in_memory().unwrap();
