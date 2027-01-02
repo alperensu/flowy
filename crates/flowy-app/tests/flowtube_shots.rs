@@ -543,7 +543,6 @@ fn telefon(s: &Sahne) {
     let phone = s.ui.global::<Phone>();
     let app = s.ui.global::<AppState>();
     let ayar = s.ui.global::<Settings>();
-    let ev = s.ui.global::<HomeState>();
     let now = s.ui.global::<NowState>();
     let tube = s.ui.global::<Flowtube>();
     let ses = s.ui.global::<AudioState>();
