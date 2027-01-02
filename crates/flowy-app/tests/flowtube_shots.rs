@@ -803,6 +803,7 @@ fn telefon_durum(s: &Sahne) {
     let d = s.ui.global::<DetailState>();
     telefon_kur(s);
     // Durumlar.
+    phone.set_now_open(true);
     s.ui.global::<Pages>().set_offline(true);
     s.cek("tel-calan-cevrimdisi", 390, 820);
     assert!(s.var("Çevrimdışı"), "çalan sayfasında bağlantı uyarısı yok");

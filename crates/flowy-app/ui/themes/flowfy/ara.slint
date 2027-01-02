@@ -422,6 +422,12 @@ export component SonArama inherits Rectangle {
         border-radius: root.o.round ? 22px : 4px;
         clip: true;
         background: Flowfy.el2;
+        if root.o.art.width == 0: Image {
+            width: 20px;
+            height: 20px;
+            source: root.o.kind == "artist" ? @image-url("../../icons/user-round.svg") : root.o.kind == "album" ? @image-url("../../icons/disc-album.svg") : @image-url("../../icons/list-music.svg");
+            colorize: Theme.text-2;
+        }
         Image { width: 100%; height: 100%; source: root.o.art; image-fit: cover; }
     }
     Text {

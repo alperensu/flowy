@@ -285,6 +285,8 @@ component TelCalan inherits Rectangle {
             menu-y: root.top-inset + 60px;
         }
         kapak-yeri := Rectangle {
+            // Birkaç piksele inen kapak leke gibi durur.
+            visible: sayfa.kare >= 32px;
             x: (parent.width - sayfa.kare) / 2;
             y: sayfa.kapak-y;
             width: sayfa.kare;
