@@ -403,6 +403,9 @@ pub struct Controller {
     /// Preloads sent to the engine's next slot (0) for the current track, by id: what the
     /// engine's echoes (`CrossfadeStarted`, `PreloadDropped`, `PreloadFailed`) refer to.
     preloads: Vec<(u64, Track)>,
+    /// The queue row each of them was preloaded for (`Queue::next_entry`), by preload id: a
+    /// hand-over advances to that row, not to another copy of the same track.
+    preload_entries: HashMap<u64, u64>,
     /// Id of the preload in the engine's next slot (the queue's next track). Only a send or
     /// an engine event with this id changes it (besides a new current track).
     preload_slot: Option<u64>,
@@ -914,6 +917,7 @@ impl Controller {
             preload_targets: Default::default(),
             resolved_ahead: Default::default(),
             preloads: Vec::new(),
+            preload_entries: HashMap::new(),
             preload_slot: None,
             incoming: None,
             heard_successor: None,
@@ -4886,6 +4890,7 @@ impl Controller {
         }
         self.preload_slot = Some(id);
         self.preloads.push((id, track.clone()));
+        self.bind_preload_entry(id, track);
         self.send_next_tune(id, track);
         self.send_next_trim(id, track);
         self.send_beat_cue(id, track);
@@ -5435,6 +5440,7 @@ impl Controller {
     /// Forgets every preload (new current track, Load, Stop or expiry reload).
     fn reset_preload(&mut self) {
         self.preloads.clear();
+        self.preload_entries.clear();
         self.preload_slot = None;
         self.incoming = None;
         self.heard_successor = None;
@@ -5463,9 +5469,30 @@ impl Controller {
         hit
     }
 
+    /// Notes the queue row preload `id` stands for, when `track` is what plays next.
+    fn bind_preload_entry(&mut self, id: u64, track: &Track) {
+        let next = self.queue.peek_next();
+        match self.queue.next_entry() {
+            Some(entry)
+                if next
+                    .as_ref()
+                    .is_some_and(|n| track_key(n) == track_key(track)) =>
+            {
+                self.preload_entries.insert(id, entry);
+            }
+            _ => {
+                self.preload_entries.remove(&id);
+            }
+        }
+    }
+
     /// Makes `t` (the track the engine moved on to) the queue's current track, even if the
-    /// queue changed while it was crossfading in: it is taken out of the upcoming list.
-    fn advance_to(&mut self, t: Track) {
+    /// queue changed while it was crossfading in: its row `entry` is taken out of the upcoming
+    /// list, or, when that row is gone, the first one with the same track.
+    fn advance_to(&mut self, t: Track, entry: Option<u64>) {
+        if entry.is_some_and(|e| self.queue.advance_to_entry(e)) {
+            return;
+        }
         let key = track_key(&t);
         if self.queue.peek_next().is_some_and(|n| track_key(&n) == key) {
             self.queue.next();
@@ -5537,6 +5564,14 @@ impl Controller {
             .map(track_key);
         let slot0_stale =
             held.is_some() && held != self.queue.peek_ahead(0).as_ref().map(track_key);
+        // The same track still plays next, maybe as another row (a copy queued by hand): the
+        // preload now stands for that row.
+        if !slot0_stale
+            && let Some(id) = self.preload_slot
+            && let Some(track) = self.preload_track(id).cloned()
+        {
+            self.bind_preload_entry(id, &track);
+        }
         if slot0_stale
             || self.preload_targets.iter().enumerate().any(|(i, target)| {
                 target.is_some() && *target != self.queue.peek_ahead(i).as_ref().map(track_key)
@@ -6211,6 +6246,8 @@ impl Controller {
         // A different preload the engine still holds in its next slot (the old successor's own
         // successor): `enter_current` forgets it, so the engine is told to drop it.
         let stale_slot = self.preload_slot.filter(|id| Some(*id) != successor);
+        // Read before `enter_current` forgets the preloads.
+        let entry = successor.and_then(|id| self.preload_entries.get(&id).copied());
         let moved_on = successor
             .and_then(|id| self.preload_track(id))
             .filter(|t| !self.is_blocked(t))
@@ -6221,7 +6258,7 @@ impl Controller {
             if let Some(t) = moved_on {
                 // The timer was set during the crossfade into this track: the engine kept it
                 // playing and the timer applies to its end instead.
-                self.advance_to(t);
+                self.advance_to(t, entry);
                 self.enter_current(false);
                 self.cur_load = successor.unwrap_or(0);
                 self.reapply_deferred_seek(deferred);
@@ -6253,7 +6290,7 @@ impl Controller {
         }
         if let Some(t) = moved_on {
             // A preloaded track is already playing in the engine (gapless or crossfade).
-            self.advance_to(t);
+            self.advance_to(t, entry);
             self.enter_current(false);
             self.cur_load = successor.unwrap_or(0);
             self.reapply_deferred_seek(deferred);

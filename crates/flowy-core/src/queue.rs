@@ -512,6 +512,53 @@ impl Queue {
         self.order.iter().position(|&i| i == idx)
     }
 
+    /// The entry id of the upcoming row `next()` would move to; `None` when it would repeat
+    /// the current track or there is no next one.
+    pub fn next_entry(&self) -> Option<u64> {
+        if self.repeat == RepeatMode::One && self.cur.is_some() && !self.cur_purged {
+            return None;
+        }
+        if let Some((id, _)) = self.manual.front() {
+            return Some(*id);
+        }
+        let wrap = (self.repeat == RepeatMode::All).then_some(0);
+        let pos = Some(self.next_ctx)
+            .filter(|p| *p < self.order.len())
+            .or(wrap)?;
+        self.order.get(pos).map(|&i| self.ids[i])
+    }
+
+    /// Makes the upcoming row `entry` current, wherever it stands; the other rows keep their
+    /// order. False when that row is no longer upcoming.
+    pub fn advance_to_entry(&mut self, entry: u64) -> bool {
+        if let Some(at) = self.manual.iter().position(|(id, _)| *id == entry) {
+            let Some(row) = self.manual.remove(at) else {
+                return false;
+            };
+            self.manual.push_front(row);
+            self.skip();
+            return true;
+        }
+        let Some(at) = self
+            .order
+            .iter()
+            .skip(self.next_ctx)
+            .position(|&i| self.ids[i] == entry)
+        else {
+            return false;
+        };
+        if at > 0 {
+            self.context_edited = true;
+            let idx = self.order.remove(self.next_ctx + at);
+            self.order.insert(self.next_ctx, idx);
+        }
+        // The queued rows wait: this one was already playing when they were added.
+        let manual = std::mem::take(&mut self.manual);
+        self.skip();
+        self.manual = manual;
+        true
+    }
+
     /// Track that `next()` would return, without advancing.
     pub fn peek_next(&self) -> Option<Track> {
         self.peek_ahead(0)

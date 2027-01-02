@@ -565,18 +565,8 @@ pub(crate) fn erase_listens_in(
         "DELETE FROM listen_artist_first; DELETE FROM gen_lists; DELETE FROM gen_release_seen;",
     )?;
     // The listen counts the lists are ordered by are statistics too; the last play time stays.
-    match upto {
-        None => tx.execute("UPDATE played_sources SET plays = 0", [])?,
-        // Another device cleared: a source played here since then keeps its count.
-        Some(mark) => {
-            let offset = crate::sync::self_in(tx)?.map_or(0, |me| me.offset_ms);
-            let cut = mark.saturating_mul(1000).saturating_sub(offset) / 1000;
-            tx.execute(
-                "UPDATE played_sources SET plays = 0 WHERE played_at < ?1",
-                [cut],
-            )?
-        }
-    };
+    // A count has no time of its own, so another device's clear takes all of it as well.
+    tx.execute("UPDATE played_sources SET plays = 0", [])?;
     if upto.is_some() {
         let mut stmt = tx.prepare(&format!(
             "SELECT provider, artists_json, started_at FROM listen_events WHERE {COUNTED_SQL}"
@@ -1110,7 +1100,7 @@ mod tests {
         assert!(e.counts());
     }
     #[test]
-    fn another_devices_clear_spares_what_was_played_here_after_it() {
+    fn another_devices_clear_drops_every_count_and_the_older_rows_by_the_real_clock() {
         use std::sync::Arc;
         use std::sync::atomic::{AtomicI64, Ordering};
         let now = Arc::new(AtomicI64::new(100));
@@ -1118,7 +1108,8 @@ mod tests {
         let store = Store::open_in_memory()
             .unwrap()
             .with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
-        for (key, at) in [("eski", 100), ("yeni", 300)] {
+        // Aynı saniyede açılanlar sıralama için ileri kaydırılır (100, 101, 102).
+        for (key, at) in [("a", 100), ("b", 100), ("c", 100), ("yeni", 300)] {
             now.store(at, Ordering::SeqCst);
             store
                 .touch_played_source("album", key, "Albüm", "", "")
@@ -1140,15 +1131,15 @@ mod tests {
             erase_listens_in(&tx, Some(200)).unwrap();
             tx.commit().unwrap();
         }
-        assert_eq!(rows(&store), [("yeni".into(), 1), ("eski".into(), 0)]);
+        assert!(rows(&store).iter().all(|r| r.1 == 0));
         // Dondurulmuş sayılar da temizlemeyle birlikte düşer.
         assert_ne!(store.source_stats().unwrap(), stats);
         {
             let mut conn = store.conn();
             let tx = conn.transaction().unwrap();
-            crate::history::erase_plays_in(&tx, Some(200), 200_000).unwrap();
+            crate::history::erase_plays_in(&tx, Some(101), 101_000).unwrap();
             tx.commit().unwrap();
         }
-        assert_eq!(rows(&store), [("yeni".into(), 1)]);
+        assert_eq!(rows(&store), [("yeni".into(), 0)]);
     }
 }

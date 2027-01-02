@@ -981,14 +981,16 @@ impl Store {
             None => now,
         };
         tx.execute(
-            "INSERT INTO played_sources (kind, key, title, subtitle, art_url, played_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO played_sources
+                 (kind, key, title, subtitle, art_url, played_at, played_real)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(kind, key) DO UPDATE SET
                  title = COALESCE(NULLIF(excluded.title, ''), title),
                  subtitle = COALESCE(NULLIF(excluded.subtitle, ''), subtitle),
                  art_url = COALESCE(NULLIF(excluded.art_url, ''), art_url),
-                 played_at = excluded.played_at",
-            params![kind, key, title, subtitle, art_url, at],
+                 played_at = excluded.played_at,
+                 played_real = excluded.played_real",
+            params![kind, key, title, subtitle, art_url, at, now],
         )?;
         tx.execute(
             &format!(

@@ -4412,3 +4412,52 @@ fn an_automatic_pause_keeps_a_pending_choice_and_a_preview_replaces_it() {
     r.handle.send(AppCommand::Preview(common::track("p")));
     assert_ne!(r.handle.play_requests(), ticket);
 }
+
+#[test]
+fn a_copy_queued_during_the_handover_does_not_take_the_sources_place() {
+    let r = rig();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ["a", "b", "c"].into_iter().map(common::track).collect(),
+        start: 0,
+        source: album(),
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for(
+        "preload b",
+        |c| matches!(c, PlayerCommand::Preload { id: 1, stream } if stream.url.contains("/b.")),
+    );
+    // Geçiş başladı; işaret konumu gelince çekirdek bunu işlemiştir.
+    r.player
+        .send(PlayerEvent::CrossfadeStarted { id: 1 })
+        .unwrap();
+    r.player
+        .send(PlayerEvent::Position {
+            ms: 500,
+            duration_ms: Some(100_000),
+            seek_gen: 0,
+        })
+        .unwrap();
+    r.wait_event("işaret", |e| {
+        matches!(e, CoreEvent::Position { ms: 500, .. })
+    });
+    r.handle.send(AppCommand::AddNext(common::track("b")));
+    r.wait_event(
+        "eklendi",
+        |e| matches!(e, CoreEvent::QueueChanged { tracks, .. } if tracks.len() == 3),
+    );
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_event(
+        "now playing b",
+        |e| matches!(e, CoreEvent::NowPlaying(n) if n.track.as_ref().is_some_and(|t| t.id == "b")),
+    );
+    let snap = snapshot(&r).expect("kuyruk");
+    let got: Vec<&str> = snap.tracks.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(got, ["b", "b", "c"]);
+    // Duyulan albümün satırıdır; elle eklenen kopya sırada bekler.
+    assert_eq!(snap.from_source, [true, false, true]);
+}

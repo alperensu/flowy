@@ -836,3 +836,18 @@ fn smart_and_device_lists_are_not_played_sources() {
         Some(("local", "7".into()))
     );
 }
+
+#[test]
+fn advancing_to_an_entry_takes_that_row_and_not_a_queued_copy() {
+    let mut q = Queue::new();
+    let tracks = (0..3).map(|i| track(&format!("t{i}"))).collect();
+    q.set_context(tracks, 0, QueueSource::Album("al".into()));
+    let entry = q.next_entry().expect("sıradaki");
+    q.add_next(track("t1"));
+    assert!(q.advance_to_entry(entry));
+    assert!(q.current_from_source());
+    assert_eq!(ids(&q.upcoming()), ["t1", "t2"]);
+    assert_eq!(q.from_source_flags().1, [false, true]);
+    // Artık sırada olmayan satır alınmaz.
+    assert!(!q.advance_to_entry(entry));
+}
