@@ -475,15 +475,17 @@ component TelCalan inherits Rectangle {
     }
 
     // --- Yatay: kapak solda, denetimler sağda ---
-    if root.landscape: Rectangle {
+    if root.landscape: yan := Rectangle {
         x: root.left-inset + 24px;
         y: root.top-inset + 8px;
         width: root.ic-w - 48px;
         height: root.height - root.top-inset - root.bottom-inset - 20px;
-        property <length> kare: min(self.height, self.width * 0.4);
-        KapakYuzu { x: deck.dx; width: parent.kare; height: parent.kare; art: root.cur-art; }
+        // Denetim sütunu en az 252 px'tir: dar bölünmüş ekranda kapak küçülür, yer kalmazsa gizlenir.
+        property <length> sigan: min(self.height, self.width * 0.4, self.width - 280px);
+        property <length> kare: self.sigan < 72px ? 0px : self.sigan;
+        if yan.kare > 0px: KapakYuzu { x: deck.dx; width: yan.kare; height: yan.kare; art: root.cur-art; }
         VerticalLayout {
-            x: parent.kare + 28px;
+            x: yan.kare > 0px ? yan.kare + 28px : 0px;
             width: parent.width - self.x;
             alignment: space-between;
             CalanUst { menu-x: root.width - 24px; menu-y: root.top-inset + 52px; }

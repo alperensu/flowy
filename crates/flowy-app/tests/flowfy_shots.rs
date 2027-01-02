@@ -11,7 +11,7 @@ use flowy_app::{
     AppState, AudioState, DetailState, Flowfy, HomeState, LayoutSlots, MenuState, NowPlayingView,
     NowState, OptionSheet, Page, Pages, Phone, SearchState, Settings, SettingsState, Theme,
 };
-use i_slint_backend_testing::ElementQuery;
+use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use sahne::*;
 use slint::platform::Key;
 use slint::{Color, ComponentHandle, Image, SharedString};
@@ -488,6 +488,36 @@ fn davranis(s: &Sahne) {
     s.otur();
 }
 
+/// Oynatma satırındaki komşu düğmelerin ortaları en az 43,5 px ayrıdır ve satır pencerede kalır.
+fn dugmeler_ayri(s: &Sahne, bilgi: &str, boy: f32) {
+    let satir = [
+        &["Karıştırma açık", "Karıştırma kapalı", "Akıllı karıştır"][..],
+        &["Önceki"],
+        &["Duraklat"],
+        &["Sonraki"],
+        &["Tekrarla", "Tek şarkıyı tekrarla", "Tekrarı kapat"],
+    ]
+    .map(|adlar| {
+        adlar
+            .iter()
+            .flat_map(|ad| ElementHandle::find_by_accessible_label(&s.ui, ad))
+            .map(|e| {
+                let (p, b) = (e.absolute_position(), e.size());
+                (p.x + b.width / 2.0, p.y + b.height, b.height)
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .unwrap_or_else(|| panic!("{bilgi}: {adlar:?} yok"))
+    });
+    assert!(
+        satir.windows(2).all(|c| c[1].0 - c[0].0 >= 43.5),
+        "{bilgi}: düğmeler sıkışık: {satir:?}"
+    );
+    assert!(
+        satir.iter().all(|k| k.1 <= boy + 0.5),
+        "{bilgi}: pencereden taşıyor: {satir:?}"
+    );
+}
+
 fn telefon(s: &Sahne) {
     let phone = s.ui.global::<Phone>();
     let app = s.ui.global::<AppState>();
@@ -579,6 +609,14 @@ fn telefon(s: &Sahne) {
     ses.set_tune_open(false);
     phone.set_landscape(true);
     s.cek("tel-calan-yatay-120", 800, 360);
+    // Bölünmüş ekran: dar yatay düzende oynatma düğmeleri üst üste binmez.
+    for (w, h) in [(360, 340), (480, 360)] {
+        for olcek in [1.0, 1.2] {
+            ayar.set_text_scale(olcek);
+            s.cek(&format!("tel-calan-dar-{w}x{h}-{olcek}"), w, h);
+            dugmeler_ayri(s, &format!("{w}x{h} {olcek}"), h as f32);
+        }
+    }
     phone.set_landscape(false);
     ayar.set_text_scale(1.0);
 
