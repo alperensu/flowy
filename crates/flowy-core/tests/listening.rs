@@ -180,6 +180,33 @@ fn a_playing_speed_counts_only_for_the_stream_it_names() {
 }
 
 #[test]
+fn a_playing_speed_for_the_song_that_took_over_counts_for_it() {
+    let r = rig();
+    r.play(&["a", "b", "c"]);
+    r.state(PlaybackState::Playing);
+    r.player
+        .send(PlayerEvent::NearEnd { remaining_ms: 1 })
+        .unwrap();
+    r.sink.wait_for("preload", |c| {
+        matches!(c, PlayerCommand::Preload { id: 1, .. })
+    });
+    r.player.send(PlayerEvent::TakeOver { id: 1 }).unwrap();
+    r.player.send(PlayerEvent::TrackEnded).unwrap();
+    r.wait_now_playing("b");
+    r.engine(
+        PlayerEvent::PlayingSpeed {
+            id: 1,
+            milli: 1_500,
+        },
+        1_000,
+    );
+    r.advance(10_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("c");
+    assert_eq!(r.stats().total_listened_ms, 15_000);
+}
+
+#[test]
 fn next_records_a_skip_with_the_listened_time() {
     let r = rig();
     r.play(&["a", "b"]);
