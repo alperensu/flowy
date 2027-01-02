@@ -5,6 +5,7 @@
 mod sahne;
 
 use std::cell::Cell;
+use std::panic::AssertUnwindSafe;
 use std::rc::Rc;
 
 use flowy_app::{
@@ -25,9 +26,19 @@ fn flowtube_shots() {
         .set_album("Belki Alışman Lazım".into());
     s.ui.global::<HomeState>().set_shelves(raflar());
     sira(&s);
-    masaustu(&s);
-    davranis(&s);
-    telefon(&s);
+    // Bir bölüm kırılsa da ötekiler koşar ve kareleri çıkar; sonunda hepsi bildirilir.
+    let mut kirik = Vec::new();
+    for (ad, bolum) in [
+        ("masaüstü", masaustu as fn(&Sahne)),
+        ("davranış", davranis),
+        ("telefon", telefon),
+    ] {
+        println!("bölüm: {ad}");
+        if std::panic::catch_unwind(AssertUnwindSafe(|| bolum(&s))).is_err() {
+            kirik.push(ad);
+        }
+    }
+    assert!(kirik.is_empty(), "kırılan bölümler: {kirik:?}");
 
     // Tema değişince açık kutular geride kalmaz.
     let f = s.ui.global::<Flowtube>();
@@ -407,6 +418,7 @@ fn davranis(s: &Sahne) {
         assert_eq!((ayar.get_category(), ayar.get_phone_target()), (3, -1));
     }
 
+    println!("adım: sıralama");
     // Sıralama: ad ve yön aynı kutudadır.
     let istenen: Rc<Cell<Option<(i32, bool)>>> = Rc::default();
     d.on_change_sort({
@@ -429,6 +441,7 @@ fn davranis(s: &Sahne) {
     assert_eq!(istenen.take(), Some((0, true)));
     secenek.set_open(false);
 
+    println!("adım: sürükleme");
     // Sürükleme hedefleri: kenardaki liste, Beğenilenler, çalar ve çalan sayfasının sırası.
     let g = s.ui.global::<Drag>();
     let surukle = |x: f32, y: f32| {
@@ -478,6 +491,7 @@ fn davranis(s: &Sahne) {
     );
     birak();
 
+    println!("adım: tam ekran ve sıra");
     // Sıradaki sekmesinden tam ekrana geçmek ya da paletin sırayı kapatması geri götürmez; Esc götürür.
     let geri = Rc::new(Cell::new(0));
     app.on_go_back({
@@ -491,7 +505,9 @@ fn davranis(s: &Sahne) {
     now.set_fullscreen(true);
     s.otur();
     assert!(!app.get_queue_open());
+    // Söz sayfası odağı alır; çıkışta kabuk geri verir (bridge.rs: set_lyrics_fullscreen).
     now.set_fullscreen(false);
+    app.invoke_restore_focus();
     s.otur();
     assert!(app.get_queue_open(), "sıra sekmesi boş kaldı");
     app.set_queue_open(false);
@@ -501,6 +517,7 @@ fn davranis(s: &Sahne) {
     s.tus(&esc);
     assert_eq!(geri.get(), 1);
 
+    println!("adım: benzer");
     // Benzer sekmesi verisini ister, sayfadan çıkınca bırakır.
     let sekme = Rc::new(Cell::new(-1));
     s.ui.global::<Plakci>().on_sekme_degisti({
@@ -593,6 +610,7 @@ fn telefon(s: &Sahne) {
     }
     phone.set_landscape(false);
 
+    println!("adım: kısa telefon");
     // Kısa ekranda sıra şeridi oynatma düğmelerinin altında kalır.
     for (h, olcek) in [(820, 1.0), (480, 1.2), (376, 1.0), (376, 1.2), (340, 1.2)] {
         s.sayfa(Page::Home);
@@ -618,6 +636,7 @@ fn telefon(s: &Sahne) {
     }
     ayar.set_text_scale(1.0);
 
+    println!("adım: cihaz seçimi");
     // "Bu cihazda devam et" seçimi mini çalarda, çalan ve söz sayfasında işlenir.
     let gidilen = Rc::new(Cell::new(None));
     app.on_navigate({
@@ -693,6 +712,7 @@ fn telefon(s: &Sahne) {
     phone.set_landscape(false);
     ayar.set_text_scale(1.0);
 
+    println!("adım: telefon durumları");
     // Durumlar.
     s.ui.global::<Pages>().set_offline(true);
     s.cek("tel-calan-cevrimdisi", 390, 820);

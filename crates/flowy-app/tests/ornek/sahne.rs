@@ -6,10 +6,9 @@ use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 
 use flowy_app::{
-    AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, Flowfy, HomeState,
-    LayoutSlots, LibraryState, MenuEntry, MenuState, NowPlayingView, NowState, OptionSheet, Page,
-    Pages, Phone, QueueItem, RelatedItem, SearchState, Settings, SettingsState, Shelf, SidebarItem,
-    Theme, TrackRow, UpdateState,
+    AppState, AppWindow, ArtistLink, AudioState, CardItem, DetailState, HomeState, LibraryState,
+    MenuEntry, MenuState, NowPlayingView, NowState, Page, Pages, QueueItem, RelatedItem,
+    SearchState, Settings, Shelf, SidebarItem, Theme, TrackRow, UpdateState,
 };
 use i_slint_backend_testing::{ElementHandle, ElementQuery};
 use i_slint_renderer_skia::{SkiaRenderer, SkiaSharedContext};
