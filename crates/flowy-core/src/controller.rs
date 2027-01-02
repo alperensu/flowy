@@ -5879,7 +5879,9 @@ impl Controller {
                     self.fill_failed = Some((url, Instant::now() + FILL_AGAIN));
                 }
             }
-            PlayerEvent::PlayingSpeed { milli } => {
+            // A report about another stream is late: the session it was for is over.
+            PlayerEvent::PlayingSpeed { id, .. } if !self.is_current_stream(id) => {}
+            PlayerEvent::PlayingSpeed { milli, .. } => {
                 // Listened time counts media seconds.
                 let now = (self.clock)();
                 if let Some(s) = &mut self.listen {
