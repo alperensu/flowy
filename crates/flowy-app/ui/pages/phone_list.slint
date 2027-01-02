@@ -14,6 +14,8 @@ import { Baslik as HifiBaslik } from "../themes/hifi/liste.slint";
 import { TelBaslik } from "../themes/sinema/telefon.slint";
 import { PlakciTelBaslik } from "../themes/plakci/liste_basligi.slint";
 import { TelListeBasligi, TelListeZemin } from "../themes/flowfy/tel_liste.slint";
+import { TelListeBasligi as TubeListeBasligi } from "../themes/flowtube/tel_liste.slint";
+import { Flowtube } from "../themes/flowtube/parcalar.slint";
 import { SayfaTonu } from "../themes/flowfy/ton.slint";
 
 // Telefon liste sayfası (çalma listesi, Beğenilenler, albüm, bilgisayardaki listeler, akıllı ve
@@ -25,14 +27,14 @@ export global PhoneList {
     // Arama açıkken liste bu kadar aşağı iner: üst çubuk + kutu.
     out property <length> search-h: 116px;
     // Satırların kapağıyla aynı kenar boşluğu.
-    out property <length> edge: Theme.kind == 0 || Theme.kind == 7 ? 16px : 20px;
+    out property <length> edge: Theme.kind == 0 || Theme.akis ? 16px : 20px;
     out property <length> chips-h: 44px;
     // Düzenleme satırı şarkı satırıyla aynı boydadır: kip değişince liste yerinde kalır.
-    out property <length> edit-row-h: Theme.kind == 0 || Theme.kind == 7 ? Theme.row-h : 68px;
+    out property <length> edit-row-h: Theme.kind == 0 || Theme.akis ? Theme.row-h : 68px;
 
     out property <bool> can-sort: DetailState.tracks.length > 0
         && (DetailState.local || DetailState.kind == "album" || DetailState.kind == "liked" || DetailState.kind == "locallib" || DetailState.kind == "lanhost");
-    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || Theme.kind == 7 || DetailState.kind != "locallib")
+    out property <bool> has-menu: DetailState.status == 1 && (Theme.kind == 0 || Theme.akis || DetailState.kind != "locallib")
         && (DetailState.kind != "lanhost" || DetailState.account-edit);
     out property <bool> has-chips: DetailState.tracks.length > 0 || DetailState.local || DetailState.account-edit || DetailState.songs-edit;
     // Şarkı eklenip çıkarılabilen ve sırası değiştirilebilen listeler.
@@ -804,10 +806,10 @@ export component PhoneTrackList inherits Rectangle {
     }
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
-        if Theme.kind == 7 && OptionSheet.pick-owner == "flowfy-list" {
+        if Theme.akis && OptionSheet.pick-owner == "flowfy-list" {
             if OptionSheet.pick-index == 0 { root.open-search(); } else { PhoneList.pick-flowfy(root.width - 48px, 56px); }
         }
-        else if Theme.kind == 0 || Theme.kind == 7 { PhoneList.pick(root.width - 48px, 56px); }
+        else if Theme.kind == 0 || Theme.akis { PhoneList.pick(root.width - 48px, 56px); }
         else if OptionSheet.pick-owner == "detail-sort" {
             PhoneList.sort-pick(OptionSheet.pick-index);
         }
@@ -823,16 +825,20 @@ export component PhoneTrackList inherits Rectangle {
     property <float> tint-a: !Theme.cover-tint ? (Theme.kind == 0 || Theme.kind == 3 ? 0.0 : 0.03) : DetailState.status == 2 ? 0 : !root.has-tint ? 0.10 : Theme.light ? 0.55 : 0.92;
     animate tint, tint-a { duration: Motion.slow; easing: Motion.ease; }
     property <length> tint-h: root.reveal + (root.play-end < 100000px ? root.play-end : root.height * 0.75);
-    property <color> bar-color: Theme.kind == 7 ? SayfaTonu.koyu : !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
+    property <color> bar-color: Theme.kind == 7 ? SayfaTonu.koyu : Theme.kind == 9 ? Theme.bg : !Theme.cover-tint ? Theme.bg : Theme.bg.mix(root.tint, !root.has-tint ? 0.94 : Theme.light ? 0.8 : 0.62);
     // Durum çubuğunun arkası (app.slint) sayfanın üst kenarıyla aynı renktedir.
     property <color> edge: root.bar-solid ? root.bar-color
+        : Theme.kind == 9 ? transparent
         : Theme.kind == 7 ? (root.scrolled < 275px ? SayfaTonu.acik.mix(SayfaTonu.koyu, 1 - root.scrolled / 275px) : SayfaTonu.koyu)
         : root.tint.with-alpha(root.tint-a * max(0, 1 - root.scrolled / root.tint-h));
     changed edge => { DetailState.edge-color = root.edge; }
-    init => { DetailState.edge-color = root.edge; }
+    init => { DetailState.edge-color = root.edge; Flowtube.liste-kayma = root.isik-kayma; }
 
     if Theme.kind == 7 && !root.searching: TelListeZemin { kayma: root.scrolled; }
-    if Theme.kind != 7: Rectangle {
+    // Flowtube: kapağın ışığını kabuk çizer, listeyle birlikte yukarı kayar.
+    property <length> isik-kayma: Theme.kind == 9 ? (root.searching ? 100000px : root.scrolled) : 0px;
+    changed isik-kayma => { Flowtube.liste-kayma = root.isik-kayma; }
+    if !Theme.akis: Rectangle {
         visible: !root.searching;
         x: 0px;
         y: -min(root.scrolled, root.tint-h);
@@ -875,6 +881,22 @@ export component PhoneTrackList inherits Rectangle {
                 changed play-end => { self.report(); }
             }
             if empty.visible && LayoutSlots.tel-liste-basligi == 7: TelListeBasligi {
+                page-w: root.width;
+                page-h: root.height;
+                has-actions: PhoneList.has-actions;
+                has-menu: PhoneList.flowfy-menu;
+                playing: PhoneList.playing;
+                can-play: PhoneList.can-play;
+                more(x, y) => { PhoneList.more-flowfy(x, y); }
+                function report() {
+                    root.title-end = self.title-end;
+                    root.play-end = self.play-end;
+                }
+                init => { self.report(); }
+                changed title-end => { self.report(); }
+                changed play-end => { self.report(); }
+            }
+            if empty.visible && LayoutSlots.tel-liste-basligi == 9: TubeListeBasligi {
                 page-w: root.width;
                 page-h: root.height;
                 has-actions: PhoneList.has-actions;
@@ -1049,6 +1071,32 @@ export component PhoneTrackList inherits Rectangle {
                     changed chips-overflow => { self.report(); }
                 }
                 if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 7: TelListeBasligi {
+                    page-w: root.width;
+                    page-h: root.height;
+                    has-actions: PhoneList.has-actions;
+                    has-menu: PhoneList.flowfy-menu;
+                    playing: PhoneList.playing;
+                    can-play: PhoneList.can-play;
+                    more(x, y) => { PhoneList.more-flowfy(x, y); }
+                    editing: root.editing;
+                    function report() {
+                        root.title-end = self.title-end;
+                        root.play-end = self.play-end;
+                        root.head-h = self.height;
+                        root.chips-y = self.chips-y;
+                        root.chips-overflow = 0px;
+                    }
+                    init => { self.report(); }
+                    changed title-end => { self.report(); }
+                    changed play-end => { self.report(); }
+                    changed height => { self.report(); }
+                    changed chips-y => { self.report(); }
+                    EditNote {
+                        x: PhoneList.edge;
+                        width: root.width - 2 * PhoneList.edge;
+                    }
+                }
+                if i == 0 && !root.searching && LayoutSlots.tel-liste-basligi == 9: TubeListeBasligi {
                     page-w: root.width;
                     page-h: root.height;
                     has-actions: PhoneList.has-actions;
@@ -1327,7 +1375,7 @@ export component PhoneTrackList inherits Rectangle {
             changed has-focus => { root.field-focus = self.has-focus; }
         }
         sirala := RoundButton {
-            visible: Theme.kind == 7 && !root.searching && PhoneList.can-sort;
+            visible: Theme.akis && !root.searching && PhoneList.can-sort;
             enabled: self.visible;
             x: parent.width - self.width + 4px;
             y: -2px;
@@ -1347,12 +1395,12 @@ export component PhoneTrackList inherits Rectangle {
     }
 
     // Klasik: düz zeminde düğmeler kutusuzdur; kapak rengi açıksa okunurluk için zemin kalır.
-    property <color> plate: Theme.kind == 7 || root.bar-solid || (Theme.kind == 0 && !Theme.cover-tint) ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
+    property <color> plate: Theme.akis || root.bar-solid || (Theme.kind == 0 && !Theme.cover-tint) ? transparent : Theme.light ? Theme.popup.with-alpha(0.72) : Theme.plate;
     RoundButton {
-        x: Theme.kind == 7 ? 7px : 8px;
-        y: Theme.kind == 7 && !root.bar-solid ? 11px : 6px;
+        x: Theme.akis ? 7px : 8px;
+        y: Theme.akis && !root.bar-solid ? (Theme.kind == 9 ? 14px : 11px) : 6px;
         size: 44px;
-        icon-size: Theme.kind == 7 ? 26px : 24px;
+        icon-size: Theme.akis ? 26px : 24px;
         icon: @image-url("../icons/chevron-left.svg");
         label: @tr("Geri");
         plate: root.plate;
@@ -1370,7 +1418,7 @@ export component PhoneTrackList inherits Rectangle {
         property <bool> shown: root.bar-solid;
         x: 60px;
         y: 0px;
-        width: root.width - self.x - (root.editing ? done.width + 12px : (Theme.kind != 7 || root.ust-menu ? 60px : 16px) + (bar-play.shown ? 48px : 0px));
+        width: root.width - self.x - (root.editing ? done.width + 12px : (!Theme.akis || root.ust-menu ? 60px : 16px) + (bar-play.shown ? 48px : 0px));
         height: PhoneList.bar-h;
         visible: self.opacity > 0.01;
         text: DetailState.title;
@@ -1422,8 +1470,29 @@ export component PhoneTrackList inherits Rectangle {
         label: @tr("Paylaş");
         clicked => { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
     }
+    // Flowtube'da arama ve karıştır sağ üsttedir; yukarı kayınca yerlerini dar çubuk alır.
+    if Theme.kind == 9 && root.filled && !root.editing && !root.bar-solid: HorizontalLayout {
+        x: root.width - self.width - 6px;
+        y: 14px;
+        width: self.preferred-width;
+        height: 44px;
+        if DetailState.tracks.length > 1: RoundButton {
+            size: 44px;
+            icon-size: 24px;
+            icon: @image-url("../icons/shuffle.svg");
+            label: @tr("Karıştırarak çal");
+            clicked => { DetailState.shuffle-all(); }
+        }
+        RoundButton {
+            size: 44px;
+            icon-size: 24px;
+            icon: @image-url("../icons/search.svg");
+            label: @tr("Listede ara");
+            clicked => { root.open-search(); }
+        }
+    }
     // Flowfy'de ⋯ eylem sırasındadır; yukarı kayınca dar çubuğa geçer.
-    property <bool> ust-menu: Theme.kind == 7 ? PhoneList.flowfy-menu && root.bar-solid : PhoneList.has-menu;
+    property <bool> ust-menu: Theme.akis ? PhoneList.flowfy-menu && root.bar-solid : PhoneList.has-menu;
     if root.ust-menu && !root.editing: RoundButton {
         x: root.width - self.width - 8px;
         y: 6px;
@@ -1433,7 +1502,7 @@ export component PhoneTrackList inherits Rectangle {
         plate: root.plate;
         clicked => {
             MenuState.keyboard = false;
-            if Theme.kind == 7 { PhoneList.more-flowfy(self.absolute-position.x, self.absolute-position.y + self.height); }
+            if Theme.akis { PhoneList.more-flowfy(self.absolute-position.x, self.absolute-position.y + self.height); }
             else if Theme.kind == 0 { PhoneList.more(self.absolute-position.x, self.absolute-position.y + self.height); }
             else { DetailState.more-menu(self.absolute-position.x, self.absolute-position.y + self.height); }
         }

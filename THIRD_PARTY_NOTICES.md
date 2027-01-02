@@ -34,8 +34,8 @@ SOFTWARE.
 
 ## Theme fonts
 
-Commissioner (instanced as "Commissioner Flair"), Onest, Exo 2, Handjet, Alumni Sans, Nunito, Wix Madefor Display and Wix Madefor Text in
-`crates/flowy-app/fonts`, under the SIL Open Font License 1.1. Release builds embed Commissioner Flair, Onest, Exo 2, Handjet and Wix Madefor; the others are
+Commissioner (also instanced as "Commissioner Flair"), Onest, Exo 2, Handjet, Alumni Sans, Nunito, Wix Madefor Display, Wix Madefor Text and Roboto in
+`crates/flowy-app/fonts`, under the SIL Open Font License 1.1. Release builds embed Commissioner, Commissioner Flair, Onest, Exo 2, Handjet, Wix Madefor and Roboto; the others are
 embedded only in builds with the `theme-preview` feature.
 
 ```text
@@ -46,6 +46,7 @@ Copyright 2018 The Handjet Project Authors (https://github.com/rosettatype/Handj
 Copyright 2015 The Alumni Sans Project Authors (https://github.com/googlefonts/alumni)
 Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
 Copyright 2023 The Wix Madefor Project Authors (https://github.com/wix/wixmadefor)
+Copyright 2011 The Roboto Project Authors (https://github.com/googlefonts/roboto-classic)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

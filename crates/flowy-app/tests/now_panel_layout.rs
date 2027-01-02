@@ -136,6 +136,7 @@ fn setup(ui: &VisualHarness, lyrics: bool, follow: bool, long: bool) {
         art_url: "".into(),
         recommended: false,
         guest: false,
+        duration: "".into(),
     };
     a.set_queue(ModelRc::new(VecModel::from(vec![
         q("CRUSH İPTAL"),

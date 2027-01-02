@@ -5441,6 +5441,13 @@ impl PagesCtl {
     ) {
         let Some(ui) = self.ui() else { return };
         self.menu_gen += 1;
+        let (entries, subs) = if matches!(ctx, MenuCtx::Track { .. })
+            && ui.global::<crate::Theme>().get_kind() == 9
+        {
+            crate::flowtube::menu_duzeni(entries, subs)
+        } else {
+            (entries, subs)
+        };
         let m = ui.global::<MenuState>();
         m.set_title(super::ui_text(&title));
         m.set_subtitle(super::ui_text(&menu_subtitle(&ctx)));
@@ -6104,6 +6111,17 @@ impl PagesCtl {
     // --- Şarkı ayrıntıları ve başka kayıt seçimi ---
 
     /// Çalan şarkının "..." menüsü (oynatıcı çubuğu): şarkı satırı menüsüyle aynı girişler.
+    /// Çalan şarkı menüsündeki "Bunu önerme" ile aynı iş, düğmeden.
+    fn now_reject(&mut self) {
+        let Some(track) = self.now_track.clone() else {
+            return;
+        };
+        if self.automatic.private {
+            self.snooze_automatic(track.clone(), false);
+        }
+        self.try_send(AppCommand::RejectRecommendation(track));
+    }
+
     pub(crate) fn now_menu(&mut self, x: f32, y: f32) {
         let Some(track) = self.now_track.clone() else {
             return;
@@ -8246,6 +8264,7 @@ fn wire(ui: &AppWindow) {
         });
     crate::plakci::wire(ui);
     crate::sinema::wire(ui);
+    crate::flowtube::wire(ui);
     ui.global::<crate::Sinema>()
         .on_pick_background(|| with_pages(|p| p.pick_sinema_background()));
     ui.global::<crate::Sinema>()
@@ -8326,6 +8345,7 @@ fn wire(ui: &AppWindow) {
     picker.on_decide(|i| with_pages(|p| p.picker_decide(i)));
     picker.on_new_list(|| with_pages(|p| p.picker_new()));
     pg.on_now_menu(|x, y| with_pages(|p| p.now_menu(x, y)));
+    pg.on_now_reject(|| with_pages(|p| p.now_reject()));
     pg.on_multi_select(|list, i, key, control, shift| {
         with_pages(|p| {
             if let Ok(i) = usize::try_from(p.keyed_row(&list, i, &key)) {
@@ -9498,7 +9518,7 @@ mod theme_search_tests {
         ] {
             let marker = format!("|{id}|");
             let mut seen = [false; 2];
-            for kind in [0, 1, 2, 3, 4, 5, 7] {
+            for kind in [0, 1, 2, 3, 4, 5, 7, 9] {
                 theme.set_kind(kind);
                 p.search_settings(query);
                 let visible = theme.invoke_setting_visible(id.into());

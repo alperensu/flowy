@@ -9,10 +9,8 @@ import { Kapak } from "kitaplik.slint";
 
 struct Tur { ad: string, sorgu: string, renk: color }
 
-// Göz atma karoları: tür ve ruh hâli. Kapak yerine eğik duran nota karesi çizilir.
-export component GozAt inherits Rectangle {
-    in property <length> kenar: 24px;
-    property <[Tur]> turler: [
+export global Turler {
+    out property <[Tur]> liste: [
         { ad: @tr("Türkçe rap"), sorgu: @tr("Türkçe rap"), renk: #0d7a5f },
         { ad: @tr("Türkçe pop"), sorgu: @tr("Türkçe pop"), renk: #b83876 },
         { ad: @tr("Türk rock"), sorgu: @tr("Türk rock"), renk: #8a4b12 },
@@ -34,6 +32,12 @@ export component GozAt inherits Rectangle {
         { ad: @tr("Romantik"), sorgu: @tr("romantik şarkılar"), renk: #8a4b12 },
         { ad: @tr("Uyku"), sorgu: @tr("uyku müziği"), renk: #0f6b7d },
     ];
+}
+
+// Göz atma karoları: tür ve ruh hâli. Kapak yerine eğik duran nota karesi çizilir.
+export component GozAt inherits Rectangle {
+    in property <length> kenar: 24px;
+    property <[Tur]> turler: Turler.liste;
     property <length> ara: 14px;
     property <int> sutun: Phone.active ? max(2, floor((root.width - 2 * root.kenar + root.ara) / 180px)) : clamp(floor((root.width - 2 * root.kenar + root.ara) / 200px), 2, 6);
     property <length> kw: (root.width - 2 * root.kenar + root.ara) / root.sutun - root.ara;
@@ -361,7 +365,7 @@ export component AraOzet inherits AutoFlickable {
     }
 }
 
-component SonArama inherits Rectangle {
+export component SonArama inherits Rectangle {
     in property <string> text;
     in property <int> index;
     in property <int> count;

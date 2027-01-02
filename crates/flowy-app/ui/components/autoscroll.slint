@@ -134,7 +134,7 @@ component BlackScrollBar inherits Rectangle {
 component ListBase inherits ScrollView {
     // Çubuk hiç görünmesin.
     in property <bool> bar-off: false;
-    vertical-scrollbar-policy: root.bar-off || Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    vertical-scrollbar-policy: root.bar-off || Theme.siyah || (Theme.akis && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
     accessible-role: list;
     accessible-orientation: Orientation.vertical;
     if Theme.siyah && !root.bar-off: BlackScrollBar {
@@ -292,7 +292,7 @@ export component AutoScrollView inherits ScrollView {
             Places.save(root.place, { y: root.place-at, h: root.content-height, w: root.visible-width });
         }
     }
-    vertical-scrollbar-policy: Theme.siyah || (Theme.kind == 7 && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
+    vertical-scrollbar-policy: Theme.siyah || (Theme.akis && Phone.active) ? ScrollBarPolicy.always-off : ScrollBarPolicy.as-needed;
     if Theme.siyah: BlackScrollBar {
         z: 1;
         x: root.visible-width - self.width;

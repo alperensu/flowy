@@ -1,6 +1,6 @@
 import { CoverLine } from "../components/cover_line.slint";
 import { LiquidPill } from "../components/liquid.slint";
-import { LayoutSlots, Theme, Motion, Phone } from "../theme.slint";
+import { LayoutSlots, Theme, Motion, Phone, Settings } from "../theme.slint";
 import { AutoFlickable } from "../components/autoscroll.slint";
 import { AppState, DetailState, MenuState, Page, Pages } from "../state.slint";
 import { EmptyState, TrackTableRow, TableHeader, ShelfView, SectionTitle, SkeletonBar, SkeletonCard, StatFlow, ActionButton, ArtCard, Flow, FlowPos } from "../components/page_parts.slint";
@@ -9,6 +9,8 @@ import { PlayButton } from "../components/buttons.slint";
 import { KeyFocus } from "../components/focus.slint";
 import { RoundButton } from "phone_list.slint";
 import { SanatciEylem } from "../themes/flowfy/liste.slint";
+import { SanatciEylem as FlowtubeEylem } from "../themes/flowtube/liste.slint";
+import { Flowtube } from "../themes/flowtube/parcalar.slint";
 import { DiscoState, DiscographyPage, ArtistLikedPage, ReleaseChips, ReleaseCover } from "discography.slint";
 
 global ArtistHead {
@@ -387,8 +389,9 @@ export component ArtistPage inherits Rectangle {
     property <bool> wide: root.width > root.height;
     property <bool> narrow: root.width < 760px;
     property <bool> flowfy: Theme.kind == 7;
+    property <bool> tube: Theme.kind == 9;
     property <color> zemin: root.flowfy ? Theme.surface : Theme.bg;
-    property <length> edge: root.phone ? (root.flowfy ? 16px : 20px) : root.flowfy ? 24px : Theme.sp-32;
+    property <length> edge: root.phone ? (Theme.akis ? 16px : 20px) : root.flowfy ? 24px : root.tube ? Flowtube.kenar(root.width) : Theme.sp-32;
     property <length> inner: root.width - 2 * root.edge;
     property <length> hero-h: root.phone
         ? (root.wide ? root.height * 0.72 : min(root.width * 1.02, root.height * 0.52))
@@ -464,7 +467,8 @@ export component ArtistPage inherits Rectangle {
             border-top-right-radius: root.phone ? 0px : Theme.r-panel;
             clip: true;
             // Hafif modda geçiş yerine düz, soluk zemin.
-            background: Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
+            // Flowtube: kapak ışığı pencerenin zeminindedir, üst çubukla kesintisiz sürer.
+            background: Theme.kind == 9 && !DiscoState.hero ? transparent : Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(180deg, root.hue 0%, root.hue.with-alpha(0) 100%);
             // Kesirli yükseklikte kenar satırı yarı saydam çizilir. Görsel, karartmanın tam
             // opak bittiği yerden önce biter ki altta ince çizgi kalmasın.
             if DiscoState.hero: Image {
@@ -560,7 +564,8 @@ export component ArtistPage inherits Rectangle {
             VerticalLayout {
                 spacing: 16px;
                 if root.phone: PhoneActions { }
-                if !root.phone && !root.flowfy: ArtistActions { }
+                if !root.phone && !root.flowfy && !root.tube: ArtistActions { }
+                if !root.phone && root.tube: FlowtubeEylem { menu(x, y, k) => { ArtistHead.menu(x, y, k); } }
                 if !root.phone && root.flowfy: SanatciEylem { menu(x, y, k) => { ArtistHead.menu(x, y, k); } }
                 // Güncellenemeyen sayfa: bilginin ne zamandan kaldığı.
                 if DiscoState.note != "": Rectangle {
@@ -643,9 +648,12 @@ export component ArtistPage inherits Rectangle {
             if DiscoState.liked-count > 0: LikedEntry { }
 
             if DiscoState.status != 3 && (DiscoState.total > 0 || DiscoState.status == 0): disco := VerticalLayout {
-                property <int> cols: clamp(floor((root.inner + 8px) / 188px), 2, 9);
-                property <length> tasma: root.flowfy ? 12px : 8px;
-                property <length> cell-w: (root.inner + 2 * self.tasma) / self.cols;
+                property <int> cols: root.tube ? max(2, ceil((root.inner + 24.5px) / 204.5px)) : clamp(floor((root.inner + 8px) / 188px), 2, 9);
+                property <length> tasma: root.tube ? 0px : root.flowfy ? 12px : 8px;
+                // Flowtube kartının payı yoktur: aralık hücreye eklenir.
+                property <length> bosluk: root.tube ? 24.5px : 0px;
+                property <length> cell-h: self.cell-w + (root.tube ? 68px * max(1, Settings.text-scale) : 60px);
+                property <length> cell-w: (root.inner + 2 * self.tasma + self.bosluk) / self.cols;
                 // Masaüstünde iki sıra, telefonda beş satır.
                 property <int> cells: min(DiscoState.preview-reserve, root.phone ? 5 : 2 * self.cols);
                 spacing: 12px;
@@ -692,12 +700,12 @@ export component ArtistPage inherits Rectangle {
                     for i in disco.cells: ReleaseRow { index: i; }
                 }
                 if !root.phone: Rectangle {
-                    height: ceil(disco.cells / disco.cols) * (disco.cell-w + 60px);
+                    height: ceil(disco.cells / disco.cols) * disco.cell-h;
                     for i in disco.cells: Rectangle {
                         x: mod(i, disco.cols) * disco.cell-w - disco.tasma;
-                        y: floor(i / disco.cols) * (disco.cell-w + 60px);
-                        width: disco.cell-w;
-                        height: disco.cell-w + 52px;
+                        y: floor(i / disco.cols) * disco.cell-h;
+                        width: disco.cell-w - disco.bosluk;
+                        height: disco.cell-h - 8px;
                         if i < DiscoState.preview.length: ArtCard {
                             x: 0px;
                             y: 0px;

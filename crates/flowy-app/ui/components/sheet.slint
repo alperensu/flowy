@@ -23,7 +23,8 @@ export component BottomSheet inherits Rectangle {
 
     // 28 dp köşe yarıçapı, 32x4 dp tutamaç, 48 dp tutamaç bölgesi (Material 3).
     // Flowfy: 36x4 tutamaç, 24 px bölge, 16 px köşe.
-    property <bool> duz: Theme.kind == 7;
+    property <bool> duz: Theme.akis;
+    property <bool> tube: Theme.kind == 9;
     property <length> head-h: root.duz ? 24px : 40px;
     // Alt boşluk: klavye kapalıyken gezinme boşluğu, açıkken klavyenin yüksekliği.
     out property <length> eff-bottom: Keyboard.bottom(root.bottom-inset, Keyboard.height);
@@ -84,11 +85,11 @@ export component BottomSheet inherits Rectangle {
         width: root.width;
         height: root.shown-h;
         y: root.height - self.height + root.off;
-        background: root.duz ? #1f1f1f : Theme.popup;
+        background: root.tube ? #212121 : root.duz ? #1f1f1f : Theme.popup;
         border-width: Theme.siyah ? 1px : 0px;
         border-color: Theme.line-strong;
         // Üst köşeler yuvarlak, alt kenar ekranın dışında kalır.
-        border-radius: root.duz ? 16px : Theme.corner(28px);
+        border-radius: root.tube ? 12px : root.duz ? 16px : Theme.corner(28px);
         accessible-role: groupbox;
         accessible-label: root.label;
         clip: true;
@@ -106,7 +107,7 @@ export component BottomSheet inherits Rectangle {
                     width: root.duz ? 36px : 32px;
                     height: 4px;
                     border-radius: Theme.corner(2px);
-                    background: root.duz ? #7c7c7c : Theme.text.with-alpha(0.32);
+                    background: root.tube ? #ffffff4d : root.duz ? #7c7c7c : Theme.text.with-alpha(0.32);
                 }
                 handle := TouchArea {
                     pointer-event(e) => {

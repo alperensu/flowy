@@ -1,0 +1,333 @@
+import { Theme, Settings, Motion, Animations } from "../../theme.slint";
+import { AppState, Page, Pages, AudioState, NowState, SettingsState, OptionSheet } from "../../state.slint";
+import { ShuffleButton, ModeButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { SongCover, SongIdentity } from "../../components/song_motion.slint";
+import { Slider } from "../../components/slider.slint";
+import { Drag } from "../../components/drag.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { Flowtube, Daire, Simge, BegeniCifti, Kutu, KutuSatir } from "parcalar.slint";
+
+// Karıştır, önceki, çal, sonraki, tekrar: 288 px'lik sırada eşit aralıklı.
+export component Denetim inherits Rectangle {
+    property <bool> var: AppState.now.has-track;
+    // Dış iki düğmenin merkezleri arasındaki uzaklık; ortadaki düğme hep ortada.
+    property <length> yari: root.width / 2 - 15px;
+    property <length> yakin: root.yari * 71 / 129;
+    height: 48px;
+    ShuffleButton {
+        x: root.width / 2 - root.yari - 18px;
+        width: 36px;
+        height: 36px;
+        glyph-size: 22px;
+        colors: Flowtube.simge;
+        mode: AppState.now.shuffle-mode;
+        enabled: root.var;
+        tip: AppState.now.shuffle-mode == 0 ? @tr("Karıştırma kapalı. Tıkla: Karıştır (Ctrl+S)")
+            : AppState.now.shuffle-mode == 1 ? (SettingsState.smart-shuffle ? @tr("Karıştır. Tıkla: Akıllı karıştır (Ctrl+S)") : @tr("Karıştır. Tıkla: Kapat (Ctrl+S)"))
+            : @tr("Akıllı karıştır: araya öneriler girer. Tıkla: Kapat (Ctrl+S)");
+        clicked => { AppState.toggle-shuffle(); }
+    }
+    Simge {
+        x: root.width / 2 - root.yakin - 18px;
+        icon: @image-url("../../icons/skip-back-fill.svg");
+        icon-size: 22px;
+        enabled: root.var;
+        label: @tr("Önceki");
+        clicked => { AppState.prev(); }
+    }
+    Daire {
+        cap: 48px;
+        simge-boyu: 24px;
+        icon: AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg");
+        enabled: root.var;
+        label: AppState.now.playing ? @tr("Duraklat") : @tr("Oynat");
+        clicked => { AppState.toggle-play(); }
+    }
+    Simge {
+        x: root.width / 2 + root.yakin - 18px;
+        icon: @image-url("../../icons/skip-forward-fill.svg");
+        icon-size: 22px;
+        enabled: root.var;
+        label: @tr("Sonraki");
+        clicked => { AppState.next(); }
+    }
+    ModeButton {
+        x: root.width / 2 + root.yari - 18px;
+        width: 36px;
+        height: 36px;
+        glyph-size: 22px;
+        colors: Flowtube.simge;
+        kind: "repeat";
+        state: AppState.now.repeat;
+        badge: AppState.now.repeat == 2 ? "1" : "";
+        enabled: root.var;
+        label: AppState.now.repeat == 0 ? @tr("Tekrarla") : AppState.now.repeat == 1 ? @tr("Tek şarkıyı tekrarla") : @tr("Tekrarı kapat");
+        tip: self.label;
+        clicked => { AppState.cycle-repeat(); }
+    }
+}
+
+// İlerleme çizgisi: kırmızı, son beşte biri pembeye döner. Üstüne gelince kalınlaşır, tutamak çıkar.
+export component Ilerleme inherits Slider {
+    in property <length> ince: 2px;
+    property <int> sure: AppState.now.duration-ms;
+    out property <int> simdi: root.dragging ? root.shown * root.sure : AppState.position-ms;
+    height: 16px;
+    thickness: root.hovered ? max(4px, root.ince) : root.ince;
+    fill: @linear-gradient(90deg, #ff0033 0%, #ff0033 80%, #ff2791 100%);
+    rail-color: Theme.hover;
+    knob-color: #ff0033;
+    immediate: true;
+    value: root.sure > 0 ? AppState.position-ms / root.sure : 0;
+    wave: SettingsState.waveform ? NowState.wave-peaks : [];
+    enabled: AppState.now.has-track && root.sure > 0;
+    label: @tr("Şarkı konumu");
+    bubble-text: Plakci.sure(root.shown * root.sure);
+    released(v) => { AppState.external-seek-tick += 1; AppState.seek(v * root.sure); }
+    secondary-pressed => { AudioState.tune-open = AppState.now.has-track; }
+}
+
+component Ses inherits Slider {
+    height: 16px;
+    fill: #ffffff;
+    rail-color: Theme.track;
+    label: @tr("Ses");
+    value: AppState.volume;
+    key-step: Settings.volume-step;
+    wheel: true;
+    immediate: true;
+    moved(v) => { AppState.set-volume(v); }
+    released(v) => { AppState.commit-volume(v); }
+}
+
+export component Cubuk inherits Rectangle {
+    background: Theme.bar-bg;
+    accessible-role: groupbox;
+    accessible-label: @tr("Çalar");
+    in property <length> pencere-h;
+    property <bool> var: AppState.now.has-track;
+    // <1000: süre yazısı; <800: beğeni çifti ⋮ kutusuna iner.
+    property <bool> dar: root.width < 1000px;
+    property <bool> ufak: root.width < 800px;
+    property <length> orta-w: root.ufak ? 232px : 288px;
+    property <length> sol-w: (root.width - root.orta-w) / 2 - 16px - 24px;
+    property <bool> calan: AppState.page == Page.now-playing;
+    changed ufak => { Flowtube.araclar = false; Flowtube.ses = false; }
+    function ac() {
+        if !root.var { return; }
+        if root.calan { AppState.go-back(); } else { Flowtube.calan-ac(Flowtube.sekme); }
+    }
+
+    // Açık kutu varken çubuğun dışına tıklamak onu kapatır.
+    if Flowtube.araclar || Flowtube.ses: TouchArea {
+        y: root.height - root.pencere-h;
+        width: root.width;
+        height: root.pencere-h;
+        clicked => { Flowtube.kapat(); AppState.restore-focus(); }
+    }
+
+    // Çubuğun boş yeri çalan sayfasını açıp kapatır; sağ tık çalan şarkının menüsüdür.
+    zemin := TouchArea {
+        mouse-cursor: root.var ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if Flowtube.kapat() { AppState.restore-focus(); } else { root.ac(); }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down && root.var {
+                Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    kapak := SongCover {
+        x: 16px;
+        y: (root.height - 48px) / 2 + 1px;
+        width: 48px;
+        height: 48px;
+        border-radius: 4px;
+        clip: !Theme.lite;
+        background: #ffffff1a;
+        art: AppState.has-cover ? AppState.cover : @image-url("");
+        placeholder: true;
+        accessible-role: button;
+        accessible-enabled: root.var;
+        accessible-label: root.calan ? @tr("Şimdi çalan ekranını kapat") : @tr("Şimdi çalan ekranını aç");
+        accessible-action-default => { root.ac(); }
+        TouchArea {
+            enabled: root.var;
+            mouse-cursor: MouseCursor.pointer;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down { Drag.arm-now(); }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                    Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            clicked => { if !Drag.blocks-click { root.ac(); } }
+        }
+        KeyFocus {
+            enabled: root.var;
+            radius: 4px;
+            has-menu: true;
+            activate => { root.ac(); }
+            menu => { Pages.now-menu(kapak.absolute-position.x, kapak.absolute-position.y); }
+        }
+    }
+    SongIdentity {
+        x: 80px;
+        y: (root.height - self.height) / 2 + 1px;
+        width: max(24px, min(self.text-width, root.sol-w - 64px));
+        height: Settings.text-scale >= 1.2 ? 52px : 42px;
+        draggable: true;
+        title-size: Flowfy.yazi(14px);
+        title-weight: 500;
+        artist-size: Flowfy.yazi(14px);
+        album: root.var ? NowState.album : "";
+        album-id: NowState.album-id;
+        colors: Flowtube.ak;
+        secondary-color: Theme.text-2;
+        empty-hint: @tr("Bir şarkı seçtiğinde burada görünür");
+        menu(x, y) => { Pages.now-menu(x, y); }
+    }
+
+    Denetim {
+        x: (root.width - self.width) / 2;
+        y: (root.height - 48px) / 2 + 1px;
+        width: root.orta-w;
+    }
+
+    HorizontalLayout {
+        x: root.width - self.width - 16px;
+        y: (root.height - 32px) / 2 + 1px;
+        width: self.preferred-width;
+        height: 32px;
+        spacing: 8px;
+        alignment: end;
+        // Tıklama kalan süre ile toplam süre arasında geçer, tercih saklanır.
+        if !root.dar && root.var: sure := Rectangle {
+            property <bool> kalan: SettingsState.time-remaining(false);
+            width: sure-t.preferred-width + 8px;
+            accessible-role: button;
+            accessible-label: self.kalan ? @tr("Toplam süreyi göster") : @tr("Kalan süreyi göster");
+            accessible-value: sure-t.text;
+            accessible-action-default => { SettingsState.set-time-mode(self.kalan ? 1 : 2); }
+            sure-t := Text {
+                x: 0;
+                text: Plakci.sure(cizgi.simdi) + " / " + (sure.kalan ? "−" + Plakci.sure(max(0, AppState.now.duration-ms - cizgi.simdi)) : AppState.now.duration-text);
+                font-size: Flowfy.yazi(14px);
+                font-weight: 500;
+                color: #aaaaaa;
+                vertical-alignment: center;
+            }
+            TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { SettingsState.set-time-mode(sure.kalan ? 1 : 2); } }
+            KeyFocus { radius: 4px; activate => { SettingsState.set-time-mode(sure.kalan ? 1 : 2); } }
+        }
+        if !root.ufak: BegeniCifti { }
+        Daire {
+            icon: @image-url("../../icons/gauge.svg");
+            acik: AudioState.tune-open;
+            enabled: root.var;
+            label: @tr("Hız, efekt ve döngü");
+            // Uyku zamanlayıcısı da bu kutudadır: kalan süre ipucunda yazar.
+            tip: self.label + (AppState.sleep-active ? " · " + @tr("Uyku zamanlayıcısı ") + AppState.sleep-text : "");
+            clicked => { Flowtube.kapat(); AudioState.tune-open = !AudioState.tune-open; }
+            if AudioState.tuned || AudioState.loop-active || AppState.sleep-active: Rectangle {
+                x: parent.width - 8px;
+                y: 0px;
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: #3ea6ff;
+            }
+        }
+        Daire {
+            icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : AppState.volume < 0.5 ? @image-url("../../icons/volume-1.svg") : @image-url("../../icons/volume-2.svg");
+            acik: Flowtube.ses;
+            label: @tr("Ses");
+            clicked => { AudioState.tune-open = false; Flowtube.araclar = false; Flowtube.ses = !Flowtube.ses; }
+        }
+        Daire {
+            icon: @image-url("../../icons/dikey.svg");
+            acik: Flowtube.araclar;
+            label: @tr("Diğer araçlar");
+            clicked => { AudioState.tune-open = false; Flowtube.ses = false; Flowtube.araclar = !Flowtube.araclar; }
+        }
+    }
+
+    cizgi := Ilerleme {
+        x: 0;
+        y: -7px;
+        width: root.width;
+    }
+
+    if Flowtube.ses: Kutu {
+        x: root.width - self.width - 52px;
+        y: -self.height - 8px;
+        width: 220px;
+        height: 52px;
+        Simge {
+            x: 8px;
+            icon: AppState.volume <= 0.001 ? @image-url("../../icons/volume-x.svg") : @image-url("../../icons/volume-2.svg");
+            label: AppState.volume <= 0.001 ? @tr("Sesi aç") : @tr("Sesi kapat");
+            wheel: true;
+            clicked => { AppState.toggle-mute(); }
+        }
+        Ses { x: 54px; width: parent.width - 76px; }
+    }
+    if Flowtube.araclar: Kutu {
+        x: root.width - self.width - 16px;
+        y: -self.height - 8px;
+        width: max(242px, arac-ic.preferred-width);
+        height: arac-ic.preferred-height;
+        arac-ic := VerticalLayout {
+            padding-top: 8px;
+            padding-bottom: 8px;
+            KutuSatir {
+                text: @tr("Şarkı seçenekleri");
+                icon: @image-url("../../icons/music-2.svg");
+                enabled: root.var;
+                ok: true;
+                clicked => {
+                    Flowtube.kapat();
+                    Pages.now-menu(root.width - 260px, root.absolute-position.y - 8px);
+                }
+            }
+            if root.ufak: KutuSatir {
+                text: AppState.now.liked ? @tr("Beğeniyi kaldır") : @tr("Beğen");
+                icon: AppState.now.liked ? @image-url("../../icons/begen-dolu.svg") : @image-url("../../icons/begen.svg");
+                enabled: root.var;
+                clicked => { Flowtube.kapat(); AppState.toggle-like(); }
+            }
+            KutuSatir {
+                text: @tr("Sıradakiler");
+                icon: @image-url("../../icons/list-music.svg");
+                enabled: root.var;
+                clicked => { Flowtube.kapat(); Flowtube.calan-ac(0); }
+            }
+            KutuSatir {
+                text: @tr("Sözler");
+                icon: @image-url("../../icons/soz.svg");
+                enabled: root.var;
+                clicked => { Flowtube.kapat(); Flowtube.calan-ac(1); }
+            }
+            KutuSatir {
+                text: @tr("Uyku zamanlayıcısı");
+                deger: AppState.sleep-active ? AppState.sleep-text : "";
+                icon: @image-url("../../icons/moon.svg");
+                clicked => { Flowtube.kapat(); OptionSheet.show-sleep(); }
+            }
+            KutuSatir {
+                text: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+                icon: @image-url("../../icons/picture-in-picture.svg");
+                clicked => { Flowtube.kapat(); AppState.toggle-mini(); }
+            }
+            KutuSatir {
+                text: @tr("Tam ekran");
+                icon: @image-url("../../icons/maximize-2.svg");
+                enabled: root.var;
+                clicked => { Flowtube.kapat(); NowState.set-fullscreen(true); }
+            }
+        }
+    }
+}

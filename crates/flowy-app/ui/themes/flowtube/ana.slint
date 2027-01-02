@@ -1,0 +1,344 @@
+import { Theme, Motion, Phone, Settings } from "../../theme.slint";
+import { AppState, Page, Pages, HomeState, LibraryState, SearchState, CardItem, MenuState, Shelf } from "../../state.slint";
+import { ListView, AutoScrollView } from "../../components/autoscroll.slint";
+import { ShelfView, SkeletonCard, SkeletonBar } from "../../components/page_parts.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { Drag } from "../../components/drag.slint";
+import { Onboarding } from "../../pages/home.slint";
+import { ImportState } from "../../pages/import.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { Flowtube, Cip, RafBasligi } from "parcalar.slint";
+
+// Ruh hâli çipleri: dokununca o ruh hâlinin araması açılır.
+export component RuhHalleri inherits Rectangle {
+    in property <length> kenar;
+    height: Flowfy.boy(36px);
+    Flickable {
+        x: Phone.active ? 0px : root.kenar;
+        width: parent.width - 2 * self.x;
+        height: 100%;
+        content-width: max(self.width, ic.preferred-width);
+        content-height: self.height;
+        ic := HorizontalLayout {
+            x: 0;
+            width: self.preferred-width;
+            height: 100%;
+            padding-left: Phone.active ? root.kenar : 0px;
+            padding-right: Phone.active ? root.kenar : 0px;
+            spacing: Phone.active ? 8px : 12px;
+            for c in [
+                { ad: @tr("Enerjik"), ara: @tr("enerjik şarkılar") },
+                { ad: @tr("Sakin"), ara: @tr("sakin şarkılar") },
+                { ad: @tr("Spor"), ara: @tr("spor müzikleri") },
+                { ad: @tr("Yol"), ara: @tr("yol şarkıları") },
+                { ad: @tr("Odaklan"), ara: @tr("odaklanma müziği") },
+                { ad: @tr("Parti"), ara: @tr("parti şarkıları") },
+                { ad: @tr("Uyku"), ara: @tr("uyku müziği") },
+                { ad: @tr("Romantik"), ara: @tr("romantik şarkılar") },
+                { ad: @tr("Hüzünlü"), ara: @tr("hüzünlü şarkılar") },
+            ]: Cip {
+                text: c.ad;
+                secilir: false;
+                cizgili: Phone.active;
+                clicked => {
+                    AppState.navigate(Page.search, "");
+                    SearchState.text = c.ara;
+                    SearchState.run(c.ara);
+                }
+            }
+        }
+    }
+}
+
+// Hızlı seçim satırı: kapak, ad, sanatçı; üstüne gelince çal simgesi ve ⋮.
+component SarkiSatiri inherits Rectangle {
+    in property <CardItem> it;
+    in property <bool> yakin: true;
+    property <bool> caliyor: Pages.playing-key != "" && Pages.playing-key == root.it.id;
+    property <bool> uzerinde: !Phone.active && (ta.has-hover || nokta.hovered || kf.has-focus);
+    function iste() {
+        if root.yakin && root.it.art-url != "" && root.it.art.width == 0 { Pages.want-art(root.it.art-url, Phone.enabled ? 512 : 160); }
+    }
+    function menu(x: length, y: length, klavye: bool) {
+        MenuState.keyboard = klavye;
+        MenuState.next-art = root.it.art;
+        Pages.card-menu(root.it, x, y);
+    }
+    init => { root.iste(); }
+    changed it => { root.iste(); }
+    changed yakin => { root.iste(); }
+    height: 64px * max(1, Settings.text-scale);
+    accessible-role: button;
+    accessible-label: root.it.title + ", " + root.it.subtitle + (root.caliyor ? ", " + @tr("Çalıyor") : "");
+    accessible-action-default => { Pages.open-card(root.it); }
+
+    property <bool> kurulu;
+    property <bool> acildi;
+    Timer {
+        interval: 500ms;
+        running: Phone.active && ta.pressed && root.kurulu;
+        triggered => {
+            root.kurulu = false;
+            root.acildi = true;
+            root.menu(ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y, false);
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        moved => {
+            if abs(self.mouse-x - self.pressed-x) > 12px || abs(self.mouse-y - self.pressed-y) > 12px { root.kurulu = false; }
+        }
+        clicked => {
+            if root.acildi { root.acildi = false; return; }
+            if !Drag.blocks-click { Pages.open-card(root.it); }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.kurulu = true;
+                root.acildi = false;
+                if !Phone.active { Drag.arm-card(root.it); }
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+            }
+        }
+    }
+    kf := KeyFocus {
+        radius: 4px;
+        has-menu: true;
+        activate => { Pages.open-card(root.it); }
+        menu => { root.menu(self.absolute-position.x + 16px, self.absolute-position.y + 16px, true); }
+    }
+    Rectangle {
+        x: 0;
+        width: 48px;
+        height: 48px;
+        border-radius: 4px;
+        clip: true;
+        background: #282828;
+        if root.it.art.width == 0: Image { width: 22px; height: 22px; source: @image-url("../../icons/list-music.svg"); colorize: Theme.text-2; }
+        Image { width: 100%; height: 100%; source: root.it.art; image-fit: cover; }
+        if root.caliyor || root.uzerinde: Rectangle {
+            background: #00000099;
+            Image {
+                width: 22px;
+                height: 22px;
+                source: root.caliyor ? @image-url("../../icons/audio-lines.svg") : @image-url("../../icons/play-fill.svg");
+                colorize: #ffffff;
+            }
+        }
+    }
+    VerticalLayout {
+        x: Phone.active ? 62px : 64px;
+        width: root.width - self.x - (nokta.visible ? 44px : 4px);
+        alignment: center;
+        Text {
+            height: 20px * Settings.text-scale;
+            text: root.it.title;
+            font-size: Flowfy.yazi(Phone.active ? 15px : 14px);
+            font-weight: 500;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            height: 20px * Settings.text-scale;
+            text: root.it.subtitle;
+            font-size: Flowfy.yazi(14px);
+            color: Theme.text-2;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    nokta := IconButton {
+        x: root.width - self.width - (Phone.active ? -10px : 4px);
+        size: Phone.active ? 44px : 36px;
+        icon-size: Phone.active ? 22px : 20px;
+        visible: Phone.active || root.uzerinde;
+        tab-stop: false;
+        icon: @image-url("../../icons/dikey.svg");
+        label: @tr("Diğer seçenekler") + ": " + root.it.title;
+        colors: Flowtube.ak;
+        clicked => { root.menu(self.absolute-position.x, self.absolute-position.y + self.height, false); }
+    }
+}
+
+// Şarkı rafı: sütun sütun dört satır, sayfa sayfa yana kayar.
+export component HizliRaf inherits VerticalLayout {
+    in property <Shelf> raf;
+    in property <length> kenar;
+    property <length> ic: root.width - 2 * root.kenar;
+    property <int> sutun: Phone.active ? 1 : max(1, floor((root.ic + 24px) / 400px));
+    property <length> ara: Phone.active ? 16px : 24px;
+    property <length> w: Phone.active ? root.ic - 24px : (root.ic + root.ara) / root.sutun - root.ara;
+    property <length> h: 64px * max(1, Settings.text-scale);
+    property <int> adet: root.raf.items.length;
+    // Geniş sayfada satırlar önce yana, sonra aşağı dolar; her sayfada sütun başına dört satır vardır.
+    property <int> sayfalik: root.sutun * 4;
+    spacing: Phone.active ? 14px : 16px;
+    padding-bottom: Phone.active ? 28px : 40px;
+    HorizontalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        RafBasligi {
+            horizontal-stretch: 1;
+            ust: root.raf.title == @tr("Son çalınanlar") ? @tr("Dinlediklerinden") : @tr("Bir şarkıdan başla");
+            title: root.raf.title;
+            eylem: @tr("Tümünü çal");
+            sol-var: f.content-x < -1px;
+            sag-var: f.content-x > f.width - f.content-width + 1px;
+            eylem-secildi => { if root.adet > 0 { Pages.open-card(root.raf.items[0]); } }
+            sola => { f.scroll-to({ x: max(0px, -f.content-x - f.adim), y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant); }
+            saga => { f.scroll-to({ x: min(f.content-width - f.width, -f.content-x + f.adim), y: 0px }, Motion.level > 0 ? ScrollBehavior.smooth : ScrollBehavior.instant); }
+        }
+    }
+    Rectangle {
+        height: min(4, ceil(root.adet / root.sutun)) * root.h;
+        f := Flickable {
+            property <length> adim: root.sutun * (root.w + root.ara);
+            x: Phone.active ? 0px : root.kenar;
+            width: parent.width - 2 * self.x;
+            height: 100%;
+            mouse-drag-pan-enabled: false;
+            content-width: max(self.width, ceil(root.adet / root.sayfalik) * self.adim - root.ara + (Phone.active ? 2 * root.kenar : 0px));
+            content-height: self.height;
+            for it[i] in root.raf.items: SarkiSatiri {
+                x: (Phone.active ? root.kenar : 0px) + floor(i / root.sayfalik) * f.adim + mod(i, root.sutun) * (root.w + root.ara);
+                y: floor(mod(i, root.sayfalik) / root.sutun) * root.h;
+                width: root.w;
+                it: it;
+                yakin: self.x + f.content-x < 2 * f.width && self.x + self.width + f.content-x > 0px - f.width;
+            }
+        }
+    }
+}
+
+// Boş ve hata durumu: ortada simge, bir cümle, beyaz hap düğme.
+export component BosDurum inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> baslik;
+    in property <string> metin;
+    in property <string> eylem;
+    in property <string> ikinci;
+    callback secildi;
+    callback ikinci-secildi;
+    alignment: start;
+    padding-top: 72px;
+    padding-left: 24px;
+    padding-right: 24px;
+    spacing: 12px;
+    HorizontalLayout {
+        alignment: center;
+        Image { width: 48px; height: 48px; source: root.icon; colorize: Theme.text-2; }
+    }
+    Text { text: root.baslik; font-family: Theme.font-display; font-size: Flowfy.yazi(22px); font-weight: 700; color: Theme.text; horizontal-alignment: center; wrap: word-wrap; }
+    if root.metin != "": Text { text: root.metin; font-size: Flowfy.yazi(14px); color: Theme.text-2; horizontal-alignment: center; wrap: word-wrap; }
+    if root.eylem != "" || root.ikinci != "": HorizontalLayout {
+        padding-top: 8px;
+        spacing: 8px;
+        alignment: center;
+        if root.eylem != "": Cip { text: root.eylem; hap: true; birincil: true; clicked => { root.secildi(); } }
+        if root.ikinci != "": Cip { text: root.ikinci; hap: true; cizgili: true; clicked => { root.ikinci-secildi(); } }
+    }
+}
+
+export component AnaRaf inherits VerticalLayout {
+    in property <Shelf> raf;
+    in property <length> kenar;
+    property <int> n: root.raf.items.length;
+    // Yalnız şarkılardan oluşan raf satır olarak çizilir; son çalınanlar kart kalır.
+    property <bool> sarkilar: root.n > 0 && root.raf.title != @tr("Son çalınanlar")
+        && root.raf.items[0].kind == "track" && root.raf.items[root.n - 1].kind == "track" && root.raf.items[floor(root.n / 2)].kind == "track";
+    if root.n > 0 && root.sarkilar: HizliRaf { raf: root.raf; kenar: root.kenar; }
+    if root.n > 0 && !root.sarkilar: ShelfView {
+        ust: root.raf.title == @tr("Son çalınanlar") ? @tr("Dinlediklerinden") : "";
+        title: root.raf.title;
+        items: root.raf.items;
+        kenar: root.kenar;
+        arrows: !Phone.active;
+    }
+    if root.n == 0: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        padding-bottom: 32px;
+        spacing: 8px;
+        RafBasligi { title: root.raf.title; oklar: false; }
+        Text { text: HomeState.automatic-hint; font-size: Flowfy.yazi(14px); color: Theme.text-2; wrap: word-wrap; }
+    }
+}
+
+// Raf dışındaki haller: iskelet, hata, boş, ilk açılış.
+export component AnaDurum inherits VerticalLayout {
+    in property <length> kenar;
+    spacing: 32px;
+    if HomeState.status == 0: VerticalLayout {
+        spacing: 32px;
+        accessible-role: text;
+        accessible-label: @tr("Yükleniyor");
+        for s in 2: kutu := Rectangle {
+            property <length> kart: Phone.active ? 158px : Flowtube.kart(root.width - 2 * root.kenar);
+            height: 50px + self.kart + 52px;
+            clip: true;
+            SkeletonBar { x: root.kenar; y: 12px; width: 200px; height: 20px; }
+            HorizontalLayout {
+                x: root.kenar;
+                y: 50px;
+                width: self.preferred-width;
+                height: kutu.kart + 52px;
+                spacing: Phone.active ? 16px : 24.5px;
+                for c in Phone.active ? 3 : max(1, round((root.width - 2 * root.kenar + 24.5px) / (kutu.kart + 24.5px))): SkeletonCard { width: kutu.kart; }
+            }
+        }
+    }
+    if HomeState.status == 2 || HomeState.status == 3: BosDurum {
+        icon: HomeState.status == 2 ? @image-url("../../icons/wifi-off.svg") : @image-url("../../icons/list-music.svg");
+        baslik: HomeState.status == 2 ? @tr("Bağlanılamadı") : @tr("Henüz öneri yok");
+        metin: HomeState.message;
+        eylem: @tr("Yeniden dene");
+        ikinci: HomeState.status == 2 ? @tr("İndirilenler") : @tr("Liste aktar");
+        secildi => { HomeState.retry(); }
+        ikinci-secildi => {
+            if HomeState.status == 2 { LibraryState.set-filter(4); AppState.navigate(Page.library, ""); } else { ImportState.show(""); }
+        }
+    }
+    if HomeState.status == 4: VerticalLayout {
+        padding-left: root.kenar;
+        padding-right: root.kenar;
+        Onboarding { }
+    }
+}
+
+// Ana sayfa (masaüstü): çipler ve raflar birlikte kayar.
+export component FlowtubeAna inherits Rectangle {
+    property <length> kenar: Flowtube.kenar(root.width);
+    clip: true;
+    if HomeState.status == 1: ListView {
+        width: 100%;
+        height: 100%;
+        place: AppState.page == Page.home ? "home-flowtube" : "";
+        for raf[i] in HomeState.shelves: VerticalLayout {
+            if i == 0: VerticalLayout {
+                padding-top: 45px;
+                padding-bottom: 40px;
+                RuhHalleri { kenar: root.kenar; }
+            }
+            AnaRaf { raf: raf; kenar: root.kenar; }
+        }
+    }
+    if HomeState.status != 1: AutoScrollView {
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 45px;
+            padding-bottom: 24px;
+            spacing: 40px;
+            RuhHalleri { kenar: root.kenar; }
+            AnaDurum { kenar: root.kenar; }
+            if HomeState.status == 4: VerticalLayout {
+                for raf in HomeState.shelves: AnaRaf { raf: raf; kenar: root.kenar; }
+            }
+        }
+    }
+}

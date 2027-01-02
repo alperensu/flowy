@@ -154,14 +154,6 @@ component TelAraclar inherits HorizontalLayout {
     in property <length> boy: 48px;
     height: root.boy;
     alignment: space-between;
-    property <int> secim: OptionSheet.pick-seq;
-    changed secim => {
-        if OptionSheet.pick-owner == "handoff" && HandoffState.sheet-pick(OptionSheet.pick-index) {
-            Phone.now-open = false;
-            SettingsState.aim(14);
-            AppState.navigate(Page.settings, "");
-        }
-    }
     Simge { size: 44px; icon: @image-url("../../icons/monitor-smartphone.svg"); label: @tr("Cihazlar"); clicked => { HandoffState.open-sheet(); } }
     Simge { size: 44px; icon: @image-url("../../icons/gauge.svg"); label: @tr("Hız, efekt ve döngü"); active: AudioState.tuned || AudioState.loop-active; clicked => { AudioState.tune-open = true; } }
     Simge { size: 44px; icon: @image-url("../../icons/moon.svg"); label: @tr("Uyku zamanlayıcısı"); active: AppState.sleep-active; clicked => { OptionSheet.show-sleep(); } }

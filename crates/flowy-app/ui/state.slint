@@ -78,6 +78,8 @@ export struct QueueItem {
     recommended: bool,
     // Birlikte dinlerken misafirin önerip ev sahibinin kuyruğuna eklenen parça.
     guest: bool,
+    // "4:05"; bilinmiyorsa boş.
+    duration: string,
 }
 
 // Şarkı satırı (tablolar, arama sonuçları, kuyruk). `art` tembel yüklenir: satır görünür
@@ -211,6 +213,11 @@ export global AppState {
     public function restore-focus() {
         self.focus-root-tick += 1;
     }
+    // Ara sayfasında da arama kutusunu bırakır (restore-focus orada kutuyu yeniden odaklar).
+    in-out property <int> leave-search-tick;
+    public function leave-search() {
+        self.leave-search-tick += 1;
+    }
     // Çalan şarkı
     in-out property <NowPlayingView> now;
     in-out property <int> position-ms;
@@ -258,6 +265,8 @@ export global AppState {
     callback sidebar-width-committed(length);
     in-out property <bool> devices-open;
     in-out property <[TrackRow]> queue-recent;
+    // Kuyruk çekmecesinde sıra yerine "Son çalınanlar" görünüyor.
+    in-out property <bool> queue-recent-open;
     callback load-queue-recent();
     in-out property <bool> queue-clear-confirm;
     in-out property <int> queue-filter-focus;
@@ -397,6 +406,8 @@ export global Pages {
     callback row-menu(string, int, string, length, length);
     // Çalan şarkının "..." menüsü (oynatıcı çubuğu): ayrıntılar, başka kayıt, listeye ekle…
     callback now-menu(length, length);
+    // Çalan şarkıyı beğenmeme: bir daha önerilmez ("Bunu önerme" ile aynı).
+    callback now-reject();
     // Kart aç (gezin ya da çal).
     callback open-card(CardItem);
     callback play-card(CardItem);

@@ -1,4 +1,4 @@
-//! Bitmiş temaların (Plakçı, Sinema, Hi-Fi, Flowfy) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
+//! Bitmiş temaların (Plakçı, Sinema, Hi-Fi, Flowfy, Flowtube) yazı tipleri her derlemede, diğerleri yalnız `theme-preview` ile gömülür. Slint 1.19.1 yazı koleksiyonu arayüz iş parçacığına aittir.
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -26,7 +26,9 @@ const NOTICES: &str = concat!(
     "\n",
     include_str!("../fonts/wixmadefordisplay-OFL.txt"),
     "\n",
-    include_str!("../fonts/wixmadefortext-OFL.txt")
+    include_str!("../fonts/wixmadefortext-OFL.txt"),
+    "\n",
+    include_str!("../fonts/roboto-OFL.txt")
 );
 #[cfg(feature = "theme-preview")]
 const NOTICES: &str = concat!(
@@ -44,7 +46,9 @@ const NOTICES: &str = concat!(
     "\n",
     include_str!("../fonts/wixmadefordisplay-OFL.txt"),
     "\n",
-    include_str!("../fonts/wixmadefortext-OFL.txt")
+    include_str!("../fonts/wixmadefortext-OFL.txt"),
+    "\n",
+    include_str!("../fonts/roboto-OFL.txt")
 );
 
 /// Temanın yazı tiplerini bu iş parçacığının koleksiyonuna ekler (bir kez).
@@ -94,6 +98,15 @@ pub(crate) fn register(kind: i32) {
                 include_bytes!("../fonts/WixMadeforText-Bold.ttf"),
             ],
         )],
+        9 => &[(
+            128,
+            &[
+                include_bytes!("../fonts/Roboto-Regular.ttf"),
+                include_bytes!("../fonts/Roboto-Medium.ttf"),
+                include_bytes!("../fonts/Roboto-Bold.ttf"),
+                include_bytes!("../fonts/Commissioner-Bold.ttf"),
+            ],
+        )],
         _ => &[],
     };
     REGISTERED.with(|registered| {
@@ -140,6 +153,35 @@ mod tests {
             assert!(font.windows(wide.len()).any(|w| w == wide));
         }
         assert!(include_str!("../../../THIRD_PARTY_NOTICES.md").contains(copyright));
+    }
+
+    #[test]
+    fn roboto_and_commissioner_licences_match_the_font_name_tables() {
+        let notices = include_str!("../../../THIRD_PARTY_NOTICES.md");
+        for (licence, fonts) in [
+            (
+                include_str!("../fonts/roboto-OFL.txt"),
+                &[
+                    &include_bytes!("../fonts/Roboto-Regular.ttf")[..],
+                    include_bytes!("../fonts/Roboto-Medium.ttf"),
+                    include_bytes!("../fonts/Roboto-Bold.ttf"),
+                ][..],
+            ),
+            (
+                include_str!("../fonts/commissioner-OFL.txt"),
+                &[&include_bytes!("../fonts/Commissioner-Bold.ttf")[..]][..],
+            ),
+        ] {
+            let copyright = licence.lines().next().unwrap().trim();
+            let wide: Vec<u8> = copyright
+                .encode_utf16()
+                .flat_map(u16::to_be_bytes)
+                .collect();
+            for font in fonts {
+                assert!(font.windows(wide.len()).any(|w| w == wide));
+            }
+            assert!(notices.contains(copyright));
+        }
     }
 
     #[test]

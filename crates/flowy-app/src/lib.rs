@@ -24,6 +24,7 @@ pub mod diag;
 pub mod display_prefs;
 pub mod drag;
 pub mod flowfy;
+pub mod flowtube;
 pub mod game;
 pub mod handoff;
 pub mod headphones;

@@ -103,7 +103,16 @@ import { SagPanel } from "themes/flowfy/panel.slint";
 import { FlowfySoz, FlowfyTamSoz } from "themes/flowfy/soz.slint";
 import { TelAna as FlowfyTelAna, TelGezinme as FlowfyTelGezinme, TelMini as FlowfyTelMini } from "themes/flowfy/telefon.slint";
 import { TelCalanSayfa as FlowfyTelCalan, TelSoz as FlowfyTelSoz } from "themes/flowfy/tel_calan.slint";
-export { Hifi, Flowfy }
+import { Flowtube } from "themes/flowtube/parcalar.slint";
+import { Ust as FlowtubeUst } from "themes/flowtube/ust.slint";
+import { Kenar } from "themes/flowtube/kenar.slint";
+import { FlowtubeAna } from "themes/flowtube/ana.slint";
+import { FlowtubeCalan } from "themes/flowtube/calan.slint";
+import { Cubuk as FlowtubeCubuk } from "themes/flowtube/cubuk.slint";
+import { Isik, IsikZemin } from "themes/flowtube/isik.slint";
+import { TelAna as FlowtubeTelAna, TelGezinme as FlowtubeTelGezinme, TelMini as FlowtubeTelMini } from "themes/flowtube/telefon.slint";
+import { TelCalanSayfa as FlowtubeTelCalan, TelSoz as FlowtubeTelSoz } from "themes/flowtube/tel_calan.slint";
+export { Hifi, Flowfy, Flowtube, Isik }
 export { Sinema, Plakci, Sirt }
 export { SetupState, SetupTheme }
 
@@ -177,19 +186,19 @@ export component AppWindow inherits Window {
         : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
         : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.kind == 1 ? Theme.bg-2 : Theme.bg, Theme.bg)
         : root.bar-panel ? root.acik(Theme.popup, Theme.bg)
-        : NowState.fullscreen ? Theme.kind != 7 && root.bar-lyrics
+        : NowState.fullscreen ? !Theme.akis && root.bar-lyrics
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
-        : Phone.now-open ? Theme.kind != 7 && (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
+        : Phone.now-open ? !Theme.akis && (LayoutSlots.tel-calan == 1 ? root.acik(Theme.bar-bg, Theme.bg)
             : root.acik(Theme.cover-tint ? Theme.source-accent.mix(Theme.bg, 0.5) : Theme.bg, Theme.bg))
         : root.acik(root.bar-detail && Theme.kind != 0 && Theme.kind != 3 ? DetailState.edge-color : Theme.bg, Theme.bg);
     out property <bool> bar-bottom-light: !root.phone || root.bar-dimmed ? false
         : root.bar-sheet || root.bar-panel ? root.acik(Theme.popup, Theme.bg)
         : StoryState.slide >= 0 ? root.acik(StoryState.ground, StoryState.ground)
         : SetupState.active ? !root.bar-setup-brand && root.acik(Theme.bg, Theme.bg)
-        : NowState.fullscreen ? Theme.kind != 7 && root.bar-lyrics
+        : NowState.fullscreen ? !Theme.akis && root.bar-lyrics
         : AppState.queue-open ? root.acik(Theme.queue-bg, Theme.bg)
         : Phone.now-open ? root.acik(LayoutSlots.tel-calan == 1 ? Theme.bar-bg : Theme.bg, Theme.bg)
-        : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : Theme.bg, Theme.bg);
+        : root.acik(LayoutSlots.tel-gezinme == 1 || Theme.kind == 0 ? Theme.surface : LayoutSlots.tel-gezinme == 9 ? Theme.popup : Theme.bg, Theme.bg);
     // Slint arka ucu da simge rengini pencere zemininden seçer (yalnız o değişince): bizimki
     // ondan sonra yeniden yazılabilsin diye değişimi ayrıca bildirilir.
     out property <bool> bar-window-light: root.acik(root.background, Theme.bg);
@@ -213,7 +222,7 @@ export component AppWindow inherits Window {
             Plakci.seritleri-temizle();
             AppState.sidebar-filter-open = false;
             AppState.sidebar-query = "";
-            if !root.plakci && !root.sinema && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.sinema && !root.akis { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
             root.restore-focus();
         }
     }
@@ -221,13 +230,13 @@ export component AppWindow inherits Window {
     changed sinema => {
         if !self.sinema {
             Sinema.kapat();
-            if !root.plakci && !root.hifi && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.hifi && !root.akis { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
         }
     }
     property <bool> plakci: !root.phone && LayoutSlots.gezinme == 1;
     changed plakci => {
         if !self.plakci {
-            if !root.hifi && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.hifi && !root.akis { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
             Plakci.logo-acik = false;
             Plakci.araclar-acik = false;
         }
@@ -239,11 +248,34 @@ export component AppWindow inherits Window {
         if !self.flowfy {
             Flowfy.kapat();
             SearchState.ust-odak = false;
-            if !root.plakci && !root.sinema && !root.hifi { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+            if !root.plakci && !root.sinema && !root.hifi && !root.flowtube { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
         }
     }
-    changed flowfy-temasi => {
-        if !self.flowfy-temasi {
+    // Flowtube kabuğu: 65 px üst çubuk, solda gezinme ve listeler, altta çalar (ui/themes/flowtube).
+    property <bool> flowtube: !root.phone && LayoutSlots.gezinme == 9;
+    property <bool> flowtube-temasi: Theme.kind == 9;
+    property <bool> akis: root.flowfy || root.flowtube;
+    property <bool> kenar-genis: root.width >= 1100px;
+    property <bool> flowtube-calan: root.flowtube && router.page == Page.now-playing;
+    changed flowtube => {
+        if !self.flowtube {
+            Flowtube.kapat();
+            SearchState.ust-odak = false;
+            AppState.queue-open = false;
+            if !root.plakci && !root.sinema && !root.hifi && !root.flowfy { Plakci.ust-alan(0px, 0px, 0px, 0px, 0px); }
+        }
+    }
+    changed kenar-genis => { Flowtube.cekmece = false; }
+    // Söz sayfası başka bir yoldan (menü, kısayol) yeniden açılınca sözlerle başlar.
+    property <bool> soz-acik: NowState.fullscreen;
+    changed soz-acik => { if !self.soz-acik { Flowtube.tel-benzer = false; } }
+    // Sıra, çalan sayfasının ilk sekmesidir: sayfa o sekmeyle açılırsa sıra da açıktır.
+    changed flowtube-calan => {
+        if root.flowtube { AppState.queue-open = self.flowtube-calan && Flowtube.sekme == 0; }
+    }
+    changed flowtube-temasi => { if !self.flowtube-temasi { root.akis-temizle(); } }
+    changed flowfy-temasi => { if !self.flowfy-temasi { root.akis-temizle(); } }
+    function akis-temizle() {
             if Plakci.suzgec > 4 { Plakci.suzgec = 0; }
             Flowfy.raf = -1;
             AppState.sidebar-tip = "";
@@ -256,11 +288,10 @@ export component AppWindow inherits Window {
                 LibraryState.filter-items();
             }
             root.restore-focus();
-        }
     }
-    property <length> ust-bar-h: root.flowfy ? 64px : 40px;
+    property <length> ust-bar-h: root.flowfy ? 64px : root.flowtube ? 65px : 40px;
     changed ust-bar-h => { Settings.tb-h = self.ust-bar-h; }
-    property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3 || Theme.kind == 7;
+    property <bool> plakci-temasi: Theme.kind == 1 || Theme.kind == 2 || Theme.kind == 3 || Theme.akis;
     changed plakci-temasi => { if !self.plakci-temasi { Plakci.seritleri-temizle(); } }
     property <bool> sinema-theme: Theme.kind == 2;
     // Sinema'da sayfalar yuvarlak bir kartın içinde durur; ana sayfa, liste ve çalma ekranı perdeye yayılır.
@@ -284,17 +315,17 @@ export component AppWindow inherits Window {
     changed pikapta => { Plakci.araclar-acik = false; }
     property <bool> plakci-calan: router.page == Page.now-playing && LayoutSlots.calan-govde == 1;
     changed plakci-calan => { if !self.plakci-calan { Plakci.sekme = 0; } }
-    property <int> zarf-sekmesi: root.hifi && router.page == Page.now-playing ? max(0, Hifi.sekme - 1) : root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
+    property <int> zarf-sekmesi: root.hifi && router.page == Page.now-playing ? max(0, Hifi.sekme - 1) : root.flowtube-calan ? (Flowtube.sekme == 3 ? 3 : 0) : root.plakci-calan && NowState.lyrics-visible && !AppState.queue-open ? Plakci.sekme : 0;
     changed zarf-sekmesi => { Plakci.sekme-degisti(self.zarf-sekmesi); }
     property <image> plak-kapak: LayoutSlots.oynatici == 1 || LayoutSlots.tel-mini == 1 ? AppState.cover : @image-url("");
     changed plak-kapak => { Plakci.gobek-iste(self.plak-kapak, false); }
-    property <length> inset: root.hifi || root.flowfy ? 8px : root.phone || root.plakci || root.sinema || Theme.kind == 0 ? 0px : Theme.sp-12;
+    property <length> inset: root.hifi || root.flowfy ? 8px : root.phone || root.plakci || root.sinema || root.flowtube || Theme.kind == 0 ? 0px : Theme.sp-12;
     // Yüzen parçaların (panel, bildirim) kenar boşluğu.
-    property <length> edge: root.hifi || root.flowfy ? 8px : root.plakci || root.sinema || Theme.kind == 0 ? Theme.sp-12 : root.inset;
+    property <length> edge: root.hifi || root.flowfy ? 8px : root.plakci || root.sinema || root.flowtube || Theme.kind == 0 ? Theme.sp-12 : root.inset;
     property <bool> compact: root.width < 1100px;
     property <bool> narrow: root.width < 1024px;
-    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.flowfy ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
-    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? (root.flowfy-genis ? 0px : root.flowfy-kitaplik) : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
+    property <length> bar-h: root.hifi ? 0px : root.phone ? (root.landscape ? 0px : Phone.nav-h) + (AppState.now.has-track ? Phone.mini-h + (Theme.kind == 0 || Theme.kind == 9 ? 0px : 8px) : 0px) + root.safe-bottom : root.plakci ? (root.pikapta ? 0px : 84px) : root.akis ? Theme.bar-h : root.sinema ? Theme.common-bar-h + 56px : Theme.common-bar-h + Theme.bar-gap;
+    property <length> side-w: root.hifi ? 0px : root.phone ? 0px : root.flowfy ? (root.flowfy-genis ? 0px : root.flowfy-kitaplik) : root.flowtube ? (!root.kenar-genis || AppState.sidebar-width == 72px ? 72px : 240px) : root.sinema ? (root.rafsiz ? 0px : 100px) : LayoutSlots.kitaplik-sutunu == 1 ? root.raf-w : root.width < (Theme.kind == 0 ? 1100px : 880px) ? 72px : Theme.kind == 0 && AppState.sidebar-width == 280px ? 248px : AppState.sidebar-width == 584px && root.width < 1400px ? 420px : AppState.sidebar-width;
 
     // Flowfy kitaplığı: 280 px (kayıtlı varsayılan) "tema karar versin" demektir: 1365 px'in altında
     // 288, yer varsa 420 px; 900 px'in altında yalnız kapaklar.
@@ -315,7 +346,7 @@ export component AppWindow inherits Window {
         : root.width < 1100px ? 200px : clamp(AppState.sidebar-width - 16px, 200px, 420px);
 
     // İçeriğin üst kenarı: Flowy üst barı açıksa barın altı, değilse kenar boşluğu.
-    property <length> top-y: root.hifi ? root.hifi-ust + 90px : root.phone ? root.safe-top : root.flowfy ? 64px : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
+    property <length> top-y: root.hifi ? root.hifi-ust + 90px : root.phone ? root.safe-top : root.akis ? root.ust-bar-h : root.plakci || root.sinema ? 56px : Theme.kind == 0 || Settings.titlebar ? Settings.tb-h : root.inset;
     property <length> together-h: AppState.listen-together != "" && !NowState.fullscreen
         ? (Theme.kind == 0 && !root.phone ? 48px : AppState.listen-together-hint != "" ? 80px : 62px) : 0px;
     property <length> top-h: root.height - root.bar-h - root.together-h - (root.hifi ? 8px : root.flowfy ? 0px : 2 * root.inset) - root.top-y;
@@ -326,7 +357,7 @@ export component AppWindow inherits Window {
     // sözler açık değil. Genişlik pencerenin %42'sini geçmez. Sayfa alanı panel kadar daralır.
     // Flowfy: Kütüphane sayfası sol sütunun yerine bütün genişliği kaplar.
     property <bool> flowfy-genis: root.flowfy && router.page == Page.library;
-    property <bool> panel-shown: (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (!root.flowfy-genis || AppState.queue-open || AppState.devices-open) && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi || root.flowfy);
+    property <bool> panel-shown: !root.flowtube && (AppState.panel-open || AppState.queue-open || AppState.devices-open) && !root.phone && (!root.flowfy-genis || AppState.queue-open || AppState.devices-open) && (AppState.now.has-track || AppState.queue-open || AppState.devices-open) && !NowState.fullscreen && (AppState.page != Page.now-playing || root.sinema || root.hifi || root.flowfy);
     property <float> panel-t: root.panel-shown ? 1 : 0;
     animate panel-t { duration: Motion.panels; easing: Motion.ease; }
     // Flowfy: kayıtlı varsayılan genişlik (360) taslaktaki 300 px olarak çizilir.
@@ -385,11 +416,13 @@ export component AppWindow inherits Window {
     changed ph-now-visible => { Phone.now-visibility(self.ph-now-visible); }
     property <int> focus-root-tick: AppState.focus-root-tick;
     changed focus-root-tick => { root.restore-focus(); }
+    property <int> leave-search-tick: AppState.leave-search-tick;
+    changed leave-search-tick => { shortcuts.focus(); }
     property <bool> palette-open: PaletteState.open;
     changed palette-open => {
         if self.palette-open && root.hifi-tema { Hifi.kapat(); }
         if self.palette-open && Theme.kind == 2 { Sinema.kapat(); }
-        if self.palette-open { Flowfy.kapat(); }
+        if self.palette-open { Flowfy.kapat(); Flowtube.kapat(); }
         if !self.palette-open { root.restore-focus(); }
     }
     // Telefonda Geri tuşu kök odakta yakalanır; masaüstünde odak açan düğmeye döner.
@@ -422,7 +455,7 @@ export component AppWindow inherits Window {
         && ((root.plakci && !(root.pikapta && router.page == Page.home && Plakci.hepsi && HomeState.shelves.length > 0))
             || (root.phone && ((Phone.now-open && LayoutSlots.tel-calan == 1)
             || (!AppState.queue-open && LayoutSlots.tel-mini == 1))));
-    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && !root.hifi-tema && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && Theme.kind != 7 && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
+    property <bool> pulse-running: AppState.now.playing && !AppState.window-minimized && Theme.kind != 2 && !root.hifi-tema && (Motion.pulse || Animations.snowfall || Animations.holiday-glow || (Theme.kind != 0 && Theme.kind != 2 && !Theme.akis && Motion.ambient && Animations.background-ms > 0 && !Theme.light && !Theme.lite)
         // Plakçı: dönen göbek gündüz de saat ister.
         || (root.plak-gorunur && Motion.ambient));
     changed pulse-running => { if !self.pulse-running { AppState.audio-level = 0; } }
@@ -450,13 +483,22 @@ export component AppWindow inherits Window {
     }
     property <bool> dialog-open: DialogState.open || FeedbackState.open;
     changed dialog-open => { if !self.dialog-open { root.restore-focus(); } }
+    // Çekmecede "Son çalınanlar" açıkken sıra görünmez; sıra kısayolları da çalışmaz.
+    property <bool> sira-gorunur: AppState.queue-open && (Phone.active || !AppState.queue-recent-open);
     property <bool> drawer-open: AppState.queue-open;
     changed drawer-open => {
         if root.hifi-tema && self.drawer-open { Hifi.kapat(); }
         AutoScroll.cancel-session();
         if root.phone || !self.drawer-open { Drag.cancel(); }
         if root.phone && self.drawer-open { AppState.panel-open = false; }
-        if !root.phone && self.drawer-open && AppState.now.has-track { AppState.panel-open = true; }
+        if !root.phone && !root.flowtube && self.drawer-open && AppState.now.has-track { AppState.panel-open = true; }
+        if root.flowtube && self.drawer-open {
+            Flowtube.sekme = 0;
+            if !root.flowtube-calan { AppState.navigate(Page.now-playing, ""); }
+        } else if root.flowtube-calan && !self.drawer-open && Flowtube.sekme == 0 && !NowState.fullscreen {
+            // Palet ya da aktarma sırayı kapatır; burada sıra sayfanın sekmesidir, açık kalır.
+            AppState.queue-open = true;
+        }
         if !self.drawer-open { root.restore-focus(); }
     }
     property <bool> panel-open: AppState.panel-open;
@@ -470,7 +512,8 @@ export component AppWindow inherits Window {
     property <bool> fullscreen: NowState.fullscreen;
     changed fullscreen => {
         if self.fullscreen && root.hifi-tema { Hifi.kapat(); }
-        if self.fullscreen { Flowfy.kapat(); }
+        if self.fullscreen { Flowfy.kapat(); Flowtube.kapat(); }
+        if !self.fullscreen && root.flowtube-calan { AppState.queue-open = Flowtube.sekme == 0; }
         if self.fullscreen { Plakci.araclar-acik = false; if root.sinema { Sinema.kapat(); } }
         AutoScroll.cancel-session();
         Drag.cancel();
@@ -481,15 +524,28 @@ export component AppWindow inherits Window {
         if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
         Flowfy.kapat();
+        Flowtube.kapat();
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
+    }
+    // Telefonda "Bu cihazda devam et" sayfası mini çalardan, çalan ve söz sayfasından açılır; seçim,
+    // açıldığı andaki donmuş listeden Rust'ta çözülür. `true`: son satır ("Cihaz ayarları") seçildi.
+    property <int> secim-no: OptionSheet.pick-seq;
+    changed secim-no => {
+        if OptionSheet.pick-owner == "handoff" && HandoffState.sheet-pick(OptionSheet.pick-index) {
+            Phone.now-open = false;
+            if NowState.fullscreen { NowState.set-fullscreen(false); }
+            SettingsState.aim(14);
+            AppState.navigate(Page.settings, "");
+        }
     }
     property <string> route-id: AppState.route-id;
     changed route-id => {
         if root.hifi-tema { Hifi.kapat(); Hifi.sekme = 0; Hifi.kapak = false; Hifi.detay = false; }
         if Theme.kind == 2 { Sinema.kapat(); }
         Flowfy.kapat();
+        Flowtube.kapat();
         AutoScroll.cancel-session();
         if !Drag.spring-route { Drag.cancel(); }
         if self.page != Page.search { root.restore-focus(); }
@@ -553,7 +609,7 @@ export component AppWindow inherits Window {
             if AccountLibraryState.open { return reject; }
             if !root.phone && !root.any-modal && e.modifiers.control && !e.modifiers.alt {
                 if e.modifiers.shift && (e.text == Key.LeftArrow || e.text == Key.RightArrow) {
-                    AppState.sidebar-width = root.flowfy ? clamp(max(280px, root.side-w) + (e.text == Key.LeftArrow ? -24px : 24px), 281px, 420px) : clamp(AppState.sidebar-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
+                    AppState.sidebar-width = root.flowtube ? (e.text == Key.LeftArrow ? 72px : 280px) : root.flowfy ? clamp(max(280px, root.side-w) + (e.text == Key.LeftArrow ? -24px : 24px), 281px, 420px) : clamp(AppState.sidebar-width + (e.text == Key.LeftArrow ? -24px : 24px), 280px, 420px);
                     AppState.sidebar-width-committed(AppState.sidebar-width);
                     return accept;
                 }
@@ -563,7 +619,9 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if e.modifiers.shift && (e.text == "n" || e.text == "N" || e.text == "\u{e}") {
-                    if !root.flowfy-genis { AppState.toggle-panel(); }
+                    if root.flowtube {
+                        if root.flowtube-calan { AppState.go-back(); } else if AppState.now.has-track { Flowtube.calan-ac(Flowtube.sekme); }
+                    } else if !root.flowfy-genis { AppState.toggle-panel(); }
                     return accept;
                 }
 
@@ -573,10 +631,10 @@ export component AppWindow inherits Window {
                     return accept;
                 }
                 if e.text == "f" || e.text == "F" || e.text == "\u{6}" {
-                    if AppState.queue-open { AppState.queue-filter-focus += 1; }
+                    if root.sira-gorunur { AppState.queue-filter-focus += 1; }
                     else if AppState.page == Page.playlist || AppState.page == Page.album { DetailState.filter-open = true; }
                     else if AppState.page == Page.library { LibraryState.filter-open = true; }
-                    else { AppState.sidebar-filter-open = true; if (root.hifi && root.hifi-raf == 0px) || (root.flowfy && root.width < 900px) { AppState.navigate(Page.library, ""); LibraryState.filter-open = true; } else if root.sinema { Sinema.ray = true; } else if root.plakci { Plakci.panel-acik = root.raf-panel; } else if root.side-w < 100px { AppState.sidebar-width = 280px; } }
+                    else { AppState.sidebar-filter-open = true; if (root.hifi && root.hifi-raf == 0px) || (root.flowfy && root.width < 900px) { AppState.navigate(Page.library, ""); LibraryState.filter-open = true; } else if root.sinema { Sinema.ray = true; } else if root.flowtube { Flowtube.cekmece = root.side-w < 100px; } else if root.plakci { Plakci.panel-acik = root.raf-panel; } else if root.side-w < 100px { AppState.sidebar-width = 280px; } }
                     return accept;
                 }
             }
@@ -700,6 +758,7 @@ export component AppWindow inherits Window {
                 if root.hifi-tema && Hifi.kapak { Hifi.kapak = false; root.restore-focus(); return accept; }
                 if Theme.kind == 2 && Sinema.kapat() { root.restore-focus(); return accept; }
                 if root.flowfy && Flowfy.kapat() { root.restore-focus(); return accept; }
+                if root.flowtube && Flowtube.kapat() { root.restore-focus(); return accept; }
                 if root.plakci && Plakci.menu-kapat() { return accept; }
                 if AppState.devices-open { AppState.devices-open = false; return accept; }
                 if !root.phone && DetailState.filter-open {
@@ -735,6 +794,8 @@ export component AppWindow inherits Window {
                 if AppState.queue-open {
                     if AppState.queue-selected-count > 0 {
                         AppState.queue-clear-selection();
+                    } else if root.flowtube-calan {
+                        AppState.go-back();
                     } else {
                         AppState.queue-open = false;
                     }
@@ -859,7 +920,7 @@ export component AppWindow inherits Window {
             }
             if !MenuState.open && !PaletteState.open && !DialogState.open && !FeedbackState.open && !ImportState.open && !AccountLibraryState.open && !NowState.fullscreen {
                 if e.modifiers.control && (e.text == "a" || e.text == "A" || e.text == "\u{1}") {
-                    if AppState.queue-open {
+                    if root.sira-gorunur {
                         AppState.queue-select-all();
                         return accept;
                     }
@@ -869,7 +930,7 @@ export component AppWindow inherits Window {
                     }
                 }
                 if e.text == Key.Delete {
-                    if AppState.queue-open && AppState.queue-selected-count > 0 {
+                    if root.sira-gorunur && AppState.queue-selected-count > 0 {
                         AppState.queue-delete-selection(0);
                         return accept;
                     }
@@ -889,6 +950,19 @@ export component AppWindow inherits Window {
             width: root.width;
             height: root.height;
             yatay: root.landscape;
+        }
+        if LayoutSlots.zemin == 9 && !NowState.fullscreen: IsikZemin {
+            x: root.phone ? 0px : root.content-x;
+            y: 0;
+            width: root.width - self.x;
+            height: root.height;
+            ana-h: root.phone ? 330px : 392px;
+            liste-h: root.phone ? 570px : 736px;
+            liste-kayma: root.phone && router.page != Page.artist ? Flowtube.liste-kayma : 0px;
+            kapak: AppState.has-cover ? AppState.cover : @image-url("");
+            liste-kapak: DetailState.art;
+            ana: router.page == Page.home || router.page == Page.library;
+            liste: router.page == Page.playlist || router.page == Page.album || (router.page == Page.artist && !DiscoState.hero);
         }
         if LayoutSlots.zemin == 0: Background {
             x: 0;
@@ -999,11 +1073,19 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                 }
+                if slot-home.visible && !root.phone && LayoutSlots.ana-govde == 9: FlowtubeAna {
+                    width: 100%;
+                    height: 100%;
+                }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 3: HifiTelAna {
                     width: 100%;
                     height: 100%;
                 }
                 if slot-home.visible && root.phone && LayoutSlots.tel-ana == 7: FlowfyTelAna {
+                    width: 100%;
+                    height: 100%;
+                }
+                if slot-home.visible && root.phone && LayoutSlots.tel-ana == 9: FlowtubeTelAna {
                     width: 100%;
                     height: 100%;
                 }
@@ -1076,6 +1158,10 @@ export component AppWindow inherits Window {
                     width: 100%;
                     height: 100%;
                 }
+                if slot-now.visible && LayoutSlots.calan-govde == 9: FlowtubeCalan {
+                    width: 100%;
+                    height: 100%;
+                }
                 if slot-now.visible && LayoutSlots.calan-govde == 3: HifiCalan {
                     width: 100%;
                     height: 100%;
@@ -1120,7 +1206,7 @@ export component AppWindow inherits Window {
         // üstünde yüzer. Kaydırılan içeriğin üstünde okunur kalsın diye koyu yarı saydam zemin.
         // Özel üst bar açıkken düğmeler barın solundadır (TitleBar).
         // Yılın özeti açıkken gizlenir: ilerleme çubuğunun üstüne binerdi.
-        if !Settings.titlebar && !root.plakci && !root.sinema && !root.flowfy && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
+        if !Settings.titlebar && !root.plakci && !root.sinema && !root.akis && !NowState.fullscreen && !root.phone && StoryState.slide < 0: Rectangle {
             x: root.content-x + Theme.sp-32 - 6px;
             y: Theme.kind == 0 ? 6px : root.top-y + 6px;
             width: nav.width;
@@ -1176,7 +1262,14 @@ export component AppWindow inherits Window {
             genislik: root.side-w;
         }
 
-        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || root.flowfy || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.sinema || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
+        if root.flowtube && !NowState.fullscreen: Kenar {
+            x: 0;
+            y: root.top-y;
+            width: root.side-w;
+            height: root.top-h;
+        }
+
+        if !root.phone && (LayoutSlots.kitaplik-sutunu == 0 || root.akis || (root.sinema && !Sinema.ray)) && (Theme.kind == 0 || root.sinema || root.side-w < 100px) && AppState.sidebar-tip != "": Rectangle {
             x: root.content-x;
             y: min(AppState.sidebar-tip-y, root.height - 36px);
             width: min(root.width - self.x, tip-label.preferred-width + 24px);
@@ -1214,30 +1307,40 @@ export component AppWindow inherits Window {
         }
 
         drawer := QueueDrawer {
-            property <length> w: root.phone ? root.width : self.zarfta ? Plakci.zarf-w : root.panel-w;
+            property <length> w: root.phone ? root.width : self.sutunda ? Flowtube.sira-w : self.zarfta ? Plakci.zarf-w : root.panel-w;
+            // Flowtube'da sıra, çalan sayfasının sağ sütunundadır.
+            property <bool> sutunda: root.flowtube;
             // Plakçı'nın çalan sayfasında sıra, zarfın içinde açılır.
             property <bool> zarfta: root.plakci && LayoutSlots.calan-govde == 1 && router.page == Page.now-playing;
-            x: self.zarfta ? Plakci.zarf-x : root.phone && !AppState.queue-open ? root.width + 8px : root.width - self.w - root.edge;
-            y: (self.zarfta ? Plakci.zarf-y : root.top-y) + (!root.phone && !AppState.queue-open ? 200px : 0px);
+            x: self.sutunda ? Flowtube.sira-x : self.zarfta ? Plakci.zarf-x : root.phone && !AppState.queue-open ? root.width + 8px : root.width - self.w - root.edge;
+            y: (self.sutunda ? Flowtube.sira-y : self.zarfta ? Plakci.zarf-y : root.top-y) + (!root.phone && !self.sutunda && !AppState.queue-open ? 200px : 0px);
             width: self.w;
-            height: self.zarfta ? Plakci.zarf-h : root.phone ? root.height - root.safe-top - Keyboard.bottom(root.safe-bottom, Keyboard.height) : root.top-h - (root.edge - root.inset);
+            height: self.sutunda ? Flowtube.sira-h : self.zarfta ? Plakci.zarf-h : root.phone ? root.height - root.safe-top - Keyboard.bottom(root.safe-bottom, Keyboard.height) : root.top-h - (root.edge - root.inset);
             opacity: AppState.queue-open ? 1 : 0;
             visible: !NowState.fullscreen && self.opacity > 0.001;
             animate x { duration: Motion.panels; easing: Motion.spring; }
             animate y, opacity { duration: root.phone ? Motion.panels : AppState.queue-open ? Motion.short-3 : Motion.medium; easing: Motion.ease; }
         }
 
+        if root.flowtube && AppState.devices-open && !NowState.fullscreen: TouchArea {
+            x: 0;
+            y: root.top-y;
+            width: root.width;
+            height: root.top-h;
+            clicked => { AppState.devices-open = false; }
+        }
         if !root.phone: device-stack := GlassPanel {
             x: root.width - root.edge - root.panel-w;
             y: root.top-y + (AppState.devices-open ? 0px : 200px);
             width: root.panel-w;
-            height: root.top-h - (root.edge - root.inset);
+            // Flowtube: üst çubuktaki simgenin altında, içeriği kadar açılan kutu.
+            height: root.flowtube ? min(root.top-h - 16px, device-ic.preferred-height) : root.top-h - (root.edge - root.inset);
             opacity: AppState.devices-open ? 1 : 0;
             visible: self.opacity > 0.001 && !NowState.fullscreen;
             elevated: true;
             background: root.flowfy ? Theme.surface : Theme.popup;
             animate y, opacity { duration: AppState.devices-open ? Motion.short-3 : Motion.medium; easing: Motion.ease; }
-            VerticalLayout {
+            device-ic := VerticalLayout {
                 padding: 16px;
                 spacing: 12px;
                 HorizontalLayout {
@@ -1271,7 +1374,7 @@ export component AppWindow inherits Window {
         // yazı ölçekleri). Solda canlı simge, ortada başlık + durum, sağda konuk için ayrılma.
         if root.together-h > 0px: listen_together_bar := GlassPanel {
             x: Theme.kind == 0 && !root.phone ? root.content-x : root.inset;
-            y: Theme.kind == 0 && !root.phone ? root.top-y : root.height - root.bar-h - (root.flowfy ? -6px : root.inset) - root.together-h;
+            y: Theme.kind == 0 && !root.phone ? root.top-y : root.height - root.bar-h - (root.akis ? -6px : root.inset) - root.together-h;
             width: root.width - self.x - root.inset;
             height: root.together-h - (Theme.kind == 0 ? 0px : 6px);
             HorizontalLayout {
@@ -1438,12 +1541,36 @@ export component AppWindow inherits Window {
             height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
             alt-bosluk: root.safe-bottom;
         }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && LayoutSlots.tel-gezinme == 9: FlowtubeTelGezinme {
+            rail: root.landscape;
+            x: root.landscape ? root.safe-left : 0px;
+            y: root.landscape ? root.safe-top : root.height - root.safe-bottom - Phone.nav-h;
+            width: root.landscape ? Phone.rail-w : root.width;
+            height: root.landscape ? root.height - root.safe-top - root.safe-bottom : Phone.nav-h;
+            alt-bosluk: root.safe-bottom;
+        }
         if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 7: FlowfyTelMini {
             x: root.content-x + 8px;
             y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h - 4px;
             width: root.width - root.content-x - root.content-right - 16px;
         }
+        if root.phone && !AppState.queue-open && !NowState.fullscreen && AppState.now.has-track && LayoutSlots.tel-mini == 9: FlowtubeTelMini {
+            x: root.content-x;
+            y: root.height - root.safe-bottom - (root.landscape ? 0px : Phone.nav-h) - Phone.mini-h;
+            width: root.width - root.content-x - root.content-right;
+        }
         if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 7: FlowfyTelCalan {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+            landscape: root.landscape;
+        }
+        if root.phone && !NowState.fullscreen && LayoutSlots.tel-calan == 9: FlowtubeTelCalan {
             x: 0;
             y: 0;
             width: root.width;
@@ -1515,6 +1642,31 @@ export component AppWindow inherits Window {
             width: root.width;
             pencere-h: root.height;
         }
+        if root.flowtube && !NowState.fullscreen: FlowtubeCubuk {
+            x: 0;
+            y: root.height - root.bar-h;
+            width: root.width;
+            height: root.bar-h;
+            pencere-h: root.height;
+        }
+        if root.flowtube && !NowState.fullscreen && StoryState.slide < 0: FlowtubeUst {
+            x: 0;
+            y: 0;
+            width: root.width;
+            pencere-h: root.height;
+            genis: root.kenar-genis;
+            kenar-w: root.side-w;
+        }
+        // Dar pencerede kenar çubuğu sayfanın üstüne açılır.
+        if root.flowtube && Flowtube.cekmece && !NowState.fullscreen: Rectangle {
+            x: 0;
+            y: root.top-y;
+            width: root.width;
+            height: root.top-h;
+            background: Theme.scrim;
+            TouchArea { clicked => { Flowtube.cekmece = false; root.restore-focus(); } }
+            Kenar { x: 0; width: 240px; cekmece: true; }
+        }
         if root.flowfy && !NowState.fullscreen && (Flowfy.ses || Flowfy.araclar): TouchArea {
             x: 0;
             y: 0;
@@ -1575,24 +1727,34 @@ export component AppWindow inherits Window {
             left-inset: root.safe-left;
             right-inset: root.safe-right;
         }
+        if NowState.fullscreen && root.phone && Theme.kind == 9: FlowtubeTelSoz {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            top-inset: root.safe-top;
+            bottom-inset: root.safe-bottom;
+            left-inset: root.safe-left;
+            right-inset: root.safe-right;
+        }
         TunePanel {
-            visible: !NowState.fullscreen || (root.phone && root.flowfy-temasi);
+            visible: !NowState.fullscreen || (root.phone && Theme.akis);
             x: 0px;
             y: 0px;
             width: root.width;
             height: root.height;
-            bottom-y: root.height - root.bar-h - (root.flowfy ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
+            bottom-y: root.height - root.bar-h - (root.akis ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
             top-inset: root.safe-top;
             bottom-inset: root.safe-bottom;
         }
 
         // Sürükle-bırak: çalar çubuğuna bırakılan şarkılar sıradaki olarak çalar.
         if Drag.active && !NowState.fullscreen && !root.pikapta: DropZone {
-            x: root.flowfy ? 0px : root.inset;
-            y: root.height - root.bar-h - (root.flowfy ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
+            x: root.akis ? 0px : root.inset;
+            y: root.height - root.bar-h - (root.akis ? 0px : root.inset) + (root.plakci ? 0px : Theme.bar-gap);
             width: root.width - 2 * self.x;
             height: root.plakci ? root.bar-h : Theme.common-bar-h;
-            radius: root.plakci || root.flowfy ? 0px : Theme.r-panel;
+            radius: root.plakci || root.akis ? 0px : Theme.r-panel;
             enabled: Drag.kind != "queue" && Drag.kind != "sidebar" && !Drag.moving-now();
             owner: "player";
             target: "player";
@@ -1606,7 +1768,7 @@ export component AppWindow inherits Window {
             ust-pay: root.safe-top;
             alt-pay: root.safe-bottom;
         }
-        if NowState.fullscreen && Theme.kind != 7: FullscreenLyrics {
+        if NowState.fullscreen && Theme.kind != 7 && !(root.phone && Theme.kind == 9): FullscreenLyrics {
             x: 0;
             y: 0;
             width: root.width;

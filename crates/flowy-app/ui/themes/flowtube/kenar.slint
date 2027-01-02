@@ -1,0 +1,380 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, Page, LibraryState, SidebarItem, Pages } from "../../state.slint";
+import { ListView } from "../../components/autoscroll.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { TextField } from "../../components/page_parts.slint";
+import { Drag, DropZone, DropLine } from "../../components/drag.slint";
+import { Plakci, Sirt } from "../plakci/durum.slint";
+import { RafKur } from "../plakci/raf.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { Flowtube, Cip } from "parcalar.slint";
+
+component Gezinme inherits Rectangle {
+    in property <bool> dar;
+    in property <string> text;
+    in property <image> icon;
+    in property <image> dolu;
+    in property <bool> secili;
+    out property <bool> uzerinde: ta.has-hover;
+    callback clicked;
+    height: max(48px, Flowfy.boy(44px));
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checked: root.secili;
+    accessible-action-default => { root.clicked(); }
+    changed uzerinde => {
+        if root.dar && self.uzerinde { AppState.sidebar-tip = root.text; AppState.sidebar-tip-y = root.absolute-position.y + 6px; }
+        else if AppState.sidebar-tip == root.text { AppState.sidebar-tip = ""; }
+    }
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        border-radius: 8px;
+        background: root.secili || ta.pressed ? Theme.hover : ta.has-hover ? #ffffff14 : transparent;
+        Image {
+            x: 16px;
+            width: 24px;
+            height: 24px;
+            source: root.secili ? root.dolu : root.icon;
+            colorize: Theme.text;
+        }
+        if !root.dar: Text {
+            x: 60px;
+            width: parent.width - 68px;
+            text: root.text;
+            font-size: Flowfy.yazi(16px);
+            font-weight: root.secili ? 500 : 400;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { x: 8px; width: parent.width - 16px; radius: 8px; activate => { root.clicked(); } }
+    @children
+}
+
+// Sol çubuk: gezinme, "Yeni liste" ve kapaksız liste adları. 72 px'te yalnız gezinme simgeleri.
+export component Kenar inherits Rectangle {
+    in property <bool> cekmece;
+    // Çekmecenin üstünde menü düğmesi ve marka için bırakılan pay.
+    in property <length> ust-pay: 0px;
+    property <bool> dar: root.width < 100px;
+    property <length> satir-h: max(52px, Flowfy.boy(48px));
+    property <int> odak: 0;
+    property <int> odak-tik: 0;
+    property <bool> bos: AppState.library.length <= 1 && AppState.sidebar-query == "";
+    background: Theme.bg;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: @tr("Kitaplığın");
+    // Öteki temaların çip süzgeci burada çizilmez: açık kalırsa listeler eksik görünürdü.
+    init => { Plakci.suzgec = 0; }
+    TouchArea { }
+    RafKur { boy: 48px; }
+    Rectangle { x: root.width - 1px; width: 1px; background: Theme.separator; }
+
+    function odakla(i: int) {
+        if Plakci.raf.length == 0 { return; }
+        root.odak = clamp(i, 0, Plakci.raf.length - 1);
+        root.odak-tik += 1;
+    }
+    function git(p: Page) {
+        Flowtube.cekmece = false;
+        AppState.sidebar-tip = "";
+        AppState.navigate(p, "");
+    }
+    // Şarkı ya da kart daralmış çubuğun üstünde beklerse listeler açılır.
+    Timer {
+        interval: 600ms;
+        running: root.dar && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        triggered => { Flowtube.cekmece = true; }
+    }
+
+    gez := VerticalLayout {
+        y: root.ust-pay + 7px;
+        height: self.preferred-height;
+        Gezinme {
+            dar: root.dar;
+            text: @tr("Ana sayfa");
+            icon: @image-url("../../icons/house.svg");
+            dolu: @image-url("../../icons/ev-dolu.svg");
+            secili: AppState.page == Page.home;
+            clicked => { root.git(Page.home); }
+        }
+        Gezinme {
+            dar: root.dar;
+            text: @tr("Ara");
+            icon: @image-url("../../icons/pusula.svg");
+            dolu: @image-url("../../icons/pusula-dolu.svg");
+            secili: AppState.page == Page.search;
+            clicked => { root.git(Page.search); }
+        }
+        kut := Gezinme {
+            dar: root.dar;
+            text: @tr("Kütüphane");
+            icon: @image-url("../../icons/yer.svg");
+            dolu: @image-url("../../icons/yer-dolu.svg");
+            secili: AppState.page == Page.library;
+            clicked => { root.git(Page.library); }
+            suz := IconButton {
+                x: parent.width - 52px;
+                visible: !root.dar;
+                opacity: kut.uzerinde || self.hovered || self.focused || AppState.sidebar-filter-open ? 1 : 0;
+                size: 32px;
+                icon-size: 18px;
+                colors: Flowtube.ak;
+                icon: @image-url("../../icons/search.svg");
+                label: @tr("Kitaplığı filtrele");
+                clicked => {
+                    if AppState.sidebar-filter-open { AppState.sidebar-query = ""; }
+                    AppState.sidebar-filter-open = !AppState.sidebar-filter-open;
+                }
+            }
+        }
+    }
+
+    if !root.dar: Rectangle { x: 24px; y: gez.y + gez.height + 20px; width: root.width - 48px; height: 1px; background: Theme.separator; }
+    if !root.dar: Cip {
+        x: 24px;
+        y: gez.y + gez.height + 44px;
+        width: root.width - 48px;
+        hap: true;
+        icon: @image-url("../../icons/plus.svg");
+        text: @tr("Yeni liste");
+        clicked => { Flowtube.cekmece = false; LibraryState.new-playlist(); }
+    }
+    property <length> suz-h: !root.dar && AppState.sidebar-filter-open ? 44px : 0px;
+    if !root.dar && AppState.sidebar-filter-open: TextField {
+        x: 16px;
+        y: liste.y - 44px;
+        width: root.width - 32px - 40px;
+        height: 36px;
+        border-radius: 8px;
+        background: #ffffff26;
+        border-width: self.has-focus ? 1px : 0px;
+        border-color: #ffffff80;
+        text-x: 12px;
+        end-pad: 34px;
+        yazi-boyu: Flowfy.yazi(14px);
+        ipucu-renk: Theme.text-2;
+        placeholder: @tr("Kitaplığı filtrele");
+        text <=> AppState.sidebar-query;
+        init => { self.focus-input(); }
+        IconButton {
+            x: parent.width - 34px;
+            icon: @image-url("../../icons/x.svg");
+            icon-size: 16px;
+            colors: Flowtube.ak;
+            label: @tr("Kapat");
+            clicked => { AppState.sidebar-query = ""; AppState.sidebar-filter-open = false; }
+        }
+    }
+    if !root.dar && AppState.sidebar-filter-open: IconButton {
+        x: root.width - 16px - 36px;
+        y: liste.y - 44px;
+        size: 36px;
+        icon: @image-url("../../icons/arrow-down-up.svg");
+        colors: Flowtube.ak;
+        label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+        tip: self.label;
+        clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+    }
+
+    liste := ListView {
+        x: 0;
+        y: gez.y + gez.height + 44px + Flowfy.boy(36px) + 12px + root.suz-h;
+        width: root.width - 1px;
+        height: max(0px, root.height - self.y);
+        visible: !root.dar;
+        place: "flowtube-kitaplik";
+        place-always: true;
+        property <int> tik: root.odak-tik;
+        changed tik => {
+            let ust = root.odak * root.satir-h;
+            if ust < -self.content-y { self.content-y = -ust; }
+            else if ust + root.satir-h > -self.content-y + self.visible-height { self.content-y = -(ust + root.satir-h - self.visible-height); }
+        }
+        for s[i] in Plakci.raf: satir := Rectangle {
+            property <SidebarItem> it: s.index >= 0 ? AppState.library[s.index] : {};
+            property <bool> klasor: s.tur == 1;
+            property <bool> caliyor: !self.klasor && Plakci.caliyor(self.it);
+            property <bool> acik: !self.klasor && Plakci.acik-sayfa(self.it);
+            property <bool> kabul: !self.klasor && (self.it.kind == "playlist" || self.it.kind == "liked");
+            property <bool> sirali: s.sira >= 0 && !self.klasor;
+            property <bool> tasinan: self.sirali && Drag.moving("sidebar", s.sira, false);
+            property <string> alt: self.klasor ? @tr("Klasör") + " • " + @tr("{n} liste" | "{n} liste" % s.sayi) : s.alt;
+            property <bool> uzerinde: (ta.has-hover || cal-ta.has-hover) && !Drag.active;
+            height: root.satir-h;
+            accessible-role: button;
+            accessible-label: s.ad + (self.alt != "" ? ", " + self.alt : "") + (self.it.pinned && !self.klasor ? @tr(", sabitlendi") : "");
+            accessible-expandable: self.klasor;
+            accessible-expanded: s.acik;
+            accessible-action-default => { satir.ac(); }
+            function ac() {
+                if self.klasor { Plakci.klasor-degistir(s.klasor); }
+                else { Flowtube.cekmece = false; Plakci.ac(satir.it); }
+            }
+            function menu(x: length, y: length, klavye: bool) {
+                if !self.klasor { Plakci.menu(satir.it, x, y, klavye); }
+            }
+            Rectangle {
+                x: 8px;
+                width: root.width - 16px;
+                height: 100%;
+                border-radius: 8px;
+                background: satir.acik || (ta.pressed && !Drag.active) ? Theme.hover : satir.uzerinde ? #ffffff14 : transparent;
+                opacity: satir.tasinan ? 0.4
+                    : Drag.active && !satir.kabul && !(satir.sirali && Drag.kind == "sidebar") ? 0.3
+                    : s.soluk ? 0.45 : 1;
+                HorizontalLayout {
+                    padding-left: s.tur == 2 ? 32px : 16px;
+                    padding-right: 16px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            height: Flowfy.boy(20px);
+                            text: s.ad;
+                            font-size: Flowfy.yazi(14px);
+                            font-weight: 500;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: 4px;
+                            if satir.it.pinned && !satir.klasor: VerticalLayout {
+                                alignment: center;
+                                Image { width: 11px; height: 11px; source: @image-url("../../icons/pin-fill.svg"); colorize: Theme.text-2; }
+                            }
+                            Text {
+                                height: Flowfy.boy(16px);
+                                horizontal-stretch: 1;
+                                text: satir.alt;
+                                font-size: Flowfy.yazi(12px);
+                                color: Theme.text-2;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                    if satir.klasor || satir.caliyor || satir.uzerinde: Rectangle { width: 17px; }
+                }
+            }
+            ta := TouchArea {
+                x: 8px;
+                width: root.width - 16px;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if !Drag.blocks-click { satir.ac(); } }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down && satir.sirali {
+                        Drag.arm("sidebar", "sidebar", s.sira, s.ad, s.alt, satir.it.art);
+                        Drag.source-id = satir.it.id;
+                    }
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                        satir.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, false);
+                    }
+                }
+            }
+            // Sağdaki simge: klasörde ok, çalan listede ses, üstüne gelinende oynat.
+            Image {
+                x: root.width - 24px - 17px;
+                width: 17px;
+                height: 17px;
+                visible: satir.klasor || satir.caliyor || satir.uzerinde;
+                source: satir.klasor ? (s.acik ? @image-url("../../icons/chevron-up.svg") : @image-url("../../icons/chevron-down.svg"))
+                    : satir.uzerinde ? (satir.caliyor && AppState.now.playing ? @image-url("../../icons/pause-fill.svg") : @image-url("../../icons/play-fill.svg"))
+                    : @image-url("../../icons/volume-2.svg");
+                colorize: Theme.text;
+            }
+            cal-ta := TouchArea {
+                x: root.width - 52px;
+                width: 40px;
+                enabled: !satir.klasor && !Drag.active;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { if !Drag.blocks-click { Flowfy.cal(satir.it); } }
+            }
+            Timer {
+                interval: 600ms;
+                running: satir.klasor && !s.acik && Drag.inside(satir.absolute-position.x, satir.absolute-position.y, satir.width, satir.height);
+                triggered => { Plakci.klasor-degistir(s.klasor); }
+            }
+            if Drag.active && satir.kabul: DropZone {
+                x: 8px;
+                width: root.width - 16px;
+                radius: 8px;
+                clip-top: liste.absolute-position.y;
+                clip-bottom: liste.absolute-position.y + liste.visible-height;
+                enabled: Drag.kind != "sidebar";
+                owner: (root.cekmece ? "drawer-" : "side-") + satir.it.id;
+                target: satir.it.kind == "liked" ? "liked" : "playlist";
+                target-id: satir.it.id;
+                target-name: s.ad;
+            }
+            if Drag.active && satir.sirali: DropZone {
+                clip-top: liste.absolute-position.y;
+                clip-bottom: liste.absolute-position.y + liste.visible-height;
+                enabled: Drag.kind == "sidebar";
+                owner: (root.cekmece ? "drawer-gap-" : "side-gap-") + s.sira;
+                target: "gap";
+                target-id: "sidebar";
+                row-index: s.sira;
+                highlight: false;
+            }
+            if satir.sirali && Drag.active && Drag.target == "gap" && Drag.target-id == "sidebar" && (Drag.gap == s.sira || Drag.gap == s.sira + 1): DropLine {
+                x: 8px;
+                y: Drag.gap == s.sira ? 0px : parent.height - 2px;
+                width: root.width - 16px;
+            }
+            KeyFocus {
+                x: 10px;
+                y: 2px;
+                width: root.width - 20px;
+                height: parent.height - 4px;
+                enabled: !root.dar;
+                property <int> tik: root.odak-tik;
+                changed tik => { if i == root.odak { self.focus(); } }
+                radius: 8px;
+                has-menu: true;
+                arrows: true;
+                // Liste tek sekme durağıdır; içinde oklarla gezilir.
+                focus-on-tab-navigation: !root.dar && i == clamp(root.odak, 0, max(0, Plakci.raf.length - 1));
+                step(d) => { root.odakla(i + d); }
+                activate => { satir.ac(); }
+                menu => { satir.menu(satir.absolute-position.x + 16px, satir.absolute-position.y + 44px, true); }
+                other(e) => {
+                    if e.modifiers.alt || e.modifiers.control || e.modifiers.shift { return reject; }
+                    if e.text == Key.Home { root.odakla(0); return accept; }
+                    if e.text == Key.End { root.odakla(Plakci.raf.length - 1); return accept; }
+                    if e.text == Key.Escape && Plakci.acik-klasor != 0 { Plakci.acik-klasor = 0; return accept; }
+                    reject
+                }
+            }
+        }
+    }
+
+    // Boş kitaplık ve sonuçsuz süzgeç.
+    if !root.dar && (root.bos || Plakci.raf.length == 0): VerticalLayout {
+        x: 24px;
+        y: liste.y + (root.bos ? min(1, Plakci.raf.length) * root.satir-h : 0px) + 8px;
+        width: root.width - 48px;
+        height: self.preferred-height;
+        spacing: 4px;
+        Text {
+            text: root.bos ? @tr("Henüz çalma listen yok") : @tr("Eşleşen liste yok");
+            font-size: Flowfy.yazi(14px);
+            font-weight: 500;
+            color: Theme.text;
+            wrap: word-wrap;
+        }
+        if root.bos: Text {
+            text: @tr("Oluşturduğun ve kaydettiğin her liste burada görünür.");
+            font-size: Flowfy.yazi(12px);
+            color: Theme.text-2;
+            wrap: word-wrap;
+        }
+    }
+}

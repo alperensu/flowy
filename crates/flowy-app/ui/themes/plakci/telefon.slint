@@ -655,17 +655,6 @@ component TelTuslar inherits Rectangle {
 
 // Cihaz, hız, tekrar, öneri, paylaş, sıra.
 component TelAlt inherits Rectangle {
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        // Son satır ("Cihaz ayarları") Cihazlarım ayarına gider.
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.aim(14);
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     HorizontalLayout {
         alignment: space-between;
         EmayeDugme {

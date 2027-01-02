@@ -1,0 +1,549 @@
+import { Theme, Motion, Settings } from "../../theme.slint";
+import { AppState, NowState, Page, SettingsState, RelatedItem, Pages } from "../../state.slint";
+import { AutoFlickable } from "../../components/autoscroll.slint";
+import { IconButton } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { LyricCard } from "../../components/lyric_card.slint";
+import { SongCover } from "../../components/song_motion.slint";
+import { SkeletonBar, StarRating } from "../../components/page_parts.slint";
+import { LyricsPanel } from "../../pages/lyrics_panel.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { AkorTablosu, PiyanoTablosu, AkorBildirimi } from "../flowfy/soz.slint";
+import { Flowtube, Cip } from "parcalar.slint";
+import { BosDurum } from "ana.slint";
+
+// Sekme: seçili olanın altında 2 px beyaz çizgi, ayracın üstüne biner.
+component Sekme inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    out property <length> dogal: ad.preferred-width + 16px;
+    callback clicked;
+    height: 48px;
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    ad := Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: Flowfy.yazi(14px);
+        font-weight: 500;
+        color: root.selected || ta.has-hover ? #ffffff : Theme.text-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.selected: Rectangle { y: parent.height - 1px; height: 2px; background: #ffffff; }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { radius: 4px; activate => { root.clicked(); } }
+}
+
+export component YaziDugme inherits Rectangle {
+    in property <string> text;
+    in property <length> boy: 12px;
+    in property <string> label: root.text;
+    in property <bool> enabled: true;
+    in property <bool> kalin;
+    in property <bool> acik;
+    callback clicked;
+    width: ad.preferred-width;
+    opacity: root.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checked: root.acik;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    ad := Text {
+        width: 100%;
+        height: 100%;
+        text: root.text;
+        font-size: Flowfy.yazi(root.boy);
+        font-weight: root.kalin || root.acik ? 500 : 400;
+        color: root.kalin || root.acik || ta.has-hover ? #ffffff : Theme.text-2;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        x: -6px;
+        width: parent.width + 12px;
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+    KeyFocus { enabled: root.enabled; y: 4px; height: parent.height - 8px; radius: 4px; activate => { root.clicked(); } }
+}
+
+// Sözlerin altındaki satır: kaynak, söz zamanı, okunuş ve söz kartı.
+component SozAlti inherits HorizontalLayout {
+    height: 36px;
+    spacing: 14px;
+    Text {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        text: NowState.lyrics-kind == 1 ? @tr("Eşzamanlı sözler") : @tr("Sözler");
+        font-size: Flowfy.yazi(12px);
+        color: Theme.text-2;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if NowState.reading-available && !LyricCard.selecting: YaziDugme {
+        text: @tr("Okunuş");
+        acik: NowState.reading-on;
+        clicked => { NowState.set-reading(!NowState.reading-on); }
+    }
+    if NowState.lyrics-kind == 1: YaziDugme {
+        text: @tr("−0,1 sn");
+        label: @tr("Sözleri 0,1 saniye öne al");
+        enabled: NowState.offset-ready;
+        clicked => { NowState.adjust-offset(-1); }
+    }
+    if NowState.lyrics-kind == 1 && NowState.offset-text != @tr("0,0 sn"): Text {
+        text: NowState.offset-text;
+        font-size: Flowfy.yazi(12px);
+        color: #ffffff;
+        vertical-alignment: center;
+    }
+    if NowState.lyrics-kind == 1: YaziDugme {
+        text: @tr("+0,1 sn");
+        label: @tr("Sözleri 0,1 saniye geciktir");
+        enabled: NowState.offset-ready;
+        clicked => { NowState.adjust-offset(1); }
+    }
+    if !LyricCard.selecting: YaziDugme {
+        text: @tr("Söz kartı");
+        kalin: true;
+        clicked => { LyricCard.begin(); }
+    }
+}
+
+component Ad inherits Text {
+    font-size: Flowfy.yazi(14px);
+    font-weight: 500;
+    color: #ffffff;
+}
+
+// Akorlar: çalan akor büyük, sıradaki üçü küçük; altında tablo, transpoze ve kapo.
+export component AkorSutunu inherits Rectangle {
+    property <int> durum: NowState.chords-state;
+    property <int> sira: max(0, NowState.chord-index);
+    property <string> simdi: NowState.chord-name == "" ? "–" : NowState.chord-name;
+    property <bool> yan: root.width >= 320px;
+
+    if root.durum != 2: VerticalLayout {
+        padding-top: 26px;
+        alignment: start;
+        AkorBildirimi {
+            boy: 22px;
+            ipucu-renk: Theme.text-2;
+            text: root.durum == 1 ? @tr("Akorlar çıkarılıyor…")
+                : root.durum == 3 ? @tr("Akorlar için şarkının önbellekte olması gerekiyor")
+                : root.durum == 4 ? @tr("Bu şarkının akorları çıkarılamadı")
+                : root.durum == 5 ? @tr("Pil tasarrufu ön ayarında akor analizi yapılmaz")
+                : root.durum == 6 ? @tr("Oyun modunda akor analizi yapılmaz")
+                : root.durum == 7 ? @tr("Yerel dosyalar için akor analizi yok")
+                : @tr("Çalan şarkı yok");
+            hint: root.durum == 1 ? @tr("Şarkı çalmaya devam eder; sonuç hazır olunca burada akar.")
+                : root.durum == 3 ? @tr("Akorlar şarkının kendi sesinden çıkarılır; ses ikinci kez indirilmez. Şarkı önbelleğe girince ya da indirilince tekrar dene.")
+                : root.durum == 5 ? @tr("Ayarlar > Görünüm'den başka bir hazır ayar seçince akorlar çıkarılır.")
+                : root.durum == 6 ? @tr("Oyundan çıkınca ya da Flowy'ye dönünce akorlar çıkarılır.")
+                : root.durum == 7 ? @tr("Akorlar yalnız YouTube Music şarkılarının sesinden çıkarılır.") : "";
+            action: root.durum == 3 || root.durum == 4 || root.durum == 5 ? @tr("Tekrar dene") : "";
+            progress: root.durum == 1 ? NowState.chords-progress : -1;
+            activate => { NowState.retry-chords(); }
+        }
+    }
+
+    if root.durum == 2: AutoFlickable {
+        content-height: govde.preferred-height;
+        govde := VerticalLayout {
+            alignment: start;
+            padding-top: 12px;
+            padding-bottom: 24px;
+            Rectangle {
+                height: Flowfy.boy(62px);
+                clip: true;
+                accessible-role: text;
+                accessible-label: NowState.chord-name == "" ? @tr("Akor yok") : @tr("Şimdi ") + NowState.chord-name + (NowState.chord-index + 1 < NowState.chord-strip.length ? @tr(", sıradaki ") + NowState.chord-strip[NowState.chord-index + 1] : "");
+                HorizontalLayout {
+                    x: 0;
+                    width: self.preferred-width;
+                    height: parent.height;
+                    spacing: 26px;
+                    Text {
+                        text: root.simdi;
+                        font-family: Theme.font-display;
+                        font-size: Flowfy.boy(root.simdi.character-count > 6 ? 32px : 48px);
+                        font-weight: 700;
+                        color: #ffffff;
+                        vertical-alignment: center;
+                    }
+                    for k in 3: HorizontalLayout {
+                        // Küçük adlar büyüğün taban çizgisine oturur.
+                        padding-top: Flowfy.boy(14px);
+                        if root.sira + 1 + k < NowState.chord-strip.length: Text {
+                            text: NowState.chord-strip[root.sira + 1 + k];
+                            font-family: Theme.font-display;
+                            font-size: Flowfy.boy(28px);
+                            font-weight: 700;
+                            color: Theme.text-2;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-bottom: 14px;
+                spacing: 3px;
+                if NowState.chord-key-text != "": Ad { text: NowState.chord-key-text; wrap: word-wrap; }
+                Text {
+                    text: @tr("Otomatik algılandı — hatalı olabilir");
+                    font-size: Flowfy.yazi(14px);
+                    color: Theme.text-2;
+                    wrap: word-wrap;
+                }
+            }
+            HorizontalLayout {
+                alignment: start;
+                spacing: 8px;
+                padding-top: 3px;
+                padding-bottom: 16px;
+                for ad[i] in [@tr("Gitar"), @tr("Ukulele"), @tr("Piyano")]: Cip {
+                    text: ad;
+                    kucuk: true;
+                    selected: NowState.chord-instrument == i;
+                    clicked => { NowState.set-instrument(i); }
+                }
+            }
+            GridLayout {
+                spacing-horizontal: 26px;
+                spacing-vertical: 16px;
+                VerticalLayout {
+                    row: 0;
+                    col: 0;
+                    alignment: start;
+                    horizontal-stretch: 0;
+                    HorizontalLayout {
+                        alignment: start;
+                        if NowState.chord-has-diagram && NowState.chord-instrument != 2: AkorTablosu { cizgi: Theme.text-2; nokta: #ffffff; oran: 0.765; }
+                        if NowState.chord-has-diagram && NowState.chord-instrument == 2: PiyanoTablosu { oran: 0.765; }
+                        if !NowState.chord-has-diagram: Text {
+                            width: 150px;
+                            min-height: 60px;
+                            text: @tr("Bu bölümde akor yok");
+                            font-size: Flowfy.yazi(14px);
+                            color: Theme.text-2;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    row: root.yan ? 0 : 1;
+                    col: root.yan ? 1 : 0;
+                    alignment: start;
+                    horizontal-stretch: 1;
+                    spacing: 6px;
+                    Ad { text: @tr("Transpoze"); }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        padding-bottom: 4px;
+                        Cip { text: "−"; kucuk: true; secilir: false; label: @tr("Yarım ses aşağı"); clicked => { NowState.adjust-transpose(-1); } }
+                        Ad {
+                            width: max(22px, self.preferred-width);
+                            text: NowState.chord-transpose-text;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        Cip { text: "+"; kucuk: true; secilir: false; label: @tr("Yarım ses yukarı"); clicked => { NowState.adjust-transpose(1); } }
+                    }
+                    if NowState.chord-instrument == 0: Ad { text: @tr("Kapo"); }
+                    for s in NowState.chord-instrument == 0 ? 3 : 0: HorizontalLayout {
+                        alignment: start;
+                        spacing: 6px;
+                        for k in s == 2 ? 2 : 3: Cip {
+                            property <int> c: 3 * s + k;
+                            text: self.c == 0 ? @tr("Yok") : "" + self.c;
+                            label: self.c == 0 ? @tr("Kapo yok") : @tr("Kapo {0}. perde", self.c);
+                            kucuk: true;
+                            selected: NowState.chord-capo == self.c;
+                            clicked => { NowState.set-capo(self.c); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component BenzerSatiri inherits Rectangle {
+    in property <RelatedItem> it;
+    callback clicked;
+    function iste() { if root.it.art-url != "" && root.it.art.width == 0 { Pages.want-art-sticky(root.it.art-url, 72); } }
+    init => { root.iste(); }
+    changed it => { root.iste(); }
+    height: 57px * max(1, Settings.text-scale);
+    background: ta.has-hover ? #ffffff14 : transparent;
+    accessible-role: button;
+    accessible-label: root.it.title + ", " + root.it.artist;
+    accessible-action-default => { root.clicked(); }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hover; }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 3px;
+                clip: true;
+                background: #282828;
+                Image { width: 100%; height: 100%; source: root.it.art; image-fit: cover; }
+                if ta.has-hover: Rectangle {
+                    background: #00000099;
+                    Image { width: 18px; height: 18px; source: @image-url("../../icons/play-fill.svg"); colorize: #ffffff; }
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Ad { text: root.it.title; overflow: elide; }
+            Text { text: root.it.artist; font-size: Flowfy.yazi(14px); color: Theme.text-2; overflow: elide; }
+        }
+    }
+    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
+    KeyFocus { radius: 4px; activate => { root.clicked(); } }
+}
+
+// Benzer şarkılar ve sanatçı hakkında.
+export component BenzerSutunu inherits Rectangle {
+    AutoFlickable {
+        content-height: ic.preferred-height;
+        ic := VerticalLayout {
+            alignment: start;
+            padding-top: 8px;
+            padding-bottom: 24px;
+            if NowState.related-loading && NowState.related.length == 0: VerticalLayout {
+                padding: 8px;
+                spacing: 16px;
+                for k in 5: SkeletonBar { height: 40px; }
+            }
+            if !NowState.related-loading && NowState.related.length == 0: Text {
+                text: @tr("Benzer şarkı bulunamadı");
+                font-size: Flowfy.yazi(14px);
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                height: 96px;
+                vertical-alignment: center;
+            }
+            for i in NowState.related.length: BenzerSatiri {
+                it: NowState.related[i];
+                clicked => { NowState.play-related(i); }
+            }
+            if NowState.about-id != "": HorizontalLayout {
+                padding-top: 24px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 56px;
+                        height: 56px;
+                        border-radius: 28px;
+                        clip: true;
+                        background: #282828;
+                        if NowState.about-art.width == 0: Image { width: 24px; height: 24px; source: @image-url("../../icons/user-round.svg"); colorize: Theme.text-2; }
+                        Image { width: 100%; height: 100%; source: NowState.about-art; image-fit: cover; }
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.artist, NowState.about-id); } }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Rectangle {
+                        height: 20px * Settings.text-scale;
+                        accessible-role: button;
+                        accessible-label: @tr("Sanatçıya git: ") + NowState.about-name;
+                        accessible-action-default => { AppState.navigate(Page.artist, NowState.about-id); }
+                        Ad { width: 100%; height: 100%; text: NowState.about-name; overflow: elide; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.artist, NowState.about-id); } }
+                        KeyFocus { radius: 4px; activate => { AppState.navigate(Page.artist, NowState.about-id); } }
+                    }
+                    if NowState.about-loading: SkeletonBar { height: 12px; }
+                    if !NowState.about-loading && NowState.about-line != "": Text { text: NowState.about-line; font-size: Flowfy.yazi(14px); color: Theme.text-2; overflow: elide; }
+                }
+                if NowState.about-can-follow: VerticalLayout {
+                    alignment: center;
+                    Cip {
+                        text: NowState.about-following ? @tr("Takip ediliyor") : @tr("Takip et");
+                        label: NowState.about-following ? @tr("Takipten çık") : @tr("Takip et");
+                        hap: true;
+                        cizgili: true;
+                        kucuk: true;
+                        clicked => { NowState.toggle-about-follow(); }
+                    }
+                }
+            }
+            if NowState.stats-line != "": Text {
+                text: NowState.stats-line;
+                font-size: Flowfy.yazi(12px);
+                color: Theme.text-2;
+                wrap: word-wrap;
+                height: self.preferred-height + 24px;
+                vertical-alignment: bottom;
+            }
+        }
+    }
+}
+
+// Kapak: üstüne gelince mini oynatıcı, tam ekran ve puan belirir.
+component Kapak inherits Rectangle {
+    property <bool> uzerinde: ta.has-hover || mini.hovered || tam.hovered || mini.focused || tam.focused;
+    border-radius: 8px;
+    clip: true;
+    background: #282828;
+    Image { width: 30%; height: 30%; source: @image-url("../../icons/music-2.svg"); colorize: Theme.text-2; visible: !AppState.has-cover; }
+    SongCover { width: 100%; height: 100%; art: AppState.cover; }
+    ta := TouchArea {
+        double-clicked => { NowState.set-fullscreen(true); }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                Pages.now-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    Rectangle {
+        opacity: root.uzerinde ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        background: @linear-gradient(180deg, #000000b3 0%, #00000000 30%);
+    }
+    HorizontalLayout {
+        x: root.width - self.width - 12px;
+        y: 12px;
+        width: self.preferred-width;
+        height: 40px;
+        spacing: 8px;
+        opacity: root.uzerinde ? 1 : 0;
+        animate opacity { duration: Motion.fast; easing: Motion.ease; }
+        if SettingsState.ratings: VerticalLayout {
+            alignment: center;
+            StarRating { interactive: true; star: 20px; rating: NowState.rating; rate(n) => { NowState.rate(n); } }
+        }
+        mini := IconButton {
+            size: 40px;
+            icon-size: 22px;
+            icon: @image-url("../../icons/picture-in-picture.svg");
+            label: AppState.mini-open ? @tr("Mini oynatıcıyı kapat") : @tr("Mini oynatıcıyı aç");
+            tip: self.label;
+            tip-alta: true;
+            active: AppState.mini-open;
+            colors: Flowtube.ak;
+            clicked => { AppState.toggle-mini(); }
+        }
+        tam := IconButton {
+            size: 40px;
+            icon-size: 20px;
+            icon: @image-url("../../icons/maximize-2.svg");
+            label: @tr("Tam ekran");
+            tip: self.label;
+            tip-alta: true;
+            colors: Flowtube.ak;
+            clicked => { NowState.set-fullscreen(true); }
+        }
+    }
+}
+
+// Çalan sayfası: solda kapak, sağda Sıradaki, Sözler, Akorlar ve Benzer sekmeleri.
+export component FlowtubeCalan inherits Rectangle {
+    property <bool> alta: root.width < 720px;
+    property <length> sag-w: root.alta ? root.width - 48px : clamp(root.width * 0.3212, 300px, 460px);
+    property <length> kare: root.alta ? clamp(root.height * 0.34, 96px, 240px) : max(160px, min(root.height - 125px, root.width - root.sag-w - 168px));
+    property <length> sol: root.alta ? (root.width - root.kare) / 2 : (root.width - root.kare - 56px - root.sag-w) / 2;
+    property <length> sag-x: root.alta ? 24px : root.sol + root.kare + 56px;
+    property <length> sag-y: root.alta ? root.kare + 24px : 15px;
+    property <bool> akorlu: NowState.chords-enabled;
+    property <int> sekme: Flowtube.sekme == 2 && !root.akorlu ? 1 : Flowtube.sekme;
+    property <bool> sozlu: NowState.lyrics-kind == 1 || NowState.lyrics-kind == 2;
+    function sec(i: int) {
+        Flowtube.sekme = i;
+        AppState.queue-open = i == 0;
+    }
+    function bagla() { NowState.panel-tab = root.sekme == 2 ? 1 : 0; }
+    changed sekme => { root.bagla(); }
+    // Alttan açılış: 250 ms.
+    property <bool> girdi: Motion.level == 0;
+    init => { root.bagla(); root.girdi = true; }
+    clip: true;
+    govde := Rectangle {
+        x: 0;
+        y: root.girdi ? 0px : root.height * 0.3;
+        animate y { duration: Motion.level == 0 ? 0ms : 250ms; easing: Motion.enter; }
+        width: root.width;
+        height: root.height;
+        if !AppState.now.has-track: BosDurum {
+            icon: @image-url("../../icons/music-2.svg");
+            baslik: @tr("Şu an bir şey çalmıyor");
+            metin: @tr("Ara ya da kütüphanenden bir şarkı seç; sözler burada akar.");
+            eylem: @tr("Ara");
+            secildi => { AppState.navigate(Page.search, ""); }
+        }
+        if AppState.now.has-track: Kapak {
+            x: root.sol;
+            y: root.alta ? 12px : max(15px, (root.height - self.height) / 2);
+            width: root.kare;
+            height: root.kare;
+        }
+        if AppState.now.has-track: Rectangle {
+            x: root.sag-x;
+            y: root.sag-y;
+            width: root.sag-w;
+            height: root.height - self.y;
+            Rectangle { y: 48px; height: 1px; background: Theme.separator; }
+            HorizontalLayout {
+                y: 0;
+                height: 48px;
+                alignment: space-between;
+                Sekme { width: self.dogal; text: @tr("SIRADAKİ"); selected: root.sekme == 0; clicked => { root.sec(0); } }
+                Sekme { width: self.dogal; text: @tr("SÖZLER"); selected: root.sekme == 1; clicked => { root.sec(1); } }
+                if root.akorlu: Sekme { width: self.dogal; text: @tr("AKORLAR"); selected: root.sekme == 2; clicked => { root.sec(2); } }
+                Sekme { width: self.dogal; text: @tr("BENZER"); selected: root.sekme == 3; clicked => { root.sec(3); } }
+            }
+            // Sıra listesi uygulamanın ortak sıra panelidir; bu kutunun yerine oturtulur.
+            if root.sekme == 0: Rectangle {
+                y: 49px;
+                height: parent.height - 49px;
+                property <length> px: self.absolute-position.x;
+                property <length> py: self.absolute-position.y;
+                function yaz() {
+                    Flowtube.sira-x = self.px;
+                    Flowtube.sira-y = self.py;
+                    Flowtube.sira-w = self.width;
+                    Flowtube.sira-h = self.height;
+                }
+                init => { self.yaz(); }
+                changed px => { self.yaz(); }
+                changed py => { self.yaz(); }
+                changed width => { self.yaz(); }
+                changed height => { self.yaz(); }
+            }
+            if root.sekme == 1: LyricsPanel {
+                yalin: true;
+                y: 49px;
+                height: parent.height - 49px - (root.sozlu ? 46px : 0px);
+                boy: 22px * Settings.text-scale;
+                ust: 28px;
+                ara: 20px;
+                gecmis: #ffffff80;
+                parlak: #ffffff;
+                gelecek: #ffffff80;
+            }
+            if root.sekme == 1 && root.sozlu: SozAlti { y: parent.height - 46px; }
+            if root.sekme == 2: AkorSutunu { y: 49px; height: parent.height - 49px; }
+            if root.sekme == 3: BenzerSutunu { y: 49px; height: parent.height - 49px; }
+        }
+    }
+}

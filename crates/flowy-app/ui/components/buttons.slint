@@ -27,7 +27,7 @@ export component TipBubble inherits Rectangle {
         x: (root.width - self.width) / 2;
         y: root.alta ? root.height + 8px : -self.height - 8px;
         border-radius: Theme.corner(8px);
-        background: Theme.kind == 7 ? Theme.popup : Theme.bg;
+        background: Theme.akis ? Theme.popup : Theme.bg;
         border-width: Theme.border-w;
         border-color: Theme.glass-border;
         drop-shadow-blur: Theme.elevation(12px);

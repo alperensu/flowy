@@ -11,12 +11,13 @@ import { Flowfy, Cal } from "../themes/flowfy/parcalar.slint";
 // Beğenilenler karosu: mor-mavi degrade üzerinde dolu kalp (kenar çubuğu, kütüphane, başlık).
 export component LikedTile inherits Rectangle {
     in property <float> icon-ratio: Theme.kind == 7 ? 0.46 : 0.4;
+    property <bool> tube: Theme.kind == 9;
     border-radius: Theme.r-cover-s;
-    background: Theme.siyah ? #000000 : Theme.kind == 7 ? @linear-gradient(135deg, #ff5f7e 0%, #ffd788 100%) : @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
+    background: Theme.siyah ? #000000 : Theme.akis ? @linear-gradient(135deg, #ff5f7e 0%, #ffd788 100%) : @linear-gradient(135deg, #4a2fbd 0%, #7b6cf0 55%, #c4e8de 100%);
     Image {
-        source: @image-url("../icons/heart-fill.svg");
-        width: root.width * root.icon-ratio;
-        height: root.height * root.icon-ratio;
+        source: root.tube ? @image-url("../icons/begen-dolu.svg") : @image-url("../icons/heart-fill.svg");
+        width: root.width * (root.tube ? 0.44 : root.icon-ratio);
+        height: root.height * (root.tube ? 0.44 : root.icon-ratio);
         colorize: Theme.siyah ? Theme.accent : Theme.cover-plate;
     }
     if Theme.siyah: CoverLine { border-radius: root.border-radius; }
@@ -33,8 +34,11 @@ export component Card inherits Rectangle {
     in property <bool> shelf-keyboard;
     // Flowfy: karta 12 px pay (telefonda yok), 16/14 px yazı, kalkma ve gölge yerine düz perde.
     property <bool> duz: Theme.kind == 7;
-    property <length> pay: root.plain || (root.duz && Phone.active) ? 0px : root.duz ? 12px : 8px;
-    out property <bool> hovered: ta.has-hover || play-hot.has-hover;
+    // Flowtube: pay yok; üstüne gelince kapağın üstü kararır, ⋮ ve yuvarlak çal düğmesi belirir.
+    property <bool> tube: Theme.kind == 9;
+    property <length> pay: root.plain || root.tube || (root.duz && Phone.active) ? 0px : root.duz ? 12px : 8px;
+    out property <bool> hovered: ta.has-hover || play-hot.has-hover || root.nokta-uzerinde;
+    property <bool> nokta-uzerinde;
     // Görsel yokken kapak alanında gösterilen ikon (yerel listeler, klasörler).
     in property <image> placeholder-icon;
     // Beğenilenler: kapak yerine degrade kalp karosu.
@@ -77,9 +81,9 @@ export component Card inherits Rectangle {
     callback press();
 
     width: 168px;
-    height: self.width + 52px;
+    height: self.width + (root.tube ? 68px * max(1, Settings.text-scale) : 52px);
     border-radius: Theme.r-card;
-    background: root.plain ? transparent : root.duz ? (!Phone.active && root.hovered ? #ffffff14 : transparent) : ta.has-hover ? Theme.hover : transparent;
+    background: root.plain || root.tube ? transparent : root.duz ? (!Phone.active && root.hovered ? #ffffff14 : transparent) : ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
     property <float> entry-opacity: root.entered ? 1 : 0;
     animate entry-opacity { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.enter; }
@@ -93,10 +97,10 @@ export component Card inherits Rectangle {
     art := Rectangle {
         x: root.pay;
         // Üzerine gelince 2 px kalkar; girişte hafif büyüyerek yerine oturur.
-        property <bool> lift: !root.plain && !root.duz && ta.has-hover && Animations.cards-ms > 0;
+        property <bool> lift: !root.plain && !root.duz && !root.tube && ta.has-hover && Animations.cards-ms > 0;
         property <length> entry-offset: root.entered ? 0px : 8px;
         animate entry-offset { delay: clamp(root.order, 0, 7) * Motion.stagger; duration: Motion.list; easing: Motion.spring; }
-        property <length> hover-offset: root.duz ? root.pay : self.lift ? 4px : 8px;
+        property <length> hover-offset: root.duz || root.tube ? root.pay : self.lift ? 4px : 8px;
         animate hover-offset { duration: Motion.cards; easing: Motion.spring; }
         // Yalnız kapak (öne çıkan blok): yanındaki listeyle aynı çizgiden başlar.
         y: (root.cover-only ? 0px : self.hover-offset) + self.entry-offset;
@@ -105,10 +109,10 @@ export component Card inherits Rectangle {
         width: root.width - 2 * root.pay;
         height: self.width;
         opacity: root.landing ? 0 : 1;
-        border-radius: root.round-cover ? self.width / 2 : root.duz ? Theme.r-card : Theme.r-cover-s;
+        border-radius: root.round-cover ? self.width / 2 : root.duz || root.tube ? Theme.r-card : Theme.r-cover-s;
         // Hafif modda kapak köşeleri görsele işlenir; yalnız yuvarlak (sanatçı) kapak kırpılır.
         clip: !Theme.lite || root.round-cover;
-        background: root.duz ? Theme.popup : Theme.siyah ? #000000 : Theme.text.with-alpha(0.051);
+        background: root.duz ? Theme.popup : root.tube ? #282828 : Theme.siyah ? #000000 : Theme.text.with-alpha(0.051);
         transform-scale: Theme.lite ? 1.0 : self.lift && Animations.jelly ? 1.035 : 1.0;
         drop-shadow-blur: self.lift && !Theme.lite ? Theme.elevation(20px) : 0px;
         drop-shadow-offset-y: self.lift && !Theme.lite ? Theme.offset-y(8px) : 0px;
@@ -123,9 +127,9 @@ export component Card inherits Rectangle {
         }
         if root.cover.width == 0 && root.placeholder-icon.width > 0 && !root.liked-tile: Image {
             source: root.placeholder-icon;
-            width: root.duz ? 48% : 40%;
-            height: root.duz ? 48% : 40%;
-            colorize: root.duz ? Theme.text-2 : Theme.text-3;
+            width: root.duz ? 48% : root.tube ? 42% : 40%;
+            height: root.duz ? 48% : root.tube ? 42% : 40%;
+            colorize: root.tube ? Theme.text : root.duz ? Theme.text-2 : Theme.text-3;
         }
 
         Image {
@@ -141,7 +145,30 @@ export component Card inherits Rectangle {
             width: 100%;
             height: 100%;
             list-id: root.smart-id;
-            border-radius: Theme.r-cover-s;
+            border-radius: root.tube ? Theme.r-card : Theme.r-cover-s;
+        }
+
+        if root.tube && !root.cover-only && !Phone.active: Rectangle {
+            property <bool> acik: root.hovered || kf.has-focus;
+            opacity: self.acik || root.playing ? 1 : 0;
+            visible: self.opacity > 0.01;
+            animate opacity { duration: Motion.quick(Motion.cards); easing: Motion.ease; }
+            border-radius: art.border-radius;
+            background: @linear-gradient(180deg, #00000099 0%, #00000000 60%);
+            if root.play-hint: Rectangle {
+                x: parent.width - self.width - 10px;
+                y: parent.height - self.height - 10px;
+                width: 44px;
+                height: 44px;
+                border-radius: 22px;
+                background: play-hot.has-hover ? #030303 : #030303b3;
+                Image {
+                    source: root.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+                    width: 22px;
+                    height: 22px;
+                    colorize: #ffffff;
+                }
+            }
         }
 
         if root.play-hint && !root.cover-only && root.duz: Cal {
@@ -160,7 +187,7 @@ export component Card inherits Rectangle {
             drop-shadow-offset-y: Theme.lite ? 0px : 8px;
             drop-shadow-color: #0000004d;
         }
-        if root.play-hint && !root.cover-only && !root.duz: Rectangle {
+        if root.play-hint && !root.cover-only && !root.duz && !root.tube: Rectangle {
             width: 36px;
             height: 36px;
             x: parent.width - self.width - 8px;
@@ -186,12 +213,13 @@ export component Card inherits Rectangle {
 
     Text {
         x: root.pay;
-        y: art.y + art.height + 8px;
+        y: art.y + art.height + (root.tube ? 12px : 8px);
         width: root.width - 2 * root.pay;
         visible: !root.cover-only;
         text: root.title;
         font-family: Theme.font-text;
-        font-size: root.duz ? (Phone.active ? Theme.fs-13 : Flowfy.yazi(16px)) : root.plain ? Theme.fs-15 : Theme.fs-13;
+        font-size: root.duz ? (Phone.active ? Theme.fs-13 : Flowfy.yazi(16px)) : root.tube ? Flowfy.yazi(14px) : root.plain ? Theme.fs-15 : Theme.fs-13;
+        horizontal-alignment: root.tube && root.round-cover ? center : left;
         font-weight: root.duz && !Phone.active ? 400 : Theme.w-strong;
         // Telefonda çal düğmesi durmaz: çalan liste başlık renginden de belli olur.
         color: (Phone.active || root.duz) && root.playing ? Theme.accent-label : Theme.text;
@@ -208,12 +236,16 @@ export component Card inherits Rectangle {
     }
     alt := Text {
         x: root.pay + (root.duz && root.pinned ? 18px : 0px);
-        y: art.y + art.height + (root.duz ? 8px + (Phone.active ? 18px : 24px) * Settings.text-scale : root.plain ? 29px : 26px);
+        y: art.y + art.height + (root.duz ? 8px + (Phone.active ? 18px : 24px) * Settings.text-scale : root.tube ? 12px + 20px * Settings.text-scale : root.plain ? 29px : 26px);
         width: root.width - self.x - root.pay;
         visible: !root.cover-only;
         text: root.subtitle;
+        // Flowtube: alt yazı iki satıra iner.
+        height: root.tube ? 38px * max(1, Settings.text-scale) : self.preferred-height;
+        wrap: root.tube ? word-wrap : no-wrap;
+        horizontal-alignment: root.tube && root.round-cover ? center : left;
         font-family: Theme.font-text;
-        font-size: root.duz ? (Phone.active ? Theme.fs-13 : Flowfy.yazi(14px)) : root.plain ? Theme.fs-13 : Theme.fs-12;
+        font-size: root.tube ? Flowfy.yazi(14px) : root.duz ? (Phone.active ? Theme.fs-13 : Flowfy.yazi(14px)) : root.plain ? Theme.fs-13 : Theme.fs-12;
         color: Theme.text-2;
         overflow: elide;
     }
@@ -271,7 +303,7 @@ export component Card inherits Rectangle {
 
     // Telefon: masaüstünde sağ tıkla açılan menü için görünür "⋯" düğmesi (44 dp dokunma alanı).
     // Flowfy'de kapak temiz kalır: aynı menü uzun basınca açılır.
-    if Phone.active && !root.cover-only && !root.duz: Rectangle {
+    if Phone.active && !root.cover-only && !root.duz && !root.tube: Rectangle {
         x: art.x + art.width - 44px;
         y: art.y;
         width: 44px;
@@ -307,11 +339,23 @@ export component Card inherits Rectangle {
 
     play-hot := TouchArea {
         enabled: !Phone.active && root.play-hint && !root.cover-only;
-        x: art.x + art.width - 8px - self.width;
-        y: art.y + art.height - 8px - self.height;
-        width: root.duz ? 48px : 36px;
+        x: art.x + art.width - (root.tube ? 10px : 8px) - self.width;
+        y: art.y + art.height - (root.tube ? 10px : 8px) - self.height;
+        width: root.duz ? 48px : root.tube ? 44px : 36px;
         height: self.width;
         clicked => { root.play(); }
+    }
+    if root.tube && !Phone.active && !root.cover-only && (root.hovered || kf.has-focus): Rectangle {
+        x: art.x + art.width - 36px;
+        y: art.y + 2px;
+        width: 36px;
+        height: 36px;
+        Image { width: 20px; height: 20px; source: @image-url("../icons/dikey.svg"); colorize: #ffffff; }
+        nokta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            changed has-hover => { root.nokta-uzerinde = self.has-hover; }
+            clicked => { root.more(); }
+        }
     }
     kf := KeyFocus {
         enabled: !root.shelf-keyboard;

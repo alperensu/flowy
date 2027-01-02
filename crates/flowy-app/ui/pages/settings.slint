@@ -804,7 +804,7 @@ export component SettingsPage inherits Rectangle {
             spacing: Theme.sp-16;
 
             // Flowfy'de Ayarlar gezinmede değildir (profil dairesinden açılır): dönüş oku burada.
-            if root.p-list && Theme.kind == 7: HorizontalLayout {
+            if root.p-list && Theme.akis: HorizontalLayout {
                 spacing: 4px;
                 VerticalLayout {
                     alignment: center;
@@ -819,7 +819,7 @@ export component SettingsPage inherits Rectangle {
                 }
                 PageTitle { horizontal-stretch: 1; text: @tr("Ayarlar"); }
             }
-            if !Phone.active || (root.p-list && Theme.kind != 7): PageTitle {
+            if !Phone.active || (root.p-list && !Theme.akis): PageTitle {
                 text: @tr("Ayarlar");
             }
 
@@ -1183,7 +1183,7 @@ export component SettingsPage inherits Rectangle {
                             clicked => { SetupState.reopen(); }
                         }
                     }
-                    if Theme.kind != 2 && Theme.kind != 7 && !Theme.siyah && SettingsState.shown("theme-mode", 0): Row {
+                    if Theme.kind != 2 && !Theme.akis && !Theme.siyah && SettingsState.shown("theme-mode", 0): Row {
                         sid: "theme-mode";
                         eyebrow: root.eyebrow(0);
                         label: @tr("Tema");

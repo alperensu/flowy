@@ -208,13 +208,31 @@ fn a_selected_block_moves_twice_before_the_store_answers() {
 
 #[test]
 fn flowfy_phone_home_comes_back_where_it_was() {
-    let ui = home(7, true);
-    stays(&ui, "Kart 02-00", (195.0, 600.0), (0.0, -500.0));
+    phone_home_stays(7);
 }
 
 #[test]
 fn flowfy_desktop_home_and_side_library_come_back_where_they_were() {
-    let ui = home(7, false);
+    desktop_home_and_library_stay(7);
+}
+
+#[test]
+fn flowtube_phone_home_comes_back_where_it_was() {
+    phone_home_stays(9);
+}
+
+#[test]
+fn flowtube_desktop_home_and_side_library_come_back_where_they_were() {
+    desktop_home_and_library_stay(9);
+}
+
+fn phone_home_stays(theme: i32) {
+    let ui = home(theme, true);
+    stays(&ui, "Kart 02-00", (195.0, 600.0), (0.0, -500.0));
+}
+
+fn desktop_home_and_library_stay(theme: i32) {
+    let ui = home(theme, false);
     let library: Vec<SidebarItem> = (0..60)
         .map(|i| SidebarItem {
             kind: "playlist".into(),

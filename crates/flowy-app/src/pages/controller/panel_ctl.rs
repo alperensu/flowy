@@ -35,6 +35,7 @@ struct About {
 pub(super) struct PanelState {
     /// Panel şu an açık mı (Slint `AppState.panel-open` yansıması).
     open: bool,
+    /// Açık sekme: 1 sanatçı, 2 benzer, 3 ikisi birlikte (Flowtube).
     tab: i32,
     wanted: (bool, bool),
     about_gen: u64,
@@ -55,7 +56,10 @@ pub(super) struct PanelState {
 impl PanelState {
     fn requests(&mut self, phone: bool, changed: bool) -> (bool, bool) {
         let both = self.open || phone;
-        let wanted = (both || self.tab == 1, both || self.tab == 2);
+        let wanted = (
+            both || matches!(self.tab, 1 | 3),
+            both || matches!(self.tab, 2 | 3),
+        );
         let old = std::mem::replace(&mut self.wanted, wanted);
         (
             wanted.0 && (changed || !old.0),
@@ -76,6 +80,11 @@ fn plakci_tabs_request_only_visible_data_on_open_and_track_change() {
     assert_eq!(panel.requests(false, true), (false, true));
     panel.tab = 0;
     assert_eq!(panel.requests(false, true), (false, false));
+    panel.tab = 3;
+    assert_eq!(panel.requests(false, false), (true, true));
+    assert_eq!(panel.requests(false, true), (true, true));
+    panel.tab = 0;
+    assert_eq!(panel.requests(false, false), (false, false));
     assert_eq!(panel.requests(true, false), (true, true));
     panel.open = true;
     assert_eq!(panel.requests(false, false), (false, false));

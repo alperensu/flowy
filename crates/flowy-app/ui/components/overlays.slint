@@ -20,9 +20,12 @@ component MenuItemRow inherits Rectangle {
     // Alt menüde üstte arama kutusu var: Tab/ok döngüsüne -1 (kutu) katılır.
     in property <bool> searchable: false;
     // Flowfy bilgisayar menüsü: 36 px satır, 16 px simge, ad 40 px'ten başlar.
-    property <bool> duz: Theme.kind == 7 && !Phone.active;
+    property <bool> duz: Theme.akis && !Phone.active;
+    // Flowtube: 40 px satır, 20 px simge, kenardan kenara zemin.
+    property <bool> tube: Theme.kind == 9;
+    property <length> sol: root.duz && root.tube ? 16px : 12px;
     // Flowfy telefon sayfası: 22 px simge, ad satırın 58 px'inden başlar.
-    property <bool> sayfada: Theme.kind == 7 && Phone.active;
+    property <bool> sayfada: Theme.akis && Phone.active;
     property <bool> enabled: root.entry.enabled;
     property <color> fg: !root.enabled ? Theme.text-3 : root.duz && !root.entry.danger ? (ta.has-hover || root.sub-shown ? #ffffff : #ffffffe6) : root.entry.danger ? Theme.danger : Theme.text;
     callback clicked;
@@ -33,8 +36,8 @@ component MenuItemRow inherits Rectangle {
     // Satır klavye odağı aldı: panel onu görünür alana kaydırır.
     callback focused;
     // Telefon: dokunma hedefi en az 48 dp.
-    height: Phone.active ? (Theme.kind == 7 ? 48px : 52px) : root.duz ? 36px * max(1, Settings.text-scale) : 40px;
-    border-radius: root.duz ? 2px : Theme.corner(8px);
+    height: Phone.active ? (Theme.akis ? 48px : 52px) : root.duz ? (root.tube ? 40px : 36px) * max(1, Settings.text-scale) : 40px;
+    border-radius: root.duz && root.tube ? 0px : root.duz ? 2px : Theme.corner(8px);
     background: root.enabled && (ta.has-hover || root.sub-shown) ? (root.duz ? #ffffff1a : root.entry.danger ? Theme.danger.with-alpha(0.14) : Theme.pressed) : transparent;
     animate background { duration: Phone.active ? Motion.quick(Motion.menus) : Motion.instant; easing: Motion.ease; }
     accessible-role: button;
@@ -73,12 +76,18 @@ component MenuItemRow inherits Rectangle {
     }
 
     if root.entry.icon != "": Image {
-        x: root.sayfada ? 10px : 12px;
+        x: root.sayfada ? (root.tube ? 12px : 10px) : root.sol;
         y: (parent.height - self.height) / 2;
-        width: root.sayfada ? 22px : 16px;
+        width: root.sayfada ? (root.tube ? 23px : 22px) : root.duz && root.tube ? 20px : 16px;
         height: self.width;
-        colorize: root.entry.active && root.enabled ? Theme.accent-label : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? Theme.text-2 : Theme.text-3));
-        source: Theme.kind == 7 && root.entry.icon == "heart" ? @image-url("../icons/circle-plus.svg")
+        colorize: root.entry.active && root.enabled ? Theme.accent-label : (root.entry.danger && root.enabled ? root.fg : (root.enabled ? (root.tube ? Theme.text : Theme.text-2) : Theme.text-3));
+        source: root.tube && root.entry.icon == "heart" ? @image-url("../icons/begen.svg")
+            : root.tube && root.entry.icon == "heart-fill" ? @image-url("../icons/begen-dolu.svg")
+            : root.entry.icon == "sonra" ? @image-url("../icons/skip-forward.svg")
+            : root.entry.icon == "listeye" ? @image-url("../icons/list-plus.svg")
+            : root.entry.icon == "disa" && !root.tube ? @image-url("../icons/disa.svg")
+            : root.tube && (root.entry.icon == "share-2" || root.entry.icon == "disa") ? @image-url("../icons/ok-disa.svg")
+            : Theme.kind == 7 && root.entry.icon == "heart" ? @image-url("../icons/circle-plus.svg")
             : Theme.kind == 7 && root.entry.icon == "heart-fill" ? @image-url("../icons/circle-check-fill.svg")
             : Theme.kind == 7 && root.entry.icon == "download" ? @image-url("../icons/asagi-daire.svg")
             : Theme.kind == 7 && root.entry.icon == "share-2" ? @image-url("../icons/disa.svg")
@@ -123,19 +132,19 @@ component MenuItemRow inherits Rectangle {
             : root.entry.icon == "disc-3" ? @image-url("../icons/disc-3.svg")
             : @image-url("../icons/list-music.svg");
     }
-    property <length> right-pad: 12px + (root.entry.shortcut != "" ? 40px : 0px) + (root.entry.submenu ? 20px : 0px);
+    property <length> right-pad: root.sol + (root.entry.shortcut != "" ? 40px : 0px) + (root.entry.submenu ? 20px : 0px);
     Text {
-        x: root.icons ? (root.sayfada ? 50px : root.duz ? 40px : 38px) : 12px;
+        x: root.icons ? (root.sayfada ? (root.tube ? 53px : 50px) : root.duz ? (root.tube ? 52px : 40px) : 38px) : root.sol;
         width: max(0px, root.width - self.x - root.right-pad);
         text: root.entry.label;
-        font-size: root.duz ? 14px * Settings.text-scale : Phone.active ? (Theme.kind == 7 ? 16px * Settings.text-scale : Theme.fs-15) : Theme.fs-13;
+        font-size: root.duz ? 14px * Settings.text-scale : Phone.active ? (Theme.akis ? 16px * Settings.text-scale : Theme.fs-15) : Theme.fs-13;
         color: root.fg;
         vertical-alignment: center;
         overflow: elide;
     }
     // Flowfy'de kısayol yalnız satırın üstündeyken yazar.
     if root.entry.shortcut != "" && (!root.duz || ta.has-hover): Text {
-        x: root.width - 12px - (root.entry.submenu ? 20px : 0px) - 40px;
+        x: root.width - root.sol - (root.entry.submenu ? 20px : 0px) - 40px;
         width: 40px;
         text: root.entry.shortcut;
         font-size: Theme.fs-12;
@@ -145,11 +154,11 @@ component MenuItemRow inherits Rectangle {
         accessible-role: none;
     }
     if root.entry.submenu: Image {
-        x: root.width - 12px - 14px;
+        x: root.width - root.sol - 14px;
         y: (parent.height - self.height) / 2;
         width: 14px;
         height: 14px;
-        source: root.duz ? @image-url("../icons/uc.svg") : @image-url("../icons/chevron-right.svg");
+        source: root.duz && !root.tube ? @image-url("../icons/uc.svg") : @image-url("../icons/chevron-right.svg");
         colorize: root.duz ? root.fg : root.enabled ? Theme.text-2 : Theme.text-3;
         accessible-role: none;
     }
@@ -209,8 +218,9 @@ component MenuPanel inherits JellyPopup {
     in property <bool> searchable: false;
     // Alt menü değişince (başka satırın alt menüsü) arama metni sıfırlanır.
     in property <int> reset-gen: 0;
-    property <bool> duz: Theme.kind == 7;
-    property <length> head: root.searchable ? (root.duz ? 44px : 48px) : 0px;
+    property <bool> duz: Theme.akis;
+    property <bool> tube: Theme.kind == 9;
+    property <length> head: root.searchable ? (root.tube ? 52px : root.duz ? 44px : 48px) : 0px;
     height: min(list.preferred-height + root.head, root.bound - 16px);
     callback search(string);
     callback chosen(int, MenuEntry, length);
@@ -218,7 +228,7 @@ component MenuPanel inherits JellyPopup {
     callback open-sub-key(int, MenuEntry, length);
     callback close-sub-key();
 
-    border-radius: root.duz ? 4px : Theme.r-card;
+    border-radius: root.tube ? 0px : root.duz ? 4px : Theme.r-card;
     background: Theme.popup;
     border-width: Theme.border-w;
     border-color: Theme.siyah ? Theme.line-strong : Theme.glass-border;
@@ -241,8 +251,8 @@ component MenuPanel inherits JellyPopup {
     }
 
     if root.searchable: FocusScope {
-        x: root.duz ? 4px : 8px;
-        y: root.duz ? 4px : 6px;
+        x: root.tube ? 8px : root.duz ? 4px : 8px;
+        y: root.tube ? 8px : root.duz ? 4px : 6px;
         width: root.width - 2 * self.x;
         height: 36px;
         property <int> search-tick: Pages.focus-tick;
@@ -273,7 +283,7 @@ component MenuPanel inherits JellyPopup {
             width: parent.width;
             height: 36px;
             border-radius: root.duz ? 4px : Theme.corner(22px);
-            background: root.duz ? #3e3e3e : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
+            background: root.tube ? #ffffff1a : root.duz ? #3e3e3e : self.has-focus ? Theme.text.with-alpha(0.102) : Theme.text.with-alpha(0.063);
             icon: root.duz ? @image-url("../icons/search.svg") : @image-url("");
             icon-size: root.duz ? 16px : 18px;
             icon-x: root.duz ? 10px : 16px;
@@ -291,7 +301,9 @@ component MenuPanel inherits JellyPopup {
         content-width: self.width;
         content-height: list.preferred-height;
         list := VerticalLayout {
-            padding: root.duz ? 4px : 6px;
+            padding: root.tube ? 0px : root.duz ? 4px : 6px;
+            padding-top: root.tube ? 8px : self.padding;
+            padding-bottom: root.tube ? 8px : self.padding;
             spacing: 0px;
             if root.title != "" && !root.duz: Text {
                 height: 30px;
@@ -307,8 +319,9 @@ component MenuPanel inherits JellyPopup {
             for e[i] in root.entries: VerticalLayout {
                 // Grup değişince ince ayırıcı.
                 if i > 0 && root.entries[i - 1].group != e.group: Rectangle {
-                    visible: !(root.duz && Phone.active);
-                    height: !self.visible ? 0px : root.duz ? 1px : 9px;
+                    // Flowtube'da yalnız alt menüde çizgi var.
+                    visible: !(root.duz && Phone.active) && !(root.tube && root.group == "menu");
+                    height: !self.visible ? 0px : root.tube ? 13px : root.duz ? 1px : 9px;
                     Rectangle {
                         x: root.duz ? 0px : 8px;
                         width: parent.width - 2 * self.x;
@@ -335,6 +348,40 @@ component MenuPanel inherits JellyPopup {
     }
 }
 
+// Flowtube telefon menüsünün üstündeki üç kutudan biri.
+component MenuKutusu inherits Rectangle {
+    in property <MenuEntry> entry;
+    property <bool> kart: root.entry.icon == "disa";
+    border-radius: 8px;
+    background: ta.pressed ? #ffffff33 : #ffffff1a;
+    opacity: root.entry.enabled ? 1 : 0.45;
+    accessible-role: button;
+    accessible-label: root.entry.label;
+    accessible-enabled: root.entry.enabled;
+    accessible-action-default => { if root.entry.enabled { MenuState.activate(root.entry.action); } }
+    VerticalLayout {
+        alignment: center;
+        spacing: 4px;
+        Image {
+            height: 22px;
+            source: root.entry.icon == "sonra" ? @image-url("../icons/skip-forward.svg")
+                : root.kart ? @image-url("../icons/ok-disa.svg") : @image-url("../icons/list-plus.svg");
+            colorize: Theme.text;
+        }
+        Text {
+            x: 4px;
+            width: parent.width - 8px;
+            text: root.kart ? @tr("Paylaş") : root.entry.label;
+            font-size: 13px * Settings.text-scale;
+            font-weight: 500;
+            color: Theme.text;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea { enabled: root.entry.enabled; clicked => { MenuState.activate(root.entry.action); } }
+}
+
 // Telefon bağlam menüsü: tam genişlikli alt sayfa. Satırlar >= 48 dp; alt menüler yandan
 // açılmak yerine aynı sayfanın içinde "Geri" satırıyla açılır.
 component PhoneMenuSheet inherits BottomSheet {
@@ -342,19 +389,28 @@ component PhoneMenuSheet inherits BottomSheet {
     property <string> sub-title: MenuState.sub-open >= 0 && MenuState.sub-open < MenuState.entries.length ? MenuState.entries[MenuState.sub-open].label : "";
     label: MenuState.title;
     // Flowfy: başlıkta kapak, ad ve sanatçı durur.
-    property <bool> kapakli: Theme.kind == 7;
-    property <length> baslik-h: root.kapakli ? max(60px, 52px * Settings.text-scale) : 40px;
+    property <bool> kapakli: Theme.akis;
+    property <bool> tube: Theme.kind == 9;
+    // Flowtube şarkı menüsü: başlıkta beğeni çifti, altında üç kutu; bunlar listede yinelenmez.
+    property <bool> sarki: root.tube && !root.in-sub && MenuState.entries.length > 1 && (MenuState.entries[0].icon == "sonra" || MenuState.entries[1].icon == "sonra");
+    property <length> kutu-h: max(72px, 72px * Settings.text-scale);
+    pure function ustte(icon: string) -> bool {
+        return root.sarki && (icon == "sonra" || icon == "listeye" || icon == "disa" || icon == "heart" || icon == "heart-fill");
+    }
+    property <length> baslik-alt: root.tube ? 12px : 8px;
+    property <length> baslik-h: root.tube ? max(60px, 52px * Settings.text-scale) + 1px : root.kapakli ? max(60px, 52px * Settings.text-scale) : 40px;
     max-part: root.kapakli ? 0.88 : 0.78;
-    content-h: (root.in-sub ? 52px : (MenuState.title != "" ? root.baslik-h : 0px)) + (root.in-sub && MenuState.sub-search ? 52px : 0px)
+    content-h: (root.in-sub ? 52px : (MenuState.title != "" ? root.baslik-h : 0px)) + (root.sarki ? root.kutu-h + 22px : 0px) + (root.in-sub && MenuState.sub-search ? 52px : 0px)
         + list.preferred-height + 12px;
     close => { MenuState.close(); }
 
     if root.kapakli && !root.in-sub && MenuState.title != "": Rectangle {
         height: root.baslik-h;
-        property <length> yazi-x: MenuState.art.width > 0 ? 76px : 16px;
+        property <length> sol: root.tube ? 18px : 16px;
+        property <length> yazi-x: MenuState.art.width > 0 ? 60px + (root.tube ? 20px : 16px) : self.sol;
         if MenuState.art.width > 0: Rectangle {
-            x: 16px;
-            y: (parent.height - 8px - self.height) / 2;
+            x: parent.sol;
+            y: (parent.height - root.baslik-alt - self.height) / 2;
             width: 48px;
             height: 48px;
             border-radius: 4px;
@@ -364,13 +420,50 @@ component PhoneMenuSheet inherits BottomSheet {
         VerticalLayout {
             x: parent.yazi-x;
             y: 0;
-            width: parent.width - self.x - 16px;
-            height: parent.height - 8px;
+            width: parent.width - self.x - (root.sarki ? 120px : 16px);
+            height: parent.height - root.baslik-alt;
             alignment: center;
-            Text { text: MenuState.title; font-size: 16px * Settings.text-scale; color: Theme.text; overflow: elide; }
+            spacing: root.tube ? 3px : 0px;
+            Text { text: MenuState.title; font-size: 16px * Settings.text-scale; font-weight: root.tube ? 500 : 400; color: Theme.text; overflow: elide; }
             if MenuState.subtitle != "": Text { text: MenuState.subtitle; font-size: 14px * Settings.text-scale; color: Theme.text-2; overflow: elide; }
         }
+        if root.sarki: Rectangle {
+            x: parent.width - 116px;
+            y: 0;
+            width: 104px;
+            height: parent.height - root.baslik-alt;
+            for e in MenuState.entries: Rectangle {
+                property <bool> red: e.icon == "ban";
+                property <bool> dolu: e.icon == "heart-fill";
+                visible: self.red || self.dolu || e.icon == "heart";
+                x: self.red ? 0px : 56px;
+                width: 48px;
+                height: 48px;
+                accessible-role: button;
+                accessible-label: e.label;
+                accessible-action-default => { MenuState.activate(e.action); }
+                Image {
+                    width: 24px;
+                    height: 24px;
+                    source: parent.red ? @image-url("../icons/begenme.svg") : parent.dolu ? @image-url("../icons/begen-dolu.svg") : @image-url("../icons/begen.svg");
+                    colorize: Theme.text;
+                }
+                TouchArea { clicked => { MenuState.activate(e.action); } }
+            }
+        }
         Rectangle { y: parent.height - 1px; height: 1px; background: #ffffff1a; }
+    }
+    if root.sarki: Rectangle {
+        height: root.kutu-h + 22px;
+        for e in MenuState.entries: MenuKutusu {
+            property <int> sira: e.icon == "sonra" ? 0 : e.icon == "listeye" ? 1 : e.icon == "disa" ? 2 : -1;
+            visible: self.sira >= 0;
+            x: 16px + self.sira * (self.width + 8px);
+            y: 14px;
+            width: (root.width - 48px) / 3;
+            height: root.kutu-h;
+            entry: e;
+        }
     }
     if !root.kapakli && !root.in-sub && MenuState.title != "": Text {
         height: 40px;
@@ -440,7 +533,7 @@ component PhoneMenuSheet inherits BottomSheet {
                         background: Theme.text.with-alpha(0.078);
                     }
                 }
-                MenuItemRow {
+                if !root.ustte(e.icon): MenuItemRow {
                     entry: e;
                     index: i;
                     count: root.in-sub ? MenuState.sub-entries.length : MenuState.entries.length;
@@ -499,8 +592,8 @@ export component ContextMenu inherits Rectangle {
         }
     }
 
-    property <length> w: Theme.kind == 7 ? 264px : 288px;
-    property <length> sub-w: Theme.kind == 7 ? 240px : 252px;
+    property <length> w: Theme.kind == 9 ? 242px : Theme.kind == 7 ? 264px : 288px;
+    property <length> sub-w: Theme.kind == 9 ? 220px : Theme.kind == 7 ? 240px : 252px;
     property <length> margin: 8px;
     // Telefon: durum/gezinme çubuğu boşlukları (masaüstünde 0).
     in property <length> top-inset: 0px;
@@ -584,8 +677,8 @@ export component ContextMenu inherits Rectangle {
     }
 
     if !Phone.active && MenuState.sub-open >= 0 && (MenuState.sub-entries.length > 0 || MenuState.sub-search): sub := MenuPanel {
-        x: (root.sub-left ? root.px - root.sub-w + 4px : root.px + root.w - 4px) + self.offset-x;
-        property <length> rest-y: max(root.margin + root.top-inset, min(MenuState.sub-y - (Theme.kind == 7 ? 4px : 6px), root.height - root.bottom-inset - self.height - root.margin));
+        x: (root.sub-left ? root.px - root.sub-w + (Theme.kind == 9 ? 1px : 4px) : root.px + root.w - (Theme.kind == 9 ? 1px : 4px)) + self.offset-x;
+        property <length> rest-y: max(root.margin + root.top-inset, min(MenuState.sub-y - (Theme.kind == 9 ? 8px : Theme.kind == 7 ? 4px : 6px), root.height - root.bottom-inset - self.height - root.margin));
         y: self.rest-y + self.offset-y;
         // Açan satırın yanından büyür.
         origin-x: root.sub-left ? self.width : 0px;

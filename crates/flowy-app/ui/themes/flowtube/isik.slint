@@ -1,0 +1,58 @@
+import { Theme, Motion, Phone } from "../../theme.slint";
+
+// Sayfanın üstünden siyaha eriyen kapak ışığı. Görsel Rust'ta bir kez bulanıklaştırılıp koyultulur
+// (`src/flowtube.rs`): burada yalnız esnetilir, süren bir hareket yoktur.
+export global Isik {
+    // 0 ana sayfa ve kütüphane (çalan kapak), 1 liste (listenin kapağı).
+    in-out property <image> ana;
+    in-out property <image> liste;
+    in-out property <image> soz;
+    // (kapak, kip): 0 ana, 1 liste, 2 telefon sözleri, 3 telefon ana, 4 telefon listesi.
+    callback iste(image, int);
+    // Kapağın baskın rengi (arama kartının zemini).
+    pure callback renk(image) -> color;
+    // (kip, istek numarası, görsel): yalnız son isteğin görseli yerine konur.
+    callback geldi(int, int, image);
+}
+
+export component IsikZemin inherits Rectangle {
+    in property <bool> liste;
+    in property <bool> ana;
+    in property <image> kapak;
+    in property <image> liste-kapak;
+    in property <length> ana-h: 392px;
+    in property <length> liste-h: 736px;
+    in property <length> liste-kayma;
+    background: Theme.bg;
+    clip: true;
+    property <bool> tel: Phone.active;
+    function iste() {
+        if !Theme.lite { Isik.iste(root.kapak, root.tel ? 3 : 0); Isik.iste(root.liste-kapak, root.tel ? 4 : 1); }
+    }
+    init => { root.iste(); }
+    changed tel => { root.iste(); }
+    changed kapak => { if !Theme.lite { Isik.iste(root.kapak, root.tel ? 3 : 0); } }
+    changed liste-kapak => { if !Theme.lite { Isik.iste(root.liste-kapak, root.tel ? 4 : 1); } }
+    Image {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: root.ana-h;
+        source: Isik.ana;
+        image-fit: fill;
+        opacity: root.ana && !Theme.lite ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.pages; easing: Motion.ease; }
+    }
+    Image {
+        x: 0;
+        y: -root.liste-kayma;
+        width: 100%;
+        height: root.liste-h;
+        source: Isik.liste;
+        image-fit: fill;
+        opacity: root.liste && !Theme.lite ? 1 : 0;
+        visible: self.opacity > 0.01;
+        animate opacity { duration: Motion.pages; easing: Motion.ease; }
+    }
+}

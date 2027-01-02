@@ -22,7 +22,8 @@ pub fn context_name(
     track: Option<&Track>,
     library_title: impl Fn(&str) -> Option<String>,
 ) -> String {
-    let named = |name: &str| name.to_string();
+    // Albüm ve sanatçı adı dış veridir: denetim ve yön karakterleri atılır, uzunluk sınırlanır.
+    let named = |name: &str| crate::pages::ui_text(name).to_string();
     match source {
         None | Some(QueueSource::Single) => String::new(),
         Some(QueueSource::Liked) => named(t("Beğenilenler")),
@@ -152,6 +153,18 @@ mod tests {
             view_count: None,
             explicit: false,
         }
+    }
+
+    #[test]
+    fn baglam_adi_temizlenir_ve_sinirlanir() {
+        let uzun = format!("Ad\u{202E}\u{7}{}", "ş".repeat(5000));
+        let ad = context_name(
+            Some(&QueueSource::Playlist("PL1".into())),
+            None,
+            |_: &str| Some(uzun.clone()),
+        );
+        assert!(ad.starts_with("Adş"), "{ad}");
+        assert!(ad.chars().count() <= crate::pages::DISPLAY_MAX_CHARS + 1);
     }
 
     #[test]

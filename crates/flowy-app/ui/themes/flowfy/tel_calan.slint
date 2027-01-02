@@ -1,4 +1,4 @@
-import { Theme, Motion, Settings, Phone } from "../../theme.slint";
+import { ControlColors, Theme, Motion, Settings, Phone } from "../../theme.slint";
 import { AppState, AudioState, NowState, OptionSheet, Page, Pages, MenuState, SaveSheet, SettingsState } from "../../state.slint";
 import { HandoffState } from "../../components/handoff.slint";
 import { ModeButton, ShuffleButton } from "../../components/buttons.slint";
@@ -51,7 +51,7 @@ component Yuvarlak inherits Rectangle {
     KeyFocus { radius: root.cap / 2; activate => { root.clicked(); } }
 }
 
-component BeyazCal inherits Rectangle {
+export component BeyazCal inherits Rectangle {
     in property <length> cap: 64px;
     width: root.cap;
     height: root.cap;
@@ -75,8 +75,9 @@ component BeyazCal inherits Rectangle {
 }
 
 // Konum çubuğu ve altında geçen ile kalan süre. Çubuğun ekseni üst kenardan 12 px aşağıdadır.
-component TelKonum inherits Rectangle {
+export component TelKonum inherits Rectangle {
     in property <color> ray: #ffffff4d;
+    in property <length> kalinlik: Theme.track-h;
     property <int> sure: AppState.now.duration-ms;
     property <int> simdi: surgu.dragging ? surgu.shown * root.sure : AppState.position-ms;
     property <bool> kalan: SettingsState.time-remaining(true);
@@ -88,6 +89,7 @@ component TelKonum inherits Rectangle {
         knob-color: #ffffff;
         rail-color: root.ray;
         always-knob: true;
+        thickness: root.kalinlik;
         value: root.sure > 0 ? AppState.position-ms / root.sure : 0;
         enabled: AppState.now.has-track && root.sure > 0;
         label: @tr("Şarkı konumu");
@@ -95,14 +97,14 @@ component TelKonum inherits Rectangle {
     }
     Text {
         x: 0;
-        y: 22px;
+        y: Theme.kind == 9 ? 25px : 22px;
         text: surgu.dragging ? Plakci.sure(root.simdi) : AppState.position-text;
         font-size: Flowfy.yazi(12px);
         color: root.ray == #ffffff4d ? #ffffffc7 : #ffffff;
     }
     Text {
         x: parent.width - self.width;
-        y: 22px;
+        y: Theme.kind == 9 ? 25px : 22px;
         text: root.sure <= 0 ? "0:00" : root.kalan ? "−" + Plakci.sure(max(0, root.sure - root.simdi)) : AppState.now.duration-text;
         font-size: Flowfy.yazi(12px);
         color: root.ray == #ffffff4d ? #ffffffc7 : #ffffff;
@@ -121,8 +123,11 @@ component TelKonum inherits Rectangle {
 }
 
 // Karıştır, önceki, beyaz çal, sonraki, tekrarla: kenar simgeleri sütunun kenarına oturur.
-component TelTuslar inherits Rectangle {
+export component TelTuslar inherits Rectangle {
     in property <length> cap: 64px;
+    // Önceki ve sonraki simgesinin boyu; kiplerin renkleri.
+    in property <length> boy: 34px;
+    in property <ControlColors> kip: Flowfy.ak;
     property <length> ara: max(0px, (root.width - 180px) / 4);
     property <bool> var: AppState.now.has-track;
     property <length> orta: root.height / 2;
@@ -132,17 +137,17 @@ component TelTuslar inherits Rectangle {
         width: 48px;
         height: 48px;
         glyph-size: 24px;
-        colors: Flowfy.ak;
+        colors: root.kip;
         mode: AppState.now.shuffle-mode;
         enabled: root.var;
         tip: AppState.now.shuffle-mode == 2 ? @tr("Akıllı karıştır") : AppState.now.shuffle-mode == 1 ? @tr("Karıştırma açık") : @tr("Karıştırma kapalı");
         clicked => { AppState.toggle-shuffle(); }
     }
     Ak {
-        x: 41px + root.ara - self.width / 2;
+        x: 24px + root.boy / 2 + root.ara - self.width / 2;
         y: root.orta - self.height / 2;
         size: 52px;
-        icon-size: 34px;
+        icon-size: root.boy;
         enabled: root.var;
         icon: @image-url("../../icons/skip-back-fill.svg");
         label: @tr("Önceki");
@@ -150,10 +155,10 @@ component TelTuslar inherits Rectangle {
     }
     BeyazCal { x: (root.width - self.width) / 2; y: root.orta - self.height / 2; cap: root.cap; }
     Ak {
-        x: root.width - 41px - root.ara - self.width / 2;
+        x: root.width - 24px - root.boy / 2 - root.ara - self.width / 2;
         y: root.orta - self.height / 2;
         size: 52px;
-        icon-size: 34px;
+        icon-size: root.boy;
         enabled: root.var;
         icon: @image-url("../../icons/skip-forward-fill.svg");
         label: @tr("Sonraki");
@@ -165,7 +170,7 @@ component TelTuslar inherits Rectangle {
         width: 48px;
         height: 48px;
         glyph-size: 24px;
-        colors: Flowfy.ak;
+        colors: root.kip;
         kind: "repeat";
         state: AppState.now.repeat;
         badge: AppState.now.repeat == 2 ? "1" : "";
@@ -296,7 +301,7 @@ component AdYuzu inherits VerticalLayout {
     Text { text: root.artist; font-size: Flowfy.yazi(16px); color: Flowfy.soluk(Phone.landscape ? CalanTonu.ust : CalanTonu.orta, 0.78); overflow: elide; }
 }
 
-component KapakYuzu inherits Rectangle {
+export component KapakYuzu inherits Rectangle {
     in property <image> art;
     border-radius: 8px;
     clip: true;
@@ -698,17 +703,6 @@ export component TelCalanSayfa inherits Rectangle {
     property <bool> open: Phone.now-open;
     property <float> p: 0;
     property <bool> instant: false;
-    // Cihaz seçimi mini çalardan da açılır: seçimi her zaman yaşayan bu konak işler.
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.aim(14);
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     animate p { duration: root.instant ? 0ms : Motion.panels; easing: root.open ? Motion.enter : Motion.exit; }
     changed open => { root.p = root.open ? 1 : 0; }
     init => { root.p = root.open ? 1 : 0; }

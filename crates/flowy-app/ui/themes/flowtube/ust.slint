@@ -1,0 +1,216 @@
+import { Theme, Settings } from "../../theme.slint";
+import { AppState, Page, Pages, SearchState, SettingsState } from "../../state.slint";
+import { TextField } from "../../components/page_parts.slint";
+import { TipBubble } from "../../components/buttons.slint";
+import { KeyFocus } from "../../components/focus.slint";
+import { HandoffState } from "../../components/handoff.slint";
+import { Plakci } from "../plakci/durum.slint";
+import { Flowfy } from "../flowfy/parcalar.slint";
+import { Flowtube, Simge, AyarDaire } from "parcalar.slint";
+
+// Flowy adı: renkli işaret ve beyaz yazı.
+export component Marka inherits Rectangle {
+    in property <length> boy: 27px;
+    height: root.boy;
+    width: root.boy * 1713 / 523;
+    accessible-role: button;
+    accessible-label: @tr("Ana sayfa");
+    accessible-action-default => { AppState.navigate(Page.home, ""); }
+    Image { width: 100%; height: 100%; source: @image-url("../../brand/flowy-lockup-mark.svg"); }
+    Image { width: 100%; height: 100%; source: @image-url("../../brand/flowy-lockup-word.svg"); colorize: #f2f1ee; }
+    TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { AppState.navigate(Page.home, ""); } }
+    KeyFocus { radius: 8px; activate => { AppState.navigate(Page.home, ""); } }
+}
+
+// Üst çubuktaki arama kutusu: her sayfada durur, yazınca Ara sayfasını açar.
+component Arama inherits TextField {
+    // Dar pencere: kutu yalnız büyüteç (`kisa`) ya da araçların üstüne açılmış (`genis`).
+    in property <bool> kisa;
+    in property <bool> genis;
+    // Aramayı bitiren ya da sonuçlara dokunan kullanıcıya sağdaki araçlar geri verilir.
+    function topla() { if root.genis { AppState.leave-search(); } }
+    property <bool> sonucta: SearchState.touched;
+    changed sonucta => { if root.sonucta { root.topla(); } }
+    property <int> odak-iste: SearchState.focus-seq;
+    changed odak-iste => { if AppState.page == Page.search { root.focus-input(); } }
+    changed has-focus => { SearchState.ust-odak = self.has-focus; }
+    // Başka sayfada kutu boş görünür; odaklanınca son sorgu geri gelir ve seçilir.
+    bekler: AppState.page != Page.search && !root.has-focus;
+    height: 42px;
+    border-radius: 8px;
+    background: root.has-focus || (!root.bekler && root.text != "") ? #212121 : #ffffff26;
+    border-width: 1px;
+    border-color: root.has-focus ? #ffffff80 : #ffffff26;
+    icon: @image-url("../../icons/search.svg");
+    icon-size: 20px;
+    icon-x: root.kisa ? 11px : 14px;
+    simge-renk: Theme.text;
+    text-x: 50px;
+    yazi-boyu: Flowfy.yazi(16px);
+    ipucu-renk: root.kisa ? transparent : Theme.text-2;
+    end-pad: sil.visible ? 46px : 14px;
+    placeholder: @tr("Şarkı, albüm, sanatçı, liste ara");
+    text <=> SearchState.text;
+    edited(t) => {
+        if t != "" && AppState.page != Page.search { AppState.navigate(Page.search, ""); }
+        SearchState.edited(t);
+    }
+    accepted(t) => {
+        if AppState.page != Page.search { AppState.navigate(Page.search, ""); }
+        SearchState.run(t);
+        root.topla();
+    }
+    tus(e) => {
+        // Esc açılan kutuyu toplar, sorgu kalır; sağdaki araçlar geri gelir.
+        if e.text == Key.Escape && root.genis {
+            AppState.leave-search();
+            return accept;
+        }
+        if e.text == Key.DownArrow && AppState.page == Page.search && SearchState.suggestions.length > 0 {
+            Pages.request-focus("suggest", 0);
+            return accept;
+        }
+        reject
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        enabled: root.bekler || root.kisa;
+        clicked => { root.focus-input(); root.select-all(); }
+    }
+    sil := Rectangle {
+        visible: !root.bekler && !root.kisa && root.text != "";
+        x: root.width - 42px;
+        width: 36px;
+        accessible-role: button;
+        accessible-label: @tr("Temizle");
+        accessible-action-default => { root.clear(); }
+        sil-ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clear(); } }
+        Image { width: 20px; height: 20px; source: @image-url("../../icons/x.svg"); colorize: sil-ta.has-hover ? Theme.text : Theme.text-2; }
+    }
+}
+
+export component Ust inherits Rectangle {
+    in property <length> pencere-h;
+    // Kenar çubuğu 240 px sığıyor mu; sığmıyorsa menü düğmesi çekmeceyi açar.
+    in property <bool> genis;
+    in property <length> kenar-w;
+    height: 65px;
+    property <bool> calan: AppState.page == Page.now-playing;
+    property <bool> mac: Settings.titlebar && Settings.tb-style == 2;
+    property <length> bas: root.mac ? Settings.tb-margin + 3 * Settings.tb-dot-w + 2 * Settings.tb-dot-gap + Settings.tb-dot-nav-gap : 24px;
+    // Sağ öbek pencere düğmelerinin soluna yaslanır; düğmeler pencerede ya da soldaysa kenara iner.
+    property <length> sag-bosluk: Settings.titlebar && !root.mac ? 156px : 24px;
+    property <length> ayar-x: root.width - root.sag-bosluk - 32px;
+    property <length> sag-x: root.ayar-x - 124px - (Pages.offline ? 42px : 0px);
+    // Özel üst bar kapalıyken de geri ve ileri burada durur.
+    property <length> yon-x: root.bas + 24px + 18px + 88px + 12px;
+    property <length> ara-x: max(root.yon-x + 72px + 12px, min(340px, root.width * 0.266));
+    // Dar pencerede kutu yalnız büyüteçtir; odaklanınca sağdaki araçların üstüne açılır.
+    property <bool> dar: root.sag-x - 24px - root.ara-x < 180px;
+    property <bool> acik: root.dar && SearchState.ust-odak;
+    property <length> ara-w: root.acik ? root.width - root.sag-bosluk - root.ara-x : root.dar ? 42px : min(480px, root.sag-x - 24px - root.ara-x);
+    property <string> bolge: root.bas / 1px + "|" + root.ara-x / 1px + "|" + root.ayar-x / 1px;
+    function bildir() {
+        Plakci.ust-alan(root.height, root.bas - 6px, root.yon-x + 72px, root.ara-x, root.ayar-x + 32px);
+    }
+    init => { root.bildir(); }
+    changed bolge => { root.bildir(); }
+
+    // Çalan sayfasında çubuğun altı, ötekilerde kenar çubuğunun devamı çizilir.
+    if root.calan: Rectangle { y: root.height - 1px; height: 1px; background: Theme.separator; }
+    if !root.calan: Rectangle { x: root.kenar-w - 1px; width: 1px; background: Theme.separator; }
+
+    // Çekmece açıkken çubuğun boş yerine tıklamak da onu kapatır.
+    if Flowtube.cekmece: TouchArea { clicked => { Flowtube.cekmece = false; AppState.restore-focus(); } }
+
+    Simge {
+        x: root.bas - 6px;
+        y: 14px;
+        icon: @image-url("../../icons/uc-cizgi.svg");
+        icon-size: 24px;
+        tip-alta: true;
+        label: @tr("Kitaplığı daralt veya aç");
+        clicked => {
+            if root.genis {
+                AppState.sidebar-width = AppState.sidebar-width == 72px ? 280px : 72px;
+                AppState.sidebar-width-committed(AppState.sidebar-width);
+            } else { Flowtube.cekmece = !Flowtube.cekmece; }
+        }
+    }
+    Marka { x: root.bas + 42px; y: 18.5px; }
+    Simge {
+        x: root.yon-x;
+        y: 14px;
+        enabled: AppState.can-go-back;
+        icon: @image-url("../../icons/chevron-left.svg");
+        icon-size: 22px;
+        tip-alta: true;
+        label: @tr("Geri");
+        clicked => { AppState.go-back(); }
+    }
+    Simge {
+        x: root.yon-x + 36px;
+        y: 14px;
+        enabled: AppState.can-go-forward;
+        icon: @image-url("../../icons/chevron-right.svg");
+        icon-size: 22px;
+        tip-alta: true;
+        label: @tr("İleri");
+        clicked => { AppState.go-forward(); }
+    }
+
+    Arama { x: root.ara-x; y: 11px; width: root.ara-w; kisa: root.dar && !root.acik; genis: root.acik; }
+
+    if Pages.offline && !root.acik: Rectangle {
+        x: root.sag-x - 2px;
+        y: 21px;
+        width: 22px;
+        height: 22px;
+        accessible-role: text;
+        accessible-label: @tr("Çevrimdışı");
+        Image { width: 20px; height: 20px; source: @image-url("../../icons/wifi-off.svg"); colorize: Theme.danger; }
+        cev-ta := TouchArea { }
+        TipBubble { alta: true; text: @tr("Çevrimdışı"); uzerinde: cev-ta.has-hover; }
+    }
+    Simge {
+        x: root.ayar-x - 131px;
+        y: 14px;
+        visible: !root.acik;
+        icon: @image-url("../../icons/monitor-smartphone.svg");
+        icon-size: 22px;
+        active: AppState.devices-open;
+        show-dot: true;
+        tip-alta: true;
+        label: @tr("Cihazlar");
+        clicked => { AppState.devices-open = !AppState.devices-open; }
+    }
+    Simge {
+        x: root.ayar-x - 89px;
+        y: 14px;
+        visible: !root.acik;
+        icon: @image-url("../../icons/grafik.svg");
+        icon-size: 21px;
+        active: AppState.page == Page.statistics;
+        show-dot: true;
+        tip-alta: true;
+        label: @tr("İstatistikler");
+        clicked => { AppState.navigate(Page.statistics, ""); }
+    }
+    // Birlikte dinleme davet bağlantısıyla başlar; ayarları Bağlantılar bölümündedir.
+    Simge {
+        x: root.ayar-x - 48px;
+        y: 14px;
+        visible: !root.acik;
+        icon: @image-url("../../icons/user-plus.svg");
+        icon-size: 21px;
+        active: AppState.listen-together != "";
+        show-dot: true;
+        tip-alta: true;
+        label: @tr("Birlikte dinle");
+        clicked => {
+            SettingsState.aim(10);
+            AppState.navigate(Page.settings, "");
+        }
+    }
+    AyarDaire { visible: !root.acik; x: root.ayar-x; y: 16px; }
+}

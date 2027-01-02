@@ -381,18 +381,6 @@ component NpControls inherits Rectangle {
 // Alt satır: cihaz seçici (solda), paylaş + kuyruk (sağda). Cihaz seçici eşleşmiş Flowy
 // cihazlarını alt sayfada listeler ("Bu cihazda devam et"); son satır Cihazlarım ayarına gider.
 component NpLower inherits Rectangle {
-    property <int> pick-seq: OptionSheet.pick-seq;
-    changed pick-seq => {
-        // Seçim, alt sayfanın açıldığı andaki donmuş listeden Rust'ta çözülür; `true`: son satır
-        // ("Cihaz ayarları") seçildi.
-        if OptionSheet.pick-owner == "handoff" {
-            if HandoffState.sheet-pick(OptionSheet.pick-index) {
-                Phone.now-open = false;
-                SettingsState.aim(14);
-                AppState.navigate(Page.settings, "");
-            }
-        }
-    }
     // Öneri düğmesi açıkken en çok 324 px gerekir: dar ekranda düğmeler orantılı küçülür.
     property <float> fit: min(1.0, self.width / 324px);
     property <ControlColors> strong: { normal: Theme.text, secondary: Theme.text, muted: Theme.text-3, active: Theme.accent-label, hover: Theme.hover, pressed: Theme.pressed };

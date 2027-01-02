@@ -13,6 +13,8 @@ import { Drag, DropZone } from "../components/drag.slint";
 import { KitaplikUst } from "../themes/flowfy/kitaplik_genis.slint";
 import { TelKitaplikUst, TelKitapSatir } from "../themes/flowfy/telefon.slint";
 import { Flowfy } from "../themes/flowfy/parcalar.slint";
+import { Flowtube } from "../themes/flowtube/parcalar.slint";
+import { KitaplikUst as TubeKitaplikUst, TelKitaplikUst as TubeTelUst, TelKitapSatir as TubeTelSatir, TelYeni } from "../themes/flowtube/kitaplik.slint";
 
 component SpotifyImportCard inherits Rectangle {
     property <bool> help;
@@ -247,9 +249,11 @@ export component LibraryPage inherits Rectangle {
     property <bool> offline-view: Phone.active && LibraryState.offline-only && !LibraryState.in-folder;
     property <bool> narrow: root.width < 760px;
     // Flowfy geniş görünümü: üst bölümü tema çizer, kartlar 12 px içeriden başlar.
-    property <bool> duz: Theme.kind == 7 && !Phone.active;
+    property <bool> duz: Theme.akis && !Phone.active;
+    property <bool> tube: Theme.kind == 9;
+    property <length> tube-kenar: Flowtube.kenar(root.width);
     // Flowfy telefon: başlık, süzgeçler ve satırlar temanındır; satırlar kenardan kenara uzanır.
-    property <bool> tel: Theme.kind == 7 && Phone.active;
+    property <bool> tel: Theme.akis && Phone.active;
     property <int> gorunum: root.tel ? Flowfy.kitap-gorunum : LibraryState.density;
     property <length> tel-pay: root.offline-view ? 0px : root.downloads ? 8px : root.tagview ? 8px : LibraryState.status != 1 || root.gorunum < 2 ? 0px : 16px;
     // Filtre 4 (İndirilenler) ve 5 (Etiketler) kartlar yerine kendi görünümlerini kullanır.
@@ -273,13 +277,15 @@ export component LibraryPage inherits Rectangle {
         y: 0;
         height: root.duz || root.tel ? ust-ic.preferred-height : 0px;
         ust-ic := VerticalLayout {
-            if root.duz: KitaplikUst { }
-            if root.tel: TelKitaplikUst { }
+            if root.duz && !root.tube: KitaplikUst { }
+            if root.duz && root.tube: TubeKitaplikUst { kenar: root.tube-kenar; }
+            if root.tel && !root.tube: TelKitaplikUst { }
+            if root.tel && root.tube: TubeTelUst { }
         }
     }
 
     VerticalLayout {
-        padding-left: root.tel ? root.tel-pay : Phone.active ? 12px : root.duz ? (root.downloads || root.tagview ? 24px : 12px) : Theme.sp-32;
+        padding-left: root.tel ? root.tel-pay : Phone.active ? 12px : root.duz && root.tube ? root.tube-kenar : root.duz ? (root.downloads || root.tagview ? 24px : 12px) : Theme.sp-32;
         padding-right: root.duz || root.tel ? self.padding-left : Theme.sp-16;
         padding-top: root.tel ? ust.height + 6px : root.duz ? ust.height : Theme.sp-32;
         spacing: root.duz || root.tel ? Theme.sp-8 : Theme.sp-16;
@@ -730,7 +736,12 @@ export component LibraryPage inherits Rectangle {
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && root.tel && root.gorunum < 2: ListView {
             place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + root.gorunum : "";
             vertical-stretch: 1;
-            for card in LibraryState.items: TelKitapSatir { it: card; sikisik: root.gorunum == 0; }
+            for card[i] in LibraryState.items: VerticalLayout {
+                if !root.tube: TelKitapSatir { it: card; sikisik: root.gorunum == 0; }
+                if root.tube: TubeTelSatir { it: card; sikisik: root.gorunum == 0; }
+                // Son satırın ⋮ düğmesi "Yeni" düğmesinin altında kalmaz.
+                if root.tube && i == LibraryState.items.length - 1: Rectangle { height: 72px; }
+            }
         }
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 1 && !root.tel && root.gorunum < 2: ListView {
             place: AppState.page == Page.library ? "library:" + AppState.route-id + ":" + LibraryState.filter + ":" + root.gorunum : "";
@@ -796,5 +807,9 @@ export component LibraryPage inherits Rectangle {
         }
         if !root.offline-view && !root.downloads && !root.tagview && LibraryState.status == 0: Rectangle { vertical-stretch: 1; }
         if !root.offline-view && !LibraryState.in-folder && LibraryState.filter == 4 && DownloadsState.status == 0: Rectangle { vertical-stretch: 1; }
+    }
+    if root.tel && root.tube && !LibraryState.in-folder && !root.offline-view: TelYeni {
+        x: root.width - self.width - 16px;
+        y: root.height - self.height - 16px;
     }
 }
