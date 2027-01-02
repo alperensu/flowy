@@ -57,6 +57,15 @@ fn wait_saved(store: &Store, pred: impl Fn(&EqSettings) -> bool) -> EqSettings {
     }
 }
 
+/// Waits for the engine commands: a reload reports its settings before the last of them.
+fn wait_commands(sink: &RecordingSink, pred: impl Fn(&[PlayerCommand]) -> bool) {
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    while !pred(&sink.snapshot()) {
+        assert!(std::time::Instant::now() < end, "engine commands not sent");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn eq_commands(sink: &RecordingSink) -> Vec<EqParams> {
     sink.snapshot()
         .iter()
@@ -275,11 +284,10 @@ fn reload_applies_replaced_stored_settings_and_clears_removed_ones() {
         }
     };
     assert!(!s.skip_silence);
+    wait_commands(&sink, |c| {
+        matches!(c.last(), Some(PlayerCommand::SetSkipSilence(false)))
+    });
     assert_eq!(eq_commands(&sink).last().unwrap().gains_db, bas.gains_db);
-    assert!(matches!(
-        sink.snapshot().last(),
-        Some(PlayerCommand::SetSkipSilence(false))
-    ));
 
     // Everything removed: back to a flat, disabled curve.
     store.remove_settings(&[keys::AUDIO_EQ]).unwrap();
@@ -291,7 +299,9 @@ fn reload_applies_replaced_stored_settings_and_clears_removed_ones() {
         }
     };
     assert_eq!(s.eq, EqSettings::default());
-    assert!(eq_commands(&sink).last().unwrap().is_flat());
+    wait_commands(&sink, |_| {
+        eq_commands(&sink).last().is_some_and(|p| p.is_flat())
+    });
 }
 
 // ---- speed / pitch, loop, per-device EQ, saved presets, crossfeed, smart transitions ----

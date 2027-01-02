@@ -72,7 +72,7 @@ fn gonder(kuyruk: &Arc<Mutex<Kuyruk>>, kip: usize, is: Is) {
     if let Err(hata) = acildi {
         crate::diag::log("kapak-isigi", hata);
         // Bekleyen kapak sırada kalır; sonraki istek işçiyi yeniden açmayı dener.
-        kilit(&kuyruk).calisiyor = false;
+        kilit(kuyruk).calisiyor = false;
     }
 }
 

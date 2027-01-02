@@ -50,7 +50,9 @@ fn row_and_card_covers_skip_rounded_clip_in_light_mode() {
 #[test]
 fn header_shadow_and_tint_gradient_are_off_in_light_mode() {
     assert!(DETAIL_COVER.contains("drop-shadow-blur: Theme.lite ? 0px : Theme.elevation(24px);"));
-    assert!(ARTIST.contains("background: Theme.lite ? DetailState.tint.with-alpha(0.14) :"));
+    assert!(
+        ARTIST.contains(": Theme.lite ? DetailState.tint.with-alpha(0.14) : @linear-gradient(")
+    );
 }
 
 #[test]
@@ -60,7 +62,7 @@ fn sidebar_thumbnails_skip_scale_and_round_clip_in_light_mode() {
     assert!(SIDEBAR.contains("transform-scale: Theme.lite ? 1.0 :"));
     assert!(SIDEBAR.contains("clip: !Theme.lite || root.item.kind == \"artist\";"));
     // Şarkı satırı kapağının üzerine gelme yakınlaşması da hafif modda kapalı.
-    assert!(
-        PAGE_PARTS.contains("transform-scale: root.hot && !Theme.lite && !root.duz ? 1.08 : 1.0;")
-    );
+    assert!(PAGE_PARTS.contains(
+        "transform-scale: root.hot && !Theme.lite && !root.duz && !root.tube ? 1.08 : 1.0;"
+    ));
 }
