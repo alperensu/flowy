@@ -235,6 +235,8 @@ pub enum PlayerEvent {
     /// The speed beat matching plays the current song at, in thousandths: sent with the
     /// position while it is not the user's, and once more when it is again.
     PlayingSpeed {
+        /// The stream the listener hears: the load id, or the preload id that took over.
+        id: u64,
         milli: u32,
     },
     State(PlaybackState),
@@ -809,6 +811,8 @@ impl Engine {
             self.emit(PlayerEvent::TakeOver { id: successor });
         }
         self.emit(PlayerEvent::TrackEnded);
+        // The successor is what is heard from here: its speed counts from this boundary.
+        self.emit_playing_speed();
         self.near_end_sent = false;
         self.set_loop(None);
         if self.mixer.current().is_none() && self.ends.is_empty() && !self.loading_current {
@@ -1658,7 +1662,17 @@ impl Engine {
         if self.mixer.is_fading() {
             return;
         }
-        let wanted = self.wanted_beat(rate);
+        let mut wanted = self.wanted_beat(rate);
+        // The mixer thread builds no stretcher: an incoming song that has none prepared keeps
+        // its own speed, with a normal crossfade.
+        if wanted.is_some_and(|w| w.1 != 1.0)
+            && self
+                .mixer
+                .next_mut()
+                .is_some_and(|n| !n.can_set_exact_speed())
+        {
+            wanted = None;
+        }
         if wanted.is_none() && self.beat_planned == 0 {
             return;
         }
@@ -1968,14 +1982,28 @@ impl Engine {
                 });
             }
         }
-        let matched = self
+        self.emit_playing_speed();
+    }
+
+    /// Reports the speed of the heard stream while beat matching plays it at its own, and once
+    /// more when the user's is back.
+    fn emit_playing_speed(&mut self) {
+        // Between the mixer's switch and the heard take-over the mixer holds the successor:
+        // its speed says nothing about what is heard.
+        if self.heard_id == 0 || self.heard_id != self.stream_id {
+            return;
+        }
+        let Some((matched, speed)) = self
             .mixer
             .current()
-            .is_some_and(|c| c.exact_speed().is_some());
+            .map(|c| (c.exact_speed().is_some(), c.speed()))
+        else {
+            return;
+        };
         if matched || self.beat_speed_told {
-            let speed = self.mixer.current().map_or(1.0, Tuned::speed);
             self.beat_speed_told = matched;
             self.emit(PlayerEvent::PlayingSpeed {
+                id: self.heard_id,
                 milli: (speed * 1000.0).round() as u32,
             });
         }
@@ -2859,13 +2887,20 @@ mod tests {
         let told = |rx: &Receiver<PlayerEvent>| {
             rx.try_iter()
                 .filter_map(|ev| match ev {
-                    PlayerEvent::PlayingSpeed { milli } => Some(milli),
+                    PlayerEvent::PlayingSpeed { id, milli } => Some((id, milli)),
                     _ => None,
                 })
                 .last()
         };
         e.emit_position();
-        assert_eq!(told(&ev_rx), Some(1_020));
+        assert_eq!(told(&ev_rx), Some((9, 1_020)));
+        // The mixer has switched but the listener still hears the old song: nothing is said
+        // until the boundary, where the successor's speed is reported under its own id.
+        e.stream_id = 1;
+        e.emit_position();
+        assert_eq!(told(&ev_rx), None);
+        e.end_heard(1);
+        assert_eq!(told(&ev_rx), Some((1, 1_020)));
         e.beat_ramp = Some((speed, 0));
         e.produced = 4 * 48_000;
         e.ramp_beat_speed(48_000);
@@ -2876,9 +2911,59 @@ mod tests {
         assert_eq!(e.mixer.current().unwrap().exact_speed(), None);
         assert_eq!(e.beat_ramp, None);
         e.emit_position();
-        assert_eq!(told(&ev_rx), Some(1_000));
+        assert_eq!(told(&ev_rx), Some((1, 1_000)));
         e.emit_position();
         assert_eq!(told(&ev_rx), None);
+    }
+
+    #[test]
+    fn matching_switched_on_after_the_preload_leaves_that_transition_alone() {
+        let _serial = LOCAL_OPENER.lock().unwrap_or_else(|p| p.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("one"), tiny_wav(3.0)).unwrap();
+        std::fs::write(dir.path().join("two"), tiny_wav(3.0)).unwrap();
+        crate::local::install(Arc::new(OneDir(dir.path().to_path_buf())));
+        let local = |id: &str| crate::local::stream_for(id, 1, Some("wav"));
+        let (_cmd_tx, cmd_rx) = unbounded();
+        let (ev_tx, _ev_rx) = unbounded();
+        let mut e = Engine::with_output(EngineConfig::default(), cmd_rx, ev_tx, None, 48_000, 2);
+        e.headless = true;
+        e.handle(PlayerCommand::SetCrossfadeMs(1_000));
+        e.handle(PlayerCommand::Load {
+            stream: local("one"),
+            start_ms: 0,
+            autoplay: true,
+            id: 9,
+        });
+        wait_loaded(&mut e);
+        e.handle(PlayerCommand::Preload {
+            stream: local("two"),
+            id: 1,
+        });
+        let grid = |period_ms| BeatGrid {
+            period_ms,
+            anchor_ms: 0.0,
+        };
+        e.handle(PlayerCommand::SetBeatCue {
+            id: 1,
+            cue: Some((grid(500.0), grid(510.0))),
+        });
+        let (token, reader) = e
+            .prime_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a local file is primed at once");
+        let prime = e.primes[0].as_mut().expect("priming");
+        assert_eq!(prime.token, token);
+        prime.ready = true;
+        prime.reader = reader;
+        e.prepare_next();
+        wait_loaded(&mut e);
+        e.handle(PlayerCommand::SetBeatMatch(true));
+        assert!(e.wanted_beat(48_000).is_some());
+        e.plan_beat(48_000);
+        let next = e.mixer.next_mut().expect("next");
+        assert_eq!((next.exact_speed(), next.is_stretching()), (None, false));
+        assert_eq!(e.beat_planned, 0);
     }
 
     #[test]

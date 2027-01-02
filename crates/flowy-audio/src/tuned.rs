@@ -135,18 +135,23 @@ impl<S: FrameSource> Tuned<S> {
         }
     }
 
+    /// Whether [`Tuned::set_exact_speed`] has a stretcher to use.
+    pub fn can_set_exact_speed(&self) -> bool {
+        self.st.is_some() || self.spare.is_some()
+    }
+
     /// Plays at `speed` (pitch kept) without touching the user's values; 1.0 ends it and the
-    /// user's own speed is back in force. Only used while that speed is 1.0.
+    /// user's own speed is back in force. Only used while that speed is 1.0. Called on the
+    /// mixer thread, so it allocates nothing: without a stretcher or a spare it does nothing.
     pub fn set_exact_speed(&mut self, speed: f64) {
-        self.exact = (speed != 1.0).then_some(speed);
-        if self.exact.is_some() && self.st.is_none() {
-            let mut st = self
-                .spare
-                .take()
-                .map_or_else(|| Stretching::new(self.rate, self.ch, self.tune), |s| s.st);
+        if speed != 1.0 && self.st.is_none() {
+            let Some(SpareStretch { mut st, .. }) = self.spare.take() else {
+                return;
+            };
             st.stretch.set_tune(self.tune);
             self.st = Some(st);
         }
+        self.exact = (speed != 1.0).then_some(speed);
         if let Some(st) = &mut self.st {
             match self.exact {
                 Some(speed) => st.stretch.set_exact_speed(speed),
@@ -193,11 +198,10 @@ impl<S: FrameSource> Tuned<S> {
         self.ch = channels.max(1);
         self.st = None;
         self.spare = None;
+        // The spare was for the old format: back to the user's speed.
+        self.exact = None;
         self.limit = None;
         self.set_tune(self.tune);
-        if let Some(speed) = self.exact {
-            self.set_exact_speed(speed);
-        }
     }
 
     /// Uzatma sırasında kaynaktan en çok bu kadar kare okunur (döngü B'yi geçmez).
@@ -426,6 +430,7 @@ mod tests {
     #[test]
     fn an_exact_speed_is_not_snapped_and_gives_way_to_the_users_speed() {
         let mut t = Tuned::new(Tone::new(440.0, 96_000), RATE, 1, Tune::default());
+        t.give_spare(SpareStretch::new(RATE, 1));
         t.set_exact_speed(0.97);
         assert_eq!(t.speed(), 0.97);
         // The same user values again (the core resends them) leave it alone.
@@ -437,6 +442,17 @@ mod tests {
         t.set_exact_speed(0.98);
         t.set_tune(speed(1.25));
         assert_eq!((t.exact_speed(), t.speed()), (None, 1.25));
+    }
+
+    #[test]
+    fn without_a_prepared_stretcher_an_exact_speed_is_ignored() {
+        let mut t = Tuned::new(Tone::new(440.0, 96_000), RATE, 1, Tune::default());
+        // A spare of another format is not kept either.
+        t.give_spare(SpareStretch::new(RATE, 2));
+        assert!(!t.can_set_exact_speed());
+        t.set_exact_speed(0.98);
+        assert_eq!((t.exact_speed(), t.speed()), (None, 1.0));
+        assert!(!t.is_stretching());
     }
 
     #[test]
