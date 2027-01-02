@@ -363,7 +363,7 @@ export component TelAna inherits Rectangle {
 // Kütüphanenin sabit bölümü: ad ve eylemler, süzgeçler, sıralama satırı.
 export component TelKitaplikUst inherits VerticalLayout {
     property <bool> kartli: LibraryState.in-folder || (!LibraryState.offline-only && LibraryState.filter != 4 && LibraryState.filter != 5);
-    property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra")];
+    property <[string]> siralar: [@tr("Son çalınanlar"), @tr("Alfabetik"), @tr("Oluşturulma"), @tr("Oluşturan"), @tr("Özel sıra"), @tr("En çok dinlenenler")];
     alignment: start;
     if !LibraryState.in-folder: TelUst {
         text: @tr("Kütüphane");
@@ -499,7 +499,7 @@ export component TelKitaplikUst inherits VerticalLayout {
         padding-right: 3px;
         sirala := Rectangle {
             horizontal-stretch: 1;
-            property <string> ad: root.siralar[clamp(LibraryState.sort, 0, 4)];
+            property <string> ad: root.siralar[clamp(LibraryState.sort, 0, 5)];
             accessible-role: button;
             accessible-label: @tr("Sırala") + ": " + self.ad;
             accessible-action-default => { sirala.ac(); }
@@ -507,7 +507,7 @@ export component TelKitaplikUst inherits VerticalLayout {
                 if LibraryState.sort == 4 {
                     OptionSheet.show("lib-sort", @tr("Sırala"), root.siralar, LibraryState.sort);
                 } else {
-                    OptionSheet.show("lib-sort-genis", @tr("Sırala"), [root.siralar[0], root.siralar[1], root.siralar[2], root.siralar[3], root.siralar[4], LibraryState.descending ? @tr("Sırayı ters çevir") + " ↓" : @tr("Sırayı ters çevir") + " ↑"], LibraryState.sort);
+                    OptionSheet.show("lib-sort-genis", @tr("Sırala"), [root.siralar[0], root.siralar[1], root.siralar[2], root.siralar[3], root.siralar[4], root.siralar[5], LibraryState.descending ? @tr("Sırayı ters çevir") + " ↓" : @tr("Sırayı ters çevir") + " ↑"], LibraryState.sort);
                 }
             }
             HorizontalLayout {

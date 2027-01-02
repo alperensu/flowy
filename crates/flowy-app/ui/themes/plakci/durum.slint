@@ -40,8 +40,14 @@ export global Plakci {
     // Raf süzgeci: 0 tümü, 1 listeler, 2 sanatçılar, 3 albümler, 4 indirilenler;
     // 11–13 türün yalnız indirilenleri (Flowfy).
     in-out property <int> suzgec;
-    // 0 son çalınanlar, 1 alfabetik.
-    in-out property <int> sirala;
+    // 0 son çalınanlar, 1 alfabetik, 2 en çok dinlenenler (varsayılan).
+    in-out property <int> sirala: 2;
+    pure public function sirala-adi(s: int) -> string {
+        return s == 0 ? @tr("Son çalınanlar") : s == 1 ? @tr("Alfabetik") : @tr("En çok dinlenenler");
+    }
+    public function sirala-sonraki() {
+        self.sirala = self.sirala == 2 ? 0 : self.sirala == 0 ? 1 : 2;
+    }
     in-out property <int> acik-klasor;
     // Plak göbeği: köşeleri görsele işlenmiş daire kapak.
     in-out property <image> gobek;

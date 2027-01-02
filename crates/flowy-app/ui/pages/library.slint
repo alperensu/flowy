@@ -235,8 +235,10 @@ export component LibraryPage inherits Rectangle {
     changed pick-seq => {
         if OptionSheet.pick-owner == "lib-sort" {
             LibraryState.set-sort(OptionSheet.pick-index);
+        } else if OptionSheet.pick-owner == "lib-sort-kisa" {
+            LibraryState.set-sort(OptionSheet.pick-index == 0 ? 5 : OptionSheet.pick-index - 1);
         } else if OptionSheet.pick-owner == "lib-sort-genis" {
-            if OptionSheet.pick-index == 5 {
+            if OptionSheet.pick-index == 6 {
                 LibraryState.descending = !LibraryState.descending;
                 LibraryState.filter-items();
             } else { LibraryState.set-sort(OptionSheet.pick-index); }
@@ -448,6 +450,15 @@ export component LibraryPage inherits Rectangle {
                     vertical-alignment: center;
                 }
                 if LibraryState.filter < 4: Chip {
+                    text: @tr("En çok dinlenenler");
+                    selected: LibraryState.sort == 5;
+                    liquid: true;
+                    glide: sort-pill.stage;
+                    lens: sort-pill.lens;
+                    place(s, x, y, w, h) => { sort-pill.place(s, x, y, w, h); }
+                    clicked => { LibraryState.set-sort(5); }
+                }
+                if LibraryState.filter < 4: Chip {
                     text: @tr("Son çalınanlar");
                     selected: LibraryState.sort == 0;
                     liquid: true;
@@ -543,10 +554,10 @@ export component LibraryPage inherits Rectangle {
             phone-pill := LiquidPill { }
             phone-chips := HorizontalLayout {
                 spacing: 6px;
-                // Sıralama (Son / Alfabetik / Oluşturulma): alt sayfa açar.
+                // Sıralama (En çok / Son / Alfabetik / Oluşturulma): alt sayfa açar.
                 if LibraryState.filter < 4: Chip {
-                    text: @tr("Sırala") + ": " + [@tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")][clamp(LibraryState.sort, 0, 2)];
-                    clicked => { OptionSheet.show("lib-sort", @tr("Sırala"), [@tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")], LibraryState.sort); }
+                    text: @tr("Sırala") + ": " + (LibraryState.sort == 5 ? @tr("En çok dinlenenler") : [@tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")][clamp(LibraryState.sort, 0, 2)]);
+                    clicked => { OptionSheet.show("lib-sort-kisa", @tr("Sırala"), [@tr("En çok dinlenenler"), @tr("Son"), @tr("Alfabetik"), @tr("Oluşturulma")], LibraryState.sort == 5 ? 0 : LibraryState.sort + 1); }
                 }
                 Chip {
                     text: @tr("Tümü");

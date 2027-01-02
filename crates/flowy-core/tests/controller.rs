@@ -2477,6 +2477,7 @@ fn restore_queue_loads_paused_at_position_and_reports_source() {
         start: 0,
         source: QueueSource::Album("al".into()),
         position_ms: 7_000,
+        from_source: Vec::new(),
     });
     r.wait_event("paused with album source", |e| {
         matches!(e, CoreEvent::NowPlaying(n)
@@ -2508,6 +2509,7 @@ fn restore_queue_is_ignored_once_something_is_queued() {
         start: 0,
         source: QueueSource::Single,
         position_ms: 0,
+        from_source: Vec::new(),
     });
     r.handle.send(AppCommand::SetVolume(0.5));
     std::thread::sleep(Duration::from_millis(300));
@@ -2525,6 +2527,7 @@ fn restore_with_an_unplayable_first_track_loads_the_next_paused() {
         start: 0,
         source: QueueSource::Single,
         position_ms: 5_000,
+        from_source: Vec::new(),
     });
     let c = r.sink.wait_for(
         "load b",
@@ -2550,6 +2553,7 @@ fn restored_queue_stays_paused_after_decoder_error_and_skips_until_play() {
         start: 0,
         source: QueueSource::Search,
         position_ms: 0,
+        from_source: Vec::new(),
     });
     let load = |id| {
         r.sink.wait_for("restore load", |c| {
@@ -2600,6 +2604,7 @@ fn ending_a_preview_rearms_the_restore_latch() {
         start: 0,
         source: QueueSource::Search,
         position_ms: 0,
+        from_source: Vec::new(),
     });
     let load = |id: &str| {
         r.sink.wait_for("load", |c| {
@@ -2666,6 +2671,7 @@ fn play_pressed_while_a_restored_track_resolves_is_not_lost() {
         start: 0,
         source: QueueSource::Single,
         position_ms: 2_000,
+        from_source: Vec::new(),
     });
     r.wait_event(
         "paused",
@@ -3399,6 +3405,7 @@ fn a_restored_queue_is_not_shuffled_again_at_startup() {
         start: 0,
         source: QueueSource::Album("al".into()),
         position_ms: 0,
+        from_source: Vec::new(),
     });
     let e = r.wait_event(
         "restored queue",
@@ -3427,6 +3434,7 @@ fn a_fully_blocked_saved_queue_leaves_shuffle_enabled() {
         start: 0,
         source: QueueSource::Album("al".into()),
         position_ms: 0,
+        from_source: Vec::new(),
     });
     r.play(&["a", "b", "c"]);
     let now = r.wait_event(
@@ -4327,4 +4335,80 @@ fn a_privately_played_track_does_not_leak_position_handoff_or_cache_metadata() {
         matches!(e, CoreEvent::OfflineReadyChanged)
     });
     assert_eq!(r.store.audio_cache_tracks_count(), 1);
+}
+
+fn album() -> QueueSource {
+    QueueSource::Album("MPREb_x".into())
+}
+
+fn meta(source: QueueSource) -> AppCommand {
+    AppCommand::PlayedMeta {
+        source,
+        title: "Albüm Adı".into(),
+        subtitle: "Biri".into(),
+        art_url: "http://art".into(),
+    }
+}
+
+#[test]
+fn an_accepted_context_is_recorded_as_played_whoever_started_it() {
+    let r = rig();
+    let recorded = |source: QueueSource| {
+        r.wait_event(
+            "çalınan kaynak",
+            |e| matches!(e, CoreEvent::SourcePlayed(s) if *s == source),
+        );
+    };
+    let play = |source: QueueSource| {
+        r.handle.send(AppCommand::PlayContext {
+            tracks: vec![common::track("a")],
+            start: 0,
+            source,
+        });
+    };
+    r.handle.send(meta(album()));
+    play(album());
+    recorded(album());
+    let row = r.store.played_sources().unwrap().remove(0);
+    assert_eq!(
+        (row.kind.as_str(), row.key.as_str(), row.title.as_str()),
+        ("album", "MPREb_x", "Albüm Adı")
+    );
+    // Ad bilgisi olmadan başlatan (araç ekranı, ajan) da kaydedilir; başka kaynağın adı
+    // ona yazılmaz.
+    r.handle.send(meta(album()));
+    let artist = QueueSource::Artist("UC1".into());
+    play(artist.clone());
+    recorded(artist);
+    let rows = r.store.played_sources().unwrap();
+    assert!(rows.iter().any(|p| p.key == "UC1" && p.title.is_empty()));
+}
+
+#[test]
+fn nothing_is_recorded_for_a_choice_that_did_not_start() {
+    let r = rig();
+    r.store.hide_artist(None, "Bad").unwrap();
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![common::track_by("a", "Bad")],
+        start: 0,
+        source: album(),
+    });
+    r.handle.send(AppCommand::PlayContext {
+        tracks: Vec::new(),
+        start: 0,
+        source: album(),
+    });
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    listen_from(&r, &["b"], album());
+    assert!(r.store.played_sources().unwrap().is_empty());
+}
+
+#[test]
+fn an_automatic_pause_keeps_a_pending_choice_and_a_preview_replaces_it() {
+    let r = rig();
+    let ticket = r.handle.begin_play_request();
+    assert!(r.handle.try_send_automatic(AppCommand::Pause));
+    assert_eq!(r.handle.play_requests(), ticket);
+    r.handle.send(AppCommand::Preview(common::track("p")));
+    assert_ne!(r.handle.play_requests(), ticket);
 }

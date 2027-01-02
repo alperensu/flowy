@@ -147,6 +147,7 @@ fn drag_states_render_cleanly() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     slint::platform::set_platform(Box::new(TestPlatform(window.clone()))).expect("platform");
     let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
     ui.global::<Settings>().set_motion_level(0);
     ui.show().expect("göster");
     let app = ui.global::<AppState>();
@@ -455,6 +456,7 @@ fn jelly_frames_1280() {
     }))
     .expect("platform");
     let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
     ui.show().expect("göster");
     window.set_size(PhysicalSize::new(w, h));
     let app = ui.global::<AppState>();
@@ -541,6 +543,7 @@ fn jelly_frames_1280() {
 fn animation_options_gate_the_live_properties_individually() {
     i_slint_backend_testing::init_no_event_loop();
     let ui = AppWindow::new().expect("pencere");
+    flowy_app::plakci::wire(&ui);
     let a = ui.global::<Animations>();
     let g = ui.global::<Settings>();
     macro_rules! gate {

@@ -286,6 +286,9 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Pinned rows ordered by dragging (see library.rs `pinned`). NULL: no saved place, the pin
     // follows the ones with a place in `seq` order.
     ("pins", "pin_order", "INTEGER"),
+    // Listens counted per source, for the "most listened" order (see library.rs
+    // `count_source_play`). Older builds insert without it and get 0.
+    ("played_sources", "plays", "INTEGER NOT NULL DEFAULT 0"),
     // When the track entered the playlist (store clock). NULL on rows from older versions:
     // shuffle treats them as older than any dated row, in position order.
     ("playlist_tracks", "added_at", "INTEGER"),
@@ -400,6 +403,7 @@ const ENSURED_INDEXES: &[&str] = &[
         subtitle TEXT,
         art_url TEXT,
         played_at INTEGER NOT NULL,
+        plays INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (kind, key)
     ) WITHOUT ROWID;",
     // Ortak hesap: one id per playlist and per entry, one active device per phone identity, one
@@ -1585,6 +1589,42 @@ mod tests {
         assert_eq!(pins, [("al".to_string(), None), ("ar".to_string(), None)]);
         conn.execute(
             "INSERT INTO played_sources (kind, key, played_at) VALUES ('album', 'al', 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn play_counts_are_added_to_an_existing_table_without_a_version_bump() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("flowy.db");
+        {
+            let mut conn = Connection::open(&path).unwrap();
+            migrate(&mut conn).unwrap();
+            // Önceki sürümün tablosu: `plays` yok.
+            conn.execute("ALTER TABLE played_sources DROP COLUMN plays", [])
+                .unwrap();
+            conn.execute(
+                "INSERT INTO played_sources (kind, key, played_at) VALUES ('album', 'al', 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let mut conn = Connection::open(&path).unwrap();
+        migrate(&mut conn).unwrap();
+        migrate(&mut conn).unwrap();
+        let version: usize = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATIONS.len());
+        let plays: i64 = conn
+            .query_row("SELECT plays FROM played_sources", [], |r| r.get(0))
+            .unwrap();
+        // Geçmiş için sayı uydurulmaz.
+        assert_eq!(plays, 0);
+        // Eski sürümün sütunsuz eklemesi de geçer.
+        conn.execute(
+            "INSERT INTO played_sources (kind, key, played_at) VALUES ('album', 'b', 2)",
             [],
         )
         .unwrap();

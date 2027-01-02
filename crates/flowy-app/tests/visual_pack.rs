@@ -408,6 +408,18 @@ fn side_item(kind: &str, title: &str, sub: &str, art: Image, pinned: bool) -> Si
     }
 }
 
+/// Uygulamada kenar çubuğunun satır sırasını Rust kurar (`Plakci.raf`); burada klasörsüz karşılığı.
+fn raf_doldur(ui: &VisualHarness, adet: usize) {
+    let satirlar = (0..adet)
+        .map(|i| Sirt {
+            index: i as i32,
+            sira: -1,
+            ..Default::default()
+        })
+        .collect();
+    ui.global::<Plakci>().set_raf(model(satirlar));
+}
+
 #[test]
 fn visual_pack_screens() {
     let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
@@ -604,6 +616,7 @@ fn visual_pack_screens() {
         ),
     ];
     app.set_library(model(pinned.iter().chain(&lists).cloned().collect()));
+    raf_doldur(&ui, pinned.len() + lists.len());
     app.set_page(Page::Playlist);
     app.set_route_id("local:16. Çalma Listem".into());
     ui.set_scene(2);
@@ -642,6 +655,7 @@ fn visual_pack_screens() {
             false,
         ));
     }
+    raf_doldur(&ui, many.len());
     app.set_library(model(many));
     for (w, name) in [
         (232.0f32, "gorsel-kenar-alcak-genis"),
@@ -661,6 +675,7 @@ fn visual_pack_screens() {
         );
     }
     app.set_library(model(pinned.iter().chain(&lists).cloned().collect()));
+    raf_doldur(&ui, pinned.len() + lists.len());
 
     // Hafif mod: kırpma ve ölçek kapalıyken de satırlar düzgün.
     ui.global::<Settings>().set_light_mode(true);

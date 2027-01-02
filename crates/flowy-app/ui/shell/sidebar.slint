@@ -12,6 +12,8 @@ import { ImportState } from "../pages/import.slint";
 import { Drag, DropZone, DropLine } from "../components/drag.slint";
 import { LibraryState } from "../state.slint";
 import { TextField, EqBars } from "../components/page_parts.slint";
+import { CoverPlay } from "../components/cover_play.slint";
+import { Plakci } from "../themes/plakci/durum.slint";
 
 component NavItem inherits Rectangle {
     in property <image> icon;
@@ -282,6 +284,13 @@ component LibraryRowBody inherits Rectangle {
             }
         }
     }
+    if !root.compact: CoverPlay {
+        x: art.x + (art.width - self.width) / 2;
+        y: art.y + (art.height - self.height) / 2;
+        item: root.item;
+        row-hover: ta.has-hover;
+        playing: root.playing;
+    }
     KeyFocus {
         radius: 8px;
         has-menu: true;
@@ -394,12 +403,113 @@ export component LibraryRow inherits Rectangle {
     }
 }
 
+// Klasör satırı: tıklayınca açar/kapatır, üstünde bekletilen sürükleme klasörü açar, bırakılan
+// liste klasöre girer (şarkılar klasörde yeni liste olur).
+component SideFolderRow inherits Rectangle {
+    in property <string> name;
+    in property <int> lists;
+    in property <int> folder;
+    in property <bool> open;
+    in property <bool> compact;
+    in property <length> clip-top;
+    in property <length> clip-bottom;
+    // Klavyeyle açıp kapatınca satırlar yeniden kurulur; odak bu klasöre geri döner.
+    in property <bool> refocus;
+    callback toggle(bool);
+    // Odak isteği tek kullanımlıktır: satır alınca ya da odak başka yere gidince düşer.
+    callback refocus-done();
+    init => {
+        if root.refocus {
+            keys.focus();
+            root.refocus-done();
+        }
+    }
+    property <bool> focused: keys.has-focus;
+    changed focused => { if !self.focused { root.refocus-done(); } }
+    property <length> thumb: Theme.kind == 0 ? (!root.compact && LibraryState.density == 0 ? 24px : 32px) : 40px;
+    height: root.thumb + 12px;
+    border-radius: Theme.corner(8px);
+    background: ta.has-hover && !Drag.active ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.name + ", " + @tr("{n} liste" | "{n} liste" % root.lists);
+    accessible-expandable: true;
+    accessible-expanded: root.open;
+    accessible-action-default => { root.toggle(true); }
+
+    Image {
+        x: root.compact ? (root.width - self.width) / 2 : (Theme.kind == 0 ? 12px : 6px) + (root.thumb - self.width) / 2;
+        width: 20px;
+        height: 20px;
+        source: root.open ? @image-url("../icons/folder-open.svg") : @image-url("../icons/folder.svg");
+        colorize: Theme.text-2;
+    }
+    if !root.compact: Text {
+        x: (Theme.kind == 0 ? 12px : 6px) + root.thumb + 12px;
+        width: root.width - self.x - 28px;
+        height: 100%;
+        text: root.name;
+        font-family: Theme.font-text;
+        font-size: Theme.kind == 0 ? Theme.fs-15 : Theme.fs-13;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    if !root.compact: Image {
+        x: root.width - 24px;
+        width: 16px;
+        height: 16px;
+        source: root.open ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
+        colorize: Theme.text-3;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { if !Drag.blocks-click { root.toggle(false); } }
+    }
+    keys := KeyFocus {
+        radius: 8px;
+        activate => { root.toggle(true); }
+    }
+    Timer {
+        interval: 600ms;
+        // Yalnız görünen bantta: başlığın altına kaymış satır kendiliğinden açılmaz.
+        running: !root.open && Drag.y >= root.clip-top && Drag.y < root.clip-bottom
+            && Drag.inside(root.absolute-position.x, root.absolute-position.y, root.width, root.height);
+        triggered => { root.toggle(false); }
+    }
+    if Drag.active: DropZone {
+        width: 100%;
+        height: 100%;
+        clip-top: root.clip-top;
+        clip-bottom: root.clip-bottom;
+        owner: "side-folder-" + root.folder;
+        target: "folder";
+        target-id: root.folder;
+        target-name: root.name;
+    }
+}
+
 // Cam kenar çubuğu: Ana sayfa, Ara, Kütüphane + sabitlenenler + listeler.
 // Rotalar: beğenilenler `playlist/liked`, yerel liste `playlist/local:N`.
 // Dar pencerede (compact) 68 px ikon rayına daralır.
 export component Sidebar inherits GlassPanel {
     in property <bool> compact;
     property <bool> filter-open: AppState.sidebar-filter-open;
+    // Liste sırası ve klasör kutuları raf temalarıyla ortaktır (Plakci.raf); kitaplık içeriği
+    // değişince Rust yeniler, buradakiler yalnız görünümün girdileri. Boş raf yeniden istenir:
+    // tema değişimi rafı siler.
+    property <string> veri: AppState.library.length + "|" + AppState.sidebar-query + "|" + Plakci.acik-klasor + "|" + (Plakci.raf.length == 0 ? "bos" : "dolu");
+    // Klavyeyle açılan/kapatılan klasör (0 = yok). Yalnız o işlemin yeniden kurduğu satırlar
+    // odağı alır; sonraki kitaplık yenilemeleri odağı taşımaz.
+    property <int> focus-folder;
+    Timer {
+        interval: 300ms;
+        running: root.focus-folder != 0;
+        triggered => { root.focus-folder = 0; }
+    }
+    property <string> query: AppState.sidebar-query;
+    changed query => { root.focus-folder = 0; }
+    init => { Plakci.kur(1px, 1); }
+    changed veri => { Plakci.kur(1px, 1); }
     property <int> pick-seq: OptionSheet.pick-seq;
     changed pick-seq => {
         if OptionSheet.pick-owner == "sidebar-create" {
@@ -596,19 +706,37 @@ export component Sidebar inherits GlassPanel {
             vertical-stretch: 1;
             // Klasik: kaydırma çubuğu raptiye ve nota simgelerinin üstüne binmesin.
             bar-off: Theme.kind == 0 && root.compact;
-            for item[i] in AppState.library: VerticalLayout {
+            for s in Plakci.raf: VerticalLayout {
+              property <int> i: s.index;
+              property <SidebarItem> item: s.tur != 1 && s.index >= 0 && s.index < AppState.library.length ? AppState.library[s.index] : {};
               padding-right: Theme.kind == 0 && !root.compact ? 10px : 0px;
-              if AppState.sidebar-query == "" || LibraryState.sidebar-matches(item.title, item.subtitle, AppState.sidebar-query): LibraryRow {
+              padding-left: s.tur == 2 && !root.compact ? 16px : 0px;
+              if s.tur == 1: SideFolderRow {
+                name: s.ad;
+                lists: s.sayi;
+                folder: s.klasor;
+                open: s.acik;
+                compact: root.compact;
+                clip-top: side-list.absolute-position.y;
+                clip-bottom: side-list.absolute-position.y + side-list.visible-height;
+                refocus: root.focus-folder == s.klasor;
+                toggle(keyboard) => {
+                    root.focus-folder = keyboard ? s.klasor : 0;
+                    Plakci.klasor-degistir(s.klasor);
+                }
+                refocus-done => { root.focus-folder = 0; }
+              }
+              if s.tur != 1 && item.id != "": LibraryRow {
                 item: item;
                 compact: root.compact;
                 // Sabitlenenler kendi aralarında sürüklenerek sıralanır (Beğenilenler ve akıllı
                 // listeler yerinde); altındaki karışık liste oynatma sırasına göre gelir.
-                reorder: i >= AppState.library-fixed && i < AppState.library-pinned;
-                index: i - AppState.library-fixed;
+                reorder: s.sira >= 0;
+                index: s.sira;
                 count: AppState.library-pinned - AppState.library-fixed;
                 clip-top: side-list.absolute-position.y;
                 clip-bottom: side-list.absolute-position.y + side-list.visible-height;
-                gap: Theme.kind != 0 && i > 0 && item.section != AppState.library[i - 1].section;
+                gap: Theme.kind != 0 && i > 0 && i < AppState.library.length && item.section != AppState.library[i - 1].section;
                 active: AppState.route-id == item.id && ((item.kind == "album" && AppState.page == Page.album) || (item.kind == "artist" && AppState.page == Page.artist) || ((item.kind == "playlist" || item.kind == "rplaylist" || item.kind == "liked" || item.kind == "smart") && AppState.page == Page.playlist));
                 clicked => {
                     if item.kind == "album" {
@@ -622,7 +750,8 @@ export component Sidebar inherits GlassPanel {
             }
         }
         }
-        if !root.compact && AppState.library.length <= 1: Text {
+        // Boş klasör de bir satırdır: rafta kitaplıktan fazla satır varsa "liste yok" denmez.
+        if !root.compact && AppState.library.length <= 1 && Plakci.raf.length <= AppState.library.length: Text {
             text: @tr("Henüz çalma listen yok");
             font-family: Theme.font-text;
             font-size: Theme.fs-12;

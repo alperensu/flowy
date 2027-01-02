@@ -1,0 +1,38 @@
+import { Theme, Phone } from "../theme.slint";
+import { Pages, SidebarItem } from "../state.slint";
+
+// Yan kitaplık kapağının ortasındaki çal düğmesi: yalnız bilgisayarda ve satırın üstüne
+// gelince görünür. Kapağın kalanı satıra aittir (tıklama ve sürükleme). Klavye yolu satır menüsü.
+export component CoverPlay inherits Rectangle {
+    in property <SidebarItem> item;
+    in property <bool> row-hover;
+    in property <bool> playing;
+    property <bool> playable: root.item.kind == "playlist" || root.item.kind == "rplaylist"
+        || root.item.kind == "liked" || root.item.kind == "album";
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    background: Theme.popup;
+    visible: !Phone.active && root.playable && (root.row-hover || ta.has-hover);
+    accessible-role: button;
+    accessible-label: root.playing ? @tr("Duraklat") : @tr("Çal");
+    accessible-action-default => { root.play(); }
+    // Çalan kart yeniden istenirse Rust duraklatır / sürdürür.
+    function play() {
+        Pages.play-card({
+            kind: root.item.kind == "playlist" ? "local" : (root.item.kind == "rplaylist" ? "playlist" : root.item.kind),
+            id: root.item.kind == "liked" ? root.item.id : root.item.menu-id,
+            title: root.item.title,
+        });
+    }
+    Image {
+        width: 12px;
+        height: 12px;
+        source: root.playing ? @image-url("../icons/pause-fill.svg") : @image-url("../icons/play-fill.svg");
+        colorize: Theme.text;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.play(); }
+    }
+}

@@ -177,9 +177,9 @@ export component Kenar inherits Rectangle {
         size: 36px;
         icon: @image-url("../../icons/arrow-down-up.svg");
         colors: Flowtube.ak;
-        label: @tr("Sırala") + ": " + (Plakci.sirala == 0 ? @tr("Son çalınanlar") : @tr("Alfabetik"));
+        label: @tr("Sırala") + ": " + Plakci.sirala-adi(Plakci.sirala);
         tip: self.label;
-        clicked => { Plakci.sirala = Plakci.sirala == 0 ? 1 : 0; }
+        clicked => { Plakci.sirala-sonraki(); }
     }
 
     liste := ListView {

@@ -3,7 +3,7 @@ import { AppState, NowState } from "../../state.slint";
 import { KeyFocus } from "../../components/focus.slint";
 import { AutoFlickable } from "../../components/autoscroll.slint";
 import { LyricCard } from "../../components/lyric_card.slint";
-import { LyricsPanel } from "../../pages/lyrics_panel.slint";
+import { LyricsPanel, FullscreenTransport } from "../../pages/lyrics_panel.slint";
 import { Flowfy, Cip, Simge } from "parcalar.slint";
 import { Durum } from "ana.slint";
 import { Plakci } from "../plakci/durum.slint";
@@ -462,6 +462,8 @@ export component AkorSayfasi inherits Rectangle {
 // Söz sayfası: orta panelde (ya da tam ekranda) kapağın rengi üstünde büyük satırlar.
 export component FlowfySoz inherits Rectangle {
     in property <bool> tam;
+    // Tam ekranda ad ve sanatçı kapağın altındaysa üstte yinelenmez.
+    in property <bool> baslik: true;
     in property <length> ust-pay: 0px;
     in property <length> alt-pay: 0px;
     property <bool> akor: NowState.chords-enabled && NowState.panel-tab == 1;
@@ -500,7 +502,7 @@ export component FlowfySoz inherits Rectangle {
         kenar: root.kenar;
     }
 
-    if root.tam && AppState.now.has-track: Text {
+    if root.tam && root.baslik && AppState.now.has-track: Text {
         x: root.kenar;
         y: root.ust-pay + 16px;
         width: max(0px, sag-ust.x - self.x - 24px);
@@ -599,11 +601,49 @@ export component FlowfyTamSoz inherits FocusScope {
     in property <length> alt-pay;
     // Pencere düğmeleri burada yok: sağ üstteki düğmeler sayfanındır, sürükleme yalnız onların üstündeki şeritte.
     init => { self.focus(); Plakci.ust-alan(16px, 0px, 0px, 0px, 0px); }
+    // Geniş pencerede kapak ve çalma düğmeleri solda; darda düğmeler altta.
+    property <bool> yan: root.width >= 900px && AppState.now.has-track;
+    property <length> yan-w: root.yan ? clamp(root.width * 0.3, 280px, 420px) : 0px;
+    property <length> alt-h: !root.yan && AppState.now.has-track ? 112px : 0px;
+    property <length> kare: max(120px, min(root.yan-w - 48px, root.height - 300px));
+    Rectangle { background: AppState.now.has-track ? SozTonu.zemin : Theme.bg; }
     FlowfySoz {
-        width: 100%;
-        height: 100%;
+        x: root.yan-w;
+        y: 0;
+        width: root.width - root.yan-w;
+        height: root.height - root.alt-h;
         tam: true;
+        baslik: !root.yan;
         ust-pay: root.ust-pay;
-        alt-pay: root.alt-pay + 8px;
+        alt-pay: root.alt-h > 0px ? 0px : root.alt-pay + 8px;
+    }
+    if root.yan: VerticalLayout {
+        x: 0;
+        width: root.yan-w;
+        padding-left: 24px;
+        spacing: 12px;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: root.kare;
+                height: root.kare;
+                border-radius: Theme.r-cover-l;
+                clip: true;
+                background: SozTonu.koyu;
+                Image { width: 100%; height: 100%; source: NowState.has-art ? NowState.art : AppState.has-cover ? AppState.cover : @image-url(""); image-fit: cover; }
+            }
+        }
+        Text { text: AppState.now.title; font-size: Flowfy.yazi(20px); font-weight: 700; color: #ffffff; horizontal-alignment: center; overflow: elide; }
+        Text { text: AppState.now.artist; font-size: Flowfy.yazi(16px); color: #ffffff; horizontal-alignment: center; overflow: elide; }
+        FullscreenTransport { }
+    }
+    if root.alt-h > 0px: HorizontalLayout {
+        y: root.height - root.alt-h - root.alt-pay;
+        height: root.alt-h;
+        alignment: center;
+        FullscreenTransport {
+            width: min(520px, root.width - 48px);
+        }
     }
 }

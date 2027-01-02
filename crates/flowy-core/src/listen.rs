@@ -137,6 +137,9 @@ pub(crate) struct ListenSession {
     pub taste_off: bool,
     /// How much of the track plays when it is trimmed; listening is measured against this.
     pub length_ms: Option<u64>,
+    /// The album, artist or playlist this track is played from; `None` for tracks queued by
+    /// hand and for recommendations that continue a finished queue.
+    pub source: Option<(&'static str, String)>,
 }
 
 impl ListenSession {
@@ -207,6 +210,7 @@ mod tests {
     #[test]
     fn session_caps_listened_time() {
         let mut s = ListenSession {
+            source: None,
             track: Track {
                 provider: "p".into(),
                 id: "t".into(),

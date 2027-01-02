@@ -384,6 +384,7 @@ export component AraBos inherits AutoFlickable {
     property <bool> onay;
     property <bool> hepsi: !Phone.active;
     property <int> gosterilen: min(6, SearchState.recent.length);
+    property <int> acilan: min(6, SearchState.opened.length);
     content-height: govde.preferred-height;
     govde := VerticalLayout {
         padding-top: root.ust;
@@ -405,7 +406,7 @@ export component AraBos inherits AutoFlickable {
             }
             TurKutulari { kenar: root.kenar; adet: root.hepsi ? Turler.liste.length : 12; }
         }
-        if SearchState.recent.length > 0: VerticalLayout {
+        if SearchState.recent.length + SearchState.opened.length > 0: VerticalLayout {
             spacing: 6px;
             HorizontalLayout {
                 padding-left: root.kenar;
@@ -437,7 +438,14 @@ export component AraBos inherits AutoFlickable {
             VerticalLayout {
                 padding-left: root.kenar - 8px;
                 padding-right: root.kenar - 8px;
-                for i in root.gosterilen: SonArama { text: SearchState.recent[i]; index: i; count: root.gosterilen; }
+                for i in root.acilan: SonArama {
+                    kapakli: true;
+                    o: SearchState.opened[i];
+                    text: SearchState.opened[i].title;
+                    index: i;
+                    count: root.acilan + root.gosterilen;
+                }
+                for i in root.gosterilen: SonArama { text: SearchState.recent[i]; index: root.acilan + i; count: root.acilan + root.gosterilen; }
             }
         }
         for raf in HomeState.shelves: VerticalLayout {

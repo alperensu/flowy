@@ -595,3 +595,104 @@ fn blocking_a_private_track_during_preview_does_not_taint_the_next_track() {
     let st = r.stats();
     assert_eq!((st.total_events, st.counted_plays), (1, 1));
 }
+
+/// Çalınan kaynağı arayüz yazar; çekirdek yalnız dinlendi sayılınca sayısını artırır.
+fn play_source(r: &Rig, source: QueueSource, ids: &[&str]) {
+    r.handle.send(AppCommand::PlayContext {
+        tracks: ids.iter().map(|i| track(i)).collect(),
+        start: 0,
+        source,
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+}
+
+fn plays(store: &Store, kind: &str) -> u32 {
+    store
+        .played_sources()
+        .unwrap()
+        .iter()
+        .filter(|p| p.kind == kind)
+        .map(|p| p.plays)
+        .sum()
+}
+
+fn source_rows(store: &Store) {
+    for (kind, key) in [("artist", "ar"), ("album", "al"), ("local", "3")] {
+        store.touch_played_source(kind, key, "Ad", "", "").unwrap();
+    }
+}
+
+#[test]
+fn a_counted_listen_goes_to_the_source_it_was_started_from_only() {
+    let r = rig();
+    source_rows(&r.store);
+    play_source(&r, QueueSource::Artist("ar".into()), &["a", "b", "c"]);
+    r.state(PlaybackState::Playing);
+    r.advance(60_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    r.settle();
+    assert_eq!(plays(&r.store, "artist"), 1);
+    // Şarkının albümü sayılmaz.
+    assert_eq!(plays(&r.store, "album"), 0);
+    // Kısa dinlenip geçilen şarkı dinlenmiş sayılmaz.
+    r.state(PlaybackState::Playing);
+    r.advance(6_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("c");
+    r.settle();
+    assert_eq!(plays(&r.store, "artist"), 1);
+}
+
+#[test]
+fn a_local_playlist_is_counted_by_its_number() {
+    let r = rig();
+    source_rows(&r.store);
+    play_source(&r, QueueSource::Playlist("local:3".into()), &["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(60_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    r.settle();
+    assert_eq!(plays(&r.store, "local"), 1);
+}
+
+#[test]
+fn a_private_session_counts_no_source() {
+    let r = rig();
+    source_rows(&r.store);
+    r.handle.send(AppCommand::SetPrivateSession(true));
+    play_source(&r, QueueSource::Artist("ar".into()), &["a", "b"]);
+    r.state(PlaybackState::Playing);
+    r.advance(60_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    r.settle();
+    assert_eq!(plays(&r.store, "artist"), 0);
+}
+
+/// Bir albümden 40 sn dinleyip sonraki şarkıya geçer; kaynağın sayısını döner.
+fn source_plays_after_a_listen(r: &Rig) -> u32 {
+    r.handle.send(AppCommand::PlayContext {
+        tracks: vec![track("a"), track("b")],
+        start: 0,
+        source: QueueSource::Album("MPREb_x".into()),
+    });
+    r.sink
+        .wait_for("load", |c| matches!(c, PlayerCommand::Load { .. }));
+    r.state(PlaybackState::Playing);
+    r.advance(40_000);
+    r.handle.send(AppCommand::Next);
+    r.wait_now_playing("b");
+    r.settle();
+    r.store.played_sources().unwrap()[0].plays
+}
+
+#[test]
+fn a_counted_listen_counts_for_its_source_unless_statistics_are_off() {
+    assert_eq!(source_plays_after_a_listen(&rig()), 1);
+    let off = rig();
+    off.store.set(STATS_ENABLED_KEY, &false).unwrap();
+    assert_eq!(source_plays_after_a_listen(&off), 0);
+}
