@@ -33,6 +33,9 @@ fn flowtube_shots() {
         ("masaüstü", masaustu as fn(&Sahne)),
         ("davranış", davranis),
         ("telefon", telefon),
+        ("kısa telefon", kisa_telefon),
+        ("telefon seçimi", telefon_secim),
+        ("telefon durumları", telefon_durum),
     ] {
         println!("bölüm: {ad}");
         if std::panic::catch_unwind(AssertUnwindSafe(|| bolum(&s))).is_err() {
@@ -540,7 +543,6 @@ fn telefon(s: &Sahne) {
     let phone = s.ui.global::<Phone>();
     let app = s.ui.global::<AppState>();
     let ayar = s.ui.global::<Settings>();
-    let ev = s.ui.global::<HomeState>();
     let now = s.ui.global::<NowState>();
     let tube = s.ui.global::<Flowtube>();
     let ses = s.ui.global::<AudioState>();
@@ -616,34 +618,105 @@ fn telefon(s: &Sahne) {
         }
     }
     phone.set_landscape(false);
+}
 
-    println!("adım: kısa telefon");
-    // Kısa ekranda sıra şeridi oynatma düğmelerinin altında kalır.
-    for (h, olcek) in [(820, 1.0), (480, 1.2), (376, 1.0), (376, 1.2), (340, 1.2)] {
+/// Telefon kipini ve örnek durumu baştan kurar; önceki bölüm yarıda kalmış olabilir.
+fn telefon_kur(s: &Sahne) {
+    let phone = s.ui.global::<Phone>();
+    let now = s.ui.global::<NowState>();
+    phone.set_enabled(true);
+    phone.set_active(true);
+    phone.set_now_open(false);
+    now.set_fullscreen(false);
+    now.set_panel_tab(0);
+    s.ui.global::<AudioState>().set_tune_open(false);
+    s.ui.global::<OptionSheet>().set_open(false);
+    s.ui.global::<Settings>().set_titlebar(false);
+    s.ui.global::<Settings>().set_text_scale(1.0);
+    s.ui.global::<AppState>().set_queue_open(false);
+    s.calan();
+    s.liste();
+    s.ui.global::<DetailState>().set_automatic_status("".into());
+}
+
+/// Kısa ekranda düğmeler üst üste binmez. Eni boyunu geçen pencerede (bölünmüş ekran) yatay düzen
+/// açılır: sıra düğmesi oynatma satırının sağındadır, dikeyde sıra şeridi satırın altındadır.
+fn kisa_telefon(s: &Sahne) {
+    let phone = s.ui.global::<Phone>();
+    let ayar = s.ui.global::<Settings>();
+    telefon_kur(s);
+    for (w, h, olcek) in [
+        (360, 820, 1.0),
+        (360, 480, 1.2),
+        (360, 376, 1.0),
+        (360, 376, 1.2),
+        (360, 340, 1.0),
+        (360, 340, 1.2),
+        (480, 360, 1.2),
+        (800, 360, 1.2),
+    ] {
         s.sayfa(Page::Home);
         ayar.set_text_scale(olcek);
         phone.set_now_open(true);
-        s.cek(&format!("tel-kisa-{h}-{olcek}"), 360, h);
-        let kutu = |ad: &str| {
-            ElementHandle::find_by_accessible_label(&s.ui, ad)
-                .map(|e| (e.absolute_position().y, e.size().height))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap_or_else(|| panic!("{h}: {ad} yok"))
+        s.cek(&format!("tel-kisa-{w}x{h}-{olcek}"), w, h);
+        // (sol, üst, en, boy)
+        let kutu = |adlar: &[&str]| {
+            adlar
+                .iter()
+                .flat_map(|ad| ElementHandle::find_by_accessible_label(&s.ui, ad))
+                .map(|e| {
+                    let (p, b) = (e.absolute_position(), e.size());
+                    (p.x, p.y, b.width, b.height)
+                })
+                .max_by(|a, b| a.3.total_cmp(&b.3))
+                .unwrap_or_else(|| panic!("{w}x{h} {olcek}: {adlar:?} yok"))
         };
-        let (cal, serit) = (kutu("Duraklat"), kutu("Kuyruk"));
-        assert!(
-            cal.0 + cal.1 <= serit.0 + 0.5,
-            "{h} {olcek}: {cal:?} {serit:?}"
-        );
-        assert!(
-            serit.0 + serit.1 <= h as f32 + 0.5,
-            "{h} {olcek}: {serit:?}"
-        );
+        let satir = [
+            kutu(&["Karıştırma açık", "Karıştırma kapalı", "Akıllı karıştır"]),
+            kutu(&["Önceki"]),
+            kutu(&["Duraklat"]),
+            kutu(&["Sonraki"]),
+            kutu(&["Tekrarla", "Tek şarkıyı tekrarla", "Tekrarı kapat"]),
+        ];
+        let orta = |k: &(f32, f32, f32, f32)| k.0 + k.2 / 2.0;
+        for c in satir.windows(2) {
+            assert!(
+                orta(&c[1]) - orta(&c[0]) >= 43.5,
+                "{w}x{h} {olcek}: düğmeler sıkışık: {satir:?}"
+            );
+        }
+        let (cal, serit) = (satir[2], kutu(&["Kuyruk"]));
+        if w > h {
+            assert!(
+                orta(&serit) - orta(&satir[4]) >= 43.5,
+                "{w}x{h} {olcek}: {satir:?} {serit:?}"
+            );
+        } else {
+            assert!(
+                cal.1 + cal.3 <= serit.1 + 0.5,
+                "{w}x{h} {olcek}: {cal:?} {serit:?}"
+            );
+        }
+        for k in satir.iter().chain([&serit]) {
+            assert!(
+                k.1 + k.3 <= h as f32 + 0.5,
+                "{w}x{h} {olcek}: pencereden taşıyor: {k:?}"
+            );
+        }
         phone.set_now_open(false);
     }
     ayar.set_text_scale(1.0);
+}
 
-    println!("adım: cihaz seçimi");
+/// Cihaz seçimi, listenin seçenekleri ve %120 yazı.
+fn telefon_secim(s: &Sahne) {
+    let phone = s.ui.global::<Phone>();
+    let app = s.ui.global::<AppState>();
+    let ayar = s.ui.global::<Settings>();
+    let now = s.ui.global::<NowState>();
+    let ses = s.ui.global::<AudioState>();
+    let d = s.ui.global::<DetailState>();
+    telefon_kur(s);
     // "Bu cihazda devam et" seçimi mini çalarda, çalan ve söz sayfasında işlenir.
     let gidilen = Rc::new(Cell::new(None));
     app.on_navigate({
@@ -718,8 +791,17 @@ fn telefon(s: &Sahne) {
     s.cek("tel-calan-yatay-120", 800, 360);
     phone.set_landscape(false);
     ayar.set_text_scale(1.0);
+}
 
-    println!("adım: telefon durumları");
+/// Çevrimdışı, kapaksız, sözsüz, boş ve hatalı durumlar.
+fn telefon_durum(s: &Sahne) {
+    let phone = s.ui.global::<Phone>();
+    let app = s.ui.global::<AppState>();
+    let ayar = s.ui.global::<Settings>();
+    let ev = s.ui.global::<HomeState>();
+    let now = s.ui.global::<NowState>();
+    let d = s.ui.global::<DetailState>();
+    telefon_kur(s);
     // Durumlar.
     s.ui.global::<Pages>().set_offline(true);
     s.cek("tel-calan-cevrimdisi", 390, 820);
