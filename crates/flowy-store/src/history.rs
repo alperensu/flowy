@@ -103,7 +103,7 @@ pub(crate) fn erase_plays_in(
     match upto {
         None => tx.execute("DELETE FROM played_sources", [])?,
         Some(_) => tx.execute(
-            "DELETE FROM played_sources WHERE played_at < ?1",
+            "DELETE FROM played_sources WHERE COALESCE(played_real, played_at) < ?1",
             [cleared_ms / 1000],
         )?,
     };

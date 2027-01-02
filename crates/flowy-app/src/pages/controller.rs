@@ -2246,8 +2246,11 @@ impl PagesCtl {
                 self.load_recent_searches();
             }
             Page::Library => {
-                self.refresh_list_order(false);
-                self.load_library(route.1.as_str());
+                // Giriş: ilk kartlar yeni sırayla kurulur (ikinci bir yükleme ve kayma yok).
+                let fresh = !self.dragging();
+                if !self.load_library_in_order(route.1.as_str(), fresh) {
+                    self.refresh_list_order(false);
+                }
             }
             Page::Album | Page::Artist | Page::Playlist => {
                 if !same || self.detail_waiting || ui.global::<DetailState>().get_status() == 2 {
@@ -3625,10 +3628,16 @@ impl PagesCtl {
     }
 
     fn load_library(&mut self, route_id: &str) {
+        self.load_library_in_order(route_id, false);
+    }
+
+    /// `fresh`: dinlenme sırası bu okumada yenilenir. Yanlış dönerse görünüm kart okumaz ve
+    /// sıra ayrıca yenilenmelidir.
+    fn load_library_in_order(&mut self, route_id: &str, fresh: bool) -> bool {
         self.lib_folder = route_id
             .strip_prefix(FOLDER_PREFIX)
             .and_then(|n| n.parse().ok());
-        let Some(ui) = self.ui() else { return };
+        let Some(ui) = self.ui() else { return false };
         let l = ui.global::<LibraryState>();
         if ui.global::<crate::Phone>().get_active()
             && l.get_offline_only()
@@ -3636,7 +3645,7 @@ impl PagesCtl {
         {
             l.set_in_folder(false);
             self.load_offline_library();
-            return;
+            return false;
         }
         let filter = LibraryFilter::from_index(l.get_filter());
         let sort = sort_from_index(l.get_sort());
@@ -3651,17 +3660,17 @@ impl PagesCtl {
         // İndirilenler sekmesi (filtre 4): kartlar yerine indirme listesi.
         if l.get_filter() == 4 && folder.is_none() {
             self.load_downloads_list();
-            return;
+            return false;
         }
         // Etiketler süzgeci (filtre 5): çipler ve seçililerin hepsine sahip şarkılar.
         if l.get_filter() == personal_ctl::TAG_FILTER && folder.is_none() {
             self.load_tag_view();
-            return;
+            return false;
         }
         // Cihazlarımdan (filtre 6): bağlı bilgisayarların kartları.
         if l.get_filter() == lan_ctl::LAN_FILTER && folder.is_none() {
             self.load_lan_cards();
-            return;
+            return false;
         }
         if l.get_items().row_count() == 0 {
             l.set_status(0);
@@ -3685,11 +3694,7 @@ impl PagesCtl {
             } else {
                 Vec::new()
             };
-            let stats = if most_played {
-                st.source_stats().unwrap_or_default()
-            } else {
-                Default::default()
-            };
+            let (reordered, stats) = super::library::order_for_view(st, fresh, most_played);
             // "Tümü" + "En çok dinlenenler": kenar çubuğunun aday kümesi sayfada da görünür.
             let mixed = if most_played && matches!(filter, LibraryFilter::All) && folder.is_none() {
                 super::library::mixed_cards(st, &stats)
@@ -3739,6 +3744,10 @@ impl PagesCtl {
                 .and_then(|f| f.parent);
             let folder_depth = folder.map_or(0, |f| flowy_store::folder_depth(&folders, f));
             post_pages(move |p| {
+                // Kenar çubuğu da yeni sıraya geçer (sayfadan çıkılmış olsa bile).
+                if reordered {
+                    p.show_list_order(false);
+                }
                 if seq != p.route_gen {
                     return;
                 }
@@ -3800,6 +3809,7 @@ impl PagesCtl {
                 l.set_items(vec_model(cards));
             });
         });
+        true
     }
 
     /// A profile transfer wrote likes and playlists straight into the store: refresh the

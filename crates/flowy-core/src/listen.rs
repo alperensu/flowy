@@ -76,7 +76,9 @@ const DURATION_SLACK_MS: u64 = 60_000;
 /// Sums the intervals during which playback was running.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ListenAccumulator {
-    listened_ms: u64,
+    /// Media time in thousandths of a millisecond: the speed changes often while a beat-matched
+    /// song eases back, and rounding down each time would lose listened time.
+    listened_micro: u64,
     running_since: Option<u64>,
     /// Playback speed in thousandths (0 = 1×): wall time is weighted into media time.
     speed_milli: u64,
@@ -88,25 +90,27 @@ impl ListenAccumulator {
         match (running, self.running_since) {
             (true, None) => self.running_since = Some(now_ms),
             (false, Some(since)) => {
-                self.listened_ms += self.weigh(now_ms.saturating_sub(since));
+                self.listened_micro += self.weigh(now_ms.saturating_sub(since));
                 self.running_since = None;
             }
             _ => {}
         }
     }
 
+    /// Wall time as media time, in thousandths of a millisecond.
     fn weigh(&self, wall_ms: u64) -> u64 {
-        if self.speed_milli == 0 {
-            wall_ms
+        let speed_milli = if self.speed_milli == 0 {
+            1000
         } else {
-            wall_ms.saturating_mul(self.speed_milli) / 1000
-        }
+            self.speed_milli
+        };
+        wall_ms.saturating_mul(speed_milli)
     }
 
     /// The playback speed changed at `now_ms`: time so far keeps the old weight.
     pub(crate) fn set_speed(&mut self, speed: f32, now_ms: u64) {
         if let Some(since) = self.running_since {
-            self.listened_ms += self.weigh(now_ms.saturating_sub(since));
+            self.listened_micro += self.weigh(now_ms.saturating_sub(since));
             self.running_since = Some(now_ms);
         }
         self.speed_milli = (f64::from(speed.clamp(0.5, 2.0)) * 1000.0).round() as u64;
@@ -114,11 +118,12 @@ impl ListenAccumulator {
 
     /// Total listened time (media time) up to `now_ms`.
     pub(crate) fn total(&self, now_ms: u64) -> u64 {
-        self.listened_ms
+        (self.listened_micro
             + self
                 .running_since
                 .map(|s| self.weigh(now_ms.saturating_sub(s)))
-                .unwrap_or(0)
+                .unwrap_or(0))
+            / 1000
     }
 }
 
@@ -156,6 +161,17 @@ impl ListenSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frequent_speed_reports_lose_no_listened_time() {
+        let mut acc = ListenAccumulator::default();
+        acc.set_speed(1.019, 0);
+        acc.set_running(true, 0);
+        for step in 1..=100 {
+            acc.set_speed(1.019, step * 100);
+        }
+        assert_eq!(acc.total(10_000), 10_190);
+    }
 
     #[test]
     fn counts_only_running_intervals() {

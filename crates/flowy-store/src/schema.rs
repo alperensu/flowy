@@ -289,6 +289,10 @@ const ENSURED_COLUMNS: &[(&str, &str, &str)] = &[
     // Listens counted per source, for the "most listened" order (see library.rs
     // `count_source_play`). Older builds insert without it and get 0.
     ("played_sources", "plays", "INTEGER NOT NULL DEFAULT 0"),
+    // Clock time of the last play. `played_at` is the order value and may be moved ahead to keep
+    // same-second plays apart, so another device's clear is compared with this one. NULL on
+    // older rows and inserts by older builds: `played_at` stands in.
+    ("played_sources", "played_real", "INTEGER"),
     // When the track entered the playlist (store clock). NULL on rows from older versions:
     // shuffle treats them as older than any dated row, in position order.
     ("playlist_tracks", "added_at", "INTEGER"),

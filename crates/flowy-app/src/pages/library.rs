@@ -744,6 +744,22 @@ pub fn library_cards(inp: &LibraryInput) -> Vec<CardItem> {
     }
 }
 
+/// Kitaplık okumasının sırası: `fresh` ise önce güncel sayılar alınır. İlk değer sıranın
+/// değiştiğini, ikincisi (yalnız `most_played` iken) kartların dizileceği sayıları söyler.
+pub fn order_for_view(
+    store: &flowy_store::Store,
+    fresh: bool,
+    most_played: bool,
+) -> (bool, flowy_store::SourceStats) {
+    let reordered = fresh && store.refresh_source_stats().unwrap_or_default();
+    let stats = if most_played {
+        store.source_stats().unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    (reordered, stats)
+}
+
 /// Kenar çubuğundaki takip edilen sanatçılar ile çalınmış albüm, uzak liste ve sanatçılar, kart
 /// bilgisi olarak: (tür, kimlik, ad, alt yazı, kapak). Depo iş parçacığında okunur.
 pub fn mixed_cards(
@@ -1558,6 +1574,23 @@ mod tests {
             .collect();
         assert_eq!(names, ["sayılı", "yeni", "eski"]);
     }
+    #[test]
+    fn entering_the_library_orders_the_first_read_by_the_new_counts() {
+        let s = flowy_store::Store::open_in_memory().unwrap();
+        s.touch_played_source("album", "al", "Albüm", "", "")
+            .unwrap();
+        let key = ("album".to_string(), "al".to_string());
+        assert_eq!(order_for_view(&s, false, true).1[&key].0, 0);
+        s.count_source_play("album", "al").unwrap();
+        // Bakılırken yenilenen okuma eski sayıyı korur.
+        let (reordered, stats) = order_for_view(&s, false, true);
+        assert!(!reordered && stats[&key].0 == 0);
+        // Giriş: aynı okuma yeni sayıyla gelir; sonraki girişte değişen bir şey yoktur.
+        let (reordered, stats) = order_for_view(&s, true, true);
+        assert!(reordered && stats[&key].0 == 1);
+        assert!(!order_for_view(&s, true, true).0);
+    }
+
     #[test]
     fn reversing_applies_to_every_order_but_the_manual_one() {
         let names = |sort, descending| {
